@@ -182,7 +182,7 @@ fn umfasst(t: &Körper, p: Punkt) -> bool {
     let ok = |a: f64| (-1e-8..=1.00000001).contains(&a);
     ok(x) && ok(y) && norm(minus(d, plus(v.map(|q| q * x), w.map(|q| q * y)))) < 1e-8
 }
-pub fn netz(s: &System, p: &Plan) -> R<Netz> {
+pub fn netz(s: &System, p: &Plan, orte: &[[Punkt; 2]]) -> R<Netz> {
     let mut modell = s.clone();
     modell.teile.clear();
     modell.lasten.clear();
@@ -228,7 +228,7 @@ pub fn netz(s: &System, p: &Plan) -> R<Netz> {
     {
         return Err("Lastziel fehlt".into());
     }
-    let mut m = modell.linear(p)?;
+    let mut m = modell.linear(p, orte)?;
     for (i, (_, _, _, _, id)) in m.staebe.iter_mut().enumerate() {
         if let Some(original) = ursprung.get(id) {
             if let Some(q) = m.linien.get(id) {
@@ -244,6 +244,5 @@ pub fn netz(s: &System, p: &Plan) -> R<Netz> {
         }
     }
     m.rahmen.retain(|id, _| !ursprung.contains_key(id));
-    m.pruefen()?;
     Ok(m)
 }

@@ -71,6 +71,8 @@ cargo run --locked -- --grat
 
 Öffne unter „System und FEM“ die Objektbilanz. Prüfe Quelle, Tragfunktion, Versatz, Material, Lastquellen und Verbindungen. „Nächster Befund“ führt zum nächsten offenen Punkt. Änderungen bleiben im lokalen Entwurf. Offene Zuordnungen sperren den Lauf. Für P27 gelten zusätzlich die festen Referenzannahmen.
 
+Für exzentrische Anschlüsse definiere unter „Anschlüsse und Lager“ das Armende am Bauteil und den Bezug am zweiten Bauteil oder Lager. Einzelmomente gibst du unter „Lasten“ am Angriffspunkt in kNm ein. Prüfe im Gesamtlauf die Kräfte, Momente und Drehungen beider Armknoten je Lastfall oder Kombination. [Eingabe, Vorzeichen und Grenzen](docs/Fachstand.md#exzentrische-anschlüsse)
+
 Im Ergebnis wählst du Stäbe und Flächen per Klick oder über die Objektbilanz aus. Unter „Knoten und Elementkräfte“ stehen die Werte desselben Gebäudelaufs. „Netzvergleich“ vergleicht bereits berechnete Stufen. Das [Arbeitsprotokoll](docs/Fachstand.md) beschreibt den Prüfablauf und die Grenzen der neun Pakete.
 
 Mit `cargo run --locked -- --vorschlag Entwurf.json` erhältst du aus einem gespeicherten P27-Systemvorschlag einen lokalen JSON-Entwurf gemäß [Koordination](docs/Koordination.md). Bei gespeicherter Berechnungsanforderung wird das Gebäude in diesem separaten Prozess neu gelöst. Die Ausgabe enthält dann auch das Bauteilergebnis von UZ-04. Es erfolgt keine Übertragung.

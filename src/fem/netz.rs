@@ -54,6 +54,7 @@ pub type Feld = (Vec<usize>, f64, String);
 #[derive(Default, Clone)]
 pub struct Netz {
     pub punkte: Vec<Punkt>,
+    pub arme: Vec<super::Arm>,
     pub staebe: Vec<Achse>,
     pub schalen: Vec<Feld>,
     pub segmentbasis: std::collections::BTreeMap<usize, [Punkt; 3]>,
@@ -84,6 +85,12 @@ impl Netz {
                     .iter()
                     .filter(|(q, ..)| q.contains(&i))
                     .map(|t| t.2.as_str()),
+            )
+            .chain(
+                self.arme
+                    .iter()
+                    .filter(|a| a.bezug == i || a.ende == i)
+                    .map(|a| a.id.as_str()),
             )
             .collect();
         format!(
@@ -284,6 +291,9 @@ impl Netz {
                 kante(a, b, k);
             }
         }
+        for arm in &self.arme {
+            kante(arm.bezug, arm.ende, "");
+        }
         let mut queue = std::collections::VecDeque::new();
         let mut parent = vec![None; graph.len()];
         for &i in &self.lager {
@@ -354,6 +364,14 @@ impl Netz {
                 kante(q[i], q[(i + 1) % 4]);
             }
         }
+        let mut gekoppelt = BTreeSet::new();
+        if !self.arme.is_empty() {
+            super::arm::Bindung::neu(self)?;
+            for arm in &self.arme {
+                kante(arm.bezug, arm.ende);
+                gekoppelt.insert((arm.bezug.min(arm.ende), arm.bezug.max(arm.ende)));
+            }
+        }
         let mut besucht = self.lager.clone();
         let mut offen: Vec<_> = besucht.iter().copied().collect();
         while let Some(i) = offen.pop() {
@@ -379,7 +397,7 @@ impl Netz {
         for (i, p) in self.punkte.iter().enumerate() {
             for (j, q) in self.punkte[..i].iter().enumerate() {
                 let dist = norm(abzug(*p, *q));
-                if dist <= 0.01200001 {
+                if dist <= 0.01200001 && !gekoppelt.contains(&(j, i)) {
                     return Err(format!(
                         "{} und {} · Abstand {:.2} mm. Kopplung ungeklärt.",
                         self.bezug(j),

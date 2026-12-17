@@ -1,4 +1,6 @@
 //! Gemeinsame lineare FEM für Fachmodelle und P27. Keine Bemessung.
+mod arm;
+pub use arm::Arm;
 mod dreieck;
 mod element;
 mod netz;

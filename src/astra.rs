@@ -427,6 +427,7 @@ pub fn lokal(s: System, frage: String, modell: String, port: u16, mut kon: Konte
                         && alt.fall == neu.fall
                         && alt.punkt == neu.punkt
                         && alt.quelle.is_empty()
+                        && alt.moment.is_none()
                         && !alt.eigengewicht
                         && benutzt.insert(i)
                 })

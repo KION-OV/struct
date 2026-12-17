@@ -473,6 +473,15 @@ pub fn zeichne(
                 hit = Some(id)
             }
         }
+        for a in &m.arme {
+            let x = punkt(a.bezug);
+            let d = punkt(a.ende) - x;
+            let z = x + d * ((pos - x).dot(d) / d.length_sq().max(0.001)).clamp(0., 1.);
+            if pos.distance(z) <= dist {
+                dist = pos.distance(z);
+                hit = Some(&a.id);
+            }
+        }
         if hit.is_none() {
             hit = m
                 .schalen
@@ -544,6 +553,15 @@ pub fn zeichne(
     }
     draw.sort_by(|a, b| b.0.total_cmp(&a.0));
     p.extend(draw.into_iter().map(|(_, s)| s));
+    for a in &m.arme {
+        let col = if wahl.as_ref() == Some(&a.id) {
+            Color32::GOLD
+        } else {
+            Color32::from_rgb(255, 136, 59)
+        };
+        p.line_segment([punkt(a.bezug), punkt(a.ende)], Stroke::new(3_f32, col));
+        p.circle_stroke(punkt(a.bezug), 5., Stroke::new(1.7_f32, col));
+    }
     for n in &m.lager {
         let a = punkt(*n);
         p.add(Shape::convex_polygon(

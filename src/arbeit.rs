@@ -1,4 +1,5 @@
 use crate::{
+    anschluss::{Anschluss, Stelle},
     anzeige::*,
     bilanz::Rolle,
     design::*,
@@ -254,7 +255,7 @@ fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
                 ui.add(DragValue::new(&mut t.h).speed(0.001).suffix(" m"));
             }
             let mut v = t.versatz.is_some();
-            if ui.checkbox(&mut v, "Exzentrizität festlegen").changed() {
+            if ui.checkbox(&mut v, "Geometrieversatz festlegen").changed() {
                 t.versatz = v.then_some([0.; 3]);
             }
         });
@@ -305,10 +306,15 @@ fn lasten(ui: &mut Ui, s: &mut System) {
  if !l.eigengewicht{
  ui.checkbox(&mut l.manuelles_gewicht,"Manuell angesetztes Eigengewicht");
  ui.horizontal_wrapped(|ui|{
- let mut v=l.punkt.is_some();if ui.checkbox(&mut v,"Einzellast").changed(){l.punkt=v.then_some([0.;3]);}
+ let mut v=l.punkt.is_some();if ui.checkbox(&mut v,"Einzellast").changed(){l.punkt=v.then_some([0.;3]);if !v{l.moment=None;}}
  ui.checkbox(&mut l.lokal,"Lokale Achsen");
  });
- if let Some(q)=&mut l.punkt{punkt(ui,"Angriff · global in m",q);}
+ if let Some(q)=&mut l.punkt{
+    punkt(ui,"Angriff · global in m",q);
+    let mut aktiv=l.moment.is_some();
+    if ui.checkbox(&mut aktiv,"Einzelmoment am Knoten").changed(){l.moment=aktiv.then_some([0.;3]);}
+    if let Some(m)=&mut l.moment{punkt(ui,"Moment · kNm",m);}
+ }
  punkt(ui,if l.punkt.is_some(){"kN"}else if s.teile.iter().any(|t|t.id==l.id&&t.flaeche){"kN/m²"}else{"kN/m"},&mut l.v);
  }else{ui.label(txt("Global −Z aus Wichte und Nettovolumen. Für Eigengewicht eine eigene Lastzeile verwenden."));}
  });
@@ -352,6 +358,164 @@ fn lasten(ui: &mut Ui, s: &mut System) {
     if ui.button("Kombination hinzufügen").clicked() {
         s.kombinationen.push(Default::default());
     }
+}
+fn ankerwahl(
+    ui: &mut Ui,
+    teile: &[Körper],
+    lager: &[Lager],
+    id: &mut String,
+    stelle: &mut Stelle,
+    bezug: bool,
+) {
+    ui.push_id(bezug, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(if bezug { "Bezug" } else { "Armende" });
+            ComboBox::from_id_salt("teil")
+                .selected_text(if !id.is_empty() {
+                    id.as_str()
+                } else if bezug {
+                    "Lager"
+                } else {
+                    "Bauteil wählen"
+                })
+                .show_ui(ui, |ui| {
+                    if bezug && ui.selectable_label(id.is_empty(), "Lager").clicked() {
+                        id.clear();
+                        *stelle = Stelle::Global(lager.first().map_or([0.; 3], |l| l.ort));
+                    }
+                    for t in teile.iter().filter(|t| t.rolle == Rolle::Tragend) {
+                        if ui
+                            .selectable_value(
+                                id,
+                                t.id.clone(),
+                                format!("{} · {}", t.id, t.geschoss),
+                            )
+                            .changed()
+                        {
+                            *stelle = if t.flaeche {
+                                Stelle::Ecke(0)
+                            } else {
+                                Stelle::Anfang
+                            };
+                        }
+                    }
+                });
+            if let Some(t) = teile.iter().find(|t| &t.id == id) {
+                if t.flaeche {
+                    if ui
+                        .selectable_label(matches!(stelle, Stelle::Ecke(_)), "Randpunkt")
+                        .clicked()
+                    {
+                        *stelle = Stelle::Ecke(0)
+                    }
+                    if let Stelle::Ecke(i) = stelle {
+                        let mut nr = i.saturating_add(1);
+                        if ui
+                            .add(DragValue::new(&mut nr).range(
+                                1..=if t.kontur.is_empty() {
+                                    4
+                                } else {
+                                    t.kontur.len()
+                                },
+                            ))
+                            .changed()
+                        {
+                            *i = nr - 1;
+                        }
+                    }
+                } else {
+                    ui.selectable_value(stelle, Stelle::Anfang, "Anfang");
+                    ui.selectable_value(stelle, Stelle::Ende, "Ende");
+                }
+            }
+            if ui
+                .selectable_label(matches!(stelle, Stelle::Global(_)), "XYZ")
+                .clicked()
+            {
+                *stelle = Stelle::Global(stelle.ort(teile, id).unwrap_or_default());
+            }
+            if bezug && id.is_empty() {
+                ComboBox::from_id_salt("lager")
+                    .selected_text("Lagerpunkt wählen")
+                    .show_ui(ui, |ui| {
+                        for l in lager {
+                            ui.selectable_value(
+                                stelle,
+                                Stelle::Global(l.ort),
+                                format!("{:.4?}", l.ort),
+                            );
+                        }
+                    });
+            }
+        });
+        if let Stelle::Global(q) = stelle {
+            punkt(ui, "XYZ · m", q);
+        }
+    });
+}
+fn arme(ui: &mut Ui, s: &mut System, wahl: &Option<String>) {
+    ui.label(txt("Starre Versatzarme koppeln alle Bauteile am Armende an den Bezug. Lager am Bezug anordnen. Biegegelenke bleiben am jeweiligen Stabende wirksam."));
+    if ui.button("Starren Anschluss hinzufügen").clicked() {
+        let mut a = Anschluss {
+            bezug: Stelle::Global([0.; 3]),
+            ..Default::default()
+        };
+        if let Some(t) = s
+            .teile
+            .iter()
+            .find(|t| t.rolle == Rolle::Tragend && Some(&t.id) == wahl.as_ref())
+        {
+            a.id = t.id.clone();
+            if t.flaeche {
+                a.stelle = Stelle::Ecke(0);
+            }
+            if let (Ok(p), Some(v)) = (a.stelle.ort(&s.teile, &a.id), t.versatz) {
+                a.bezug = Stelle::Global(minus(p, v));
+            }
+        }
+        s.arme.push(a);
+    }
+    let mut weg = None;
+    for (i, a) in s.arme.iter_mut().enumerate() {
+        ui.push_id(("arm", i), |ui| {
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(format!("Arm {}", i + 1));
+                if ui.button("Anschluss entfernen").clicked() {
+                    weg = Some(i);
+                }
+            });
+            ankerwahl(ui, &s.teile, &s.lager, &mut a.id, &mut a.stelle, false);
+            ankerwahl(ui, &s.teile, &s.lager, &mut a.ziel, &mut a.bezug, true);
+            match a.punkte(&s.teile) {
+                Ok([b, e]) => {
+                    let r = minus(e, b);
+                    ui.label(format!(
+                        "Bezug {b:.4?} → Ende {e:.4?} · r {r:.4?} · {:.4} m",
+                        fem::norm(r)
+                    ));
+                    if a.ziel.is_empty()
+                        && !s.lager.iter().any(|l| fem::norm(minus(l.ort, b)) < 1e-8)
+                        && ui
+                            .button("Lager am Bezug anlegen und unten definieren")
+                            .clicked()
+                    {
+                        s.lager.push(Lager {
+                            ort: b,
+                            ..Default::default()
+                        });
+                    }
+                }
+                Err(fehler) => {
+                    ui.label(fehler);
+                }
+            }
+        });
+    }
+    if let Some(i) = weg {
+        s.arme.remove(i);
+    }
+    ui.separator();
 }
 fn lager(ui: &mut Ui, s: &mut System) {
     ui.label(txt(
@@ -708,9 +872,15 @@ Fachlich prüfen. Keine Freigabe.",
             )));
         }
         ui.horizontal_wrapped(|ui| {
-            for (i, name) in ["Bauteile", "Lager", "Lasten", "Netz und Lauf", "Ergebnis"]
-                .iter()
-                .enumerate()
+            for (i, name) in [
+                "Bauteile",
+                "Anschlüsse und Lager",
+                "Lasten",
+                "Netz und Lauf",
+                "Ergebnis",
+            ]
+            .iter()
+            .enumerate()
             {
                 ui.selectable_value(&mut self.seite, i, *name);
             }
@@ -849,6 +1019,10 @@ Fachlich prüfen. Keine Freigabe.",
                         .clicked();
                 }
                 *wahl = Some(t.id.clone());
+                if t.rolle == Rolle::Tragend && ui.button("Starre Anschlüsse bearbeiten").clicked()
+                {
+                    self.seite = 1;
+                }
                 if quelle.is_none() && ui.button("Lokales Bauteil entfernen").clicked() {
                     s.teile.remove(self.auswahl);
                     *wahl = None;
@@ -867,6 +1041,7 @@ Fachlich prüfen. Keine Freigabe.",
                 }
             }
         } else if self.seite == 1 {
+            arme(ui, s, wahl);
             lager(ui, s)
         } else if self.seite == 2 {
             lasten(ui, s)
@@ -958,6 +1133,24 @@ Fachlich prüfen. Keine Freigabe.",
                     m.faelle.len()
                 ));
                 crate::fach::zeichne(ui, m, None, &mut self.blick, wahl, false);
+                if !m.arme.is_empty() {
+                    ui.label(txt("Orange · starrer Anschluss, Kreis am Bezug"));
+                    for (i, a) in m.arme.iter().enumerate() {
+                        if ui
+                            .button(format!(
+                                "Arm {} · K{} → K{} · {} · r {:.4?} m",
+                                i + 1,
+                                a.bezug,
+                                a.ende,
+                                a.id,
+                                a.vektor
+                            ))
+                            .clicked()
+                        {
+                            *wahl = Some(a.id.clone());
+                        }
+                    }
+                }
                 if let Some(id) = wahl.as_deref() {
                     ui.collapsing(format!("{id} · kürzester Anschlussweg zum Lager"), |ui| {
                         ui.label(txt(
@@ -1057,6 +1250,37 @@ Fachlich prüfen. Keine Freigabe.",
                     "{} Gleichungen · Maximum {u:.5} mm an K{max} · Restfehler {:.2e}",
                     e.l.anzahl, f.fehler
                 ));
+                for (i, a) in
+                    e.m.arme
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, a)| id.is_empty() || a.id == id || a.ziel == id)
+                {
+                    let kraft = &f.armkraefte[i];
+                    ui.strong(format!(
+                        "Arm {} · {} → {} · r {:.4?} m",
+                        i + 1,
+                        if a.ziel.is_empty() { "Lager" } else { &a.ziel },
+                        a.id,
+                        a.vektor
+                    ));
+                    for (name, k, v) in [
+                        ("Bezug", a.bezug, kraft.am_bezug),
+                        ("Ende", a.ende, kraft.am_ende),
+                    ] {
+                        ui.label(format!(
+                            "{name} K{k} · XYZ {:.4?} m · u {:.5?} mm · φ {:.5?} mrad",
+                            e.m.punkte[k],
+                            f.u[k],
+                            f.drehung[k].map(|x| x * 1000.)
+                        ));
+                        ui.label(format!(
+                            "Arm auf Knoten · F {:.5?} kN · M {:.5?} kNm (global)",
+                            &v[..3],
+                            &v[3..]
+                        ));
+                    }
+                }
                 if !knoten.is_empty() {
                     band(
                         ui,
@@ -1287,7 +1511,7 @@ fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool
     }
     let objektwerte:Vec<_>=s.teile.iter().map(|t|{
         let faelle:Vec<_>=e.m.faelle.iter().map(|fall|json!({"case":fall,"maxDisplacementMm":max.get(&(t.id.clone(),fall.clone()))})).collect();
-        json!({"objectId":t.id,"sourceRevision":p.bezug.revision,"role":t.rolle,"replacement":t.ersatz,"barIndices":referenzen.get(&t.id),"faceIndices":flaechen.get(&t.id),"cases":faelle,"run":run,"designApproved":false})
+        json!({"objectId":t.id,"rigidLinkIndices":e.m.arme.iter().enumerate().filter_map(|(i,a)|(a.id==t.id||a.ziel==t.id).then_some(i)).collect::<Vec<_>>(),"sourceRevision":p.bezug.revision,"role":t.rolle,"replacement":t.ersatz,"barIndices":referenzen.get(&t.id),"faceIndices":flaechen.get(&t.id),"cases":faelle,"run":run,"designApproved":false})
     }).collect();
     let members:Vec<_>=s.teile.iter().filter_map(|t|{
  let bars=referenzen.get(&t.id)?;
@@ -1304,7 +1528,7 @@ fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool
                     .collect::<Vec<_>>()
             })
             .collect();
-    json!({"storeys":p.geschosse,"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}})
+    json!({"storeys":p.geschosse,"rigidLinks":e.m.arme,"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","drehung":"rad","armkraefte":"arm on node XYZ [kN, kN, kN, kNm, kNm, kNm]","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}})
 }
 fn export(p: &Plan, a: Option<&Value>, an_plan: bool, data: Value) -> R<Value> {
     p.aktuell()?;

@@ -22,6 +22,8 @@ pub struct System {
     pub revision: String,
     pub teile: Vec<Körper>,
     pub lager: Vec<Lager>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub arme: Vec<crate::anschluss::Anschluss>,
     pub lasten: Vec<Last>,
     pub kombinationen: Vec<Kombination>,
     pub teilung: usize,
@@ -74,6 +76,8 @@ pub struct Last {
     pub id: String,
     pub v: Punkt,
     pub punkt: Option<Punkt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moment: Option<Punkt>,
     pub lokal: bool,
     pub eigengewicht: bool,
     pub manuelles_gewicht: bool,
@@ -383,17 +387,20 @@ impl System {
             .collect()
     }
     pub fn netz(&self, p: &Plan) -> R<Netz> {
-        if self
+        let orte = self.anker()?;
+        let mut m = if self
             .teile
             .iter()
             .any(|t| t.bogen.is_some() && t.rolle == Rolle::Tragend)
         {
-            crate::kurve::netz(self, p)
+            crate::kurve::netz(self, p, &orte)?
         } else {
-            self.linear(p)
-        }
+            self.linear(p, &orte)?
+        };
+        self.koppeln(&mut m, &orte)?;
+        Ok(m)
     }
-    pub(crate) fn linear(&self, p: &Plan) -> R<Netz> {
+    pub(crate) fn linear(&self, p: &Plan, orte: &[[Punkt; 2]]) -> R<Netz> {
         if self.teile.len() > 25000 || self.lasten.len() > 4096 || self.lager.len() > 6000 {
             return Err("Modell überschreitet die Kapazität des lokalen Solvers.".into());
         }
@@ -447,7 +454,7 @@ impl System {
         if m.faelle.len() > 32 {
             return Err("Höchstens 32 Lastfälle einschließlich Kombinationen".into());
         }
-        let mut anker = Vec::new();
+        let mut anker: Vec<_> = orte.iter().flatten().copied().collect();
         let mut ringe = BTreeMap::new();
         for l in &self.lager {
             anker.push(l.ort)
@@ -607,7 +614,8 @@ impl System {
         }
         for l in &self.lager {
             let i = m.knoten(l.ort);
-            if !anteile.values().any(|w| w.contains_key(&i))
+            if (!anteile.values().any(|w| w.contains_key(&i))
+                && !orte.iter().any(|[a, _]| norm(minus(*a, l.ort)) < 1e-9))
                 || !m.lager.insert(i)
                 || l.feder
                     .iter()
@@ -656,12 +664,19 @@ impl System {
                     .ok_or_else(|| format!("{} · Wichte fehlt", t.id))?;
                 v[2] = -gamma * t.b * if t.flaeche { 1. } else { t.h };
             }
-            if norm(v) == 0. {
+            let mut moment = l.moment.unwrap_or_default();
+            if l.moment.is_some() && (l.punkt.is_none() || l.manuelles_gewicht || l.eigengewicht) {
+                return Err(format!("{} · Einzelmoment braucht einen Angriffspunkt und eine eigene Lastzeile ohne Eigengewicht",t.id));
+            }
+            if v.iter().chain(&moment).any(|x| !x.is_finite())
+                || norm(v) == 0. && norm(moment) == 0.
+            {
                 return Err(format!("{} · Lastbetrag fehlt", t.id));
             }
             if l.lokal {
                 let basis = achsen[&l.id];
-                v = std::array::from_fn(|i| (0..3).map(|j| v[j] * basis[j][i]).sum())
+                v = std::array::from_fn(|i| (0..3).map(|j| v[j] * basis[j][i]).sum());
+                moment = std::array::from_fn(|i| (0..3).map(|j| moment[j] * basis[j][i]).sum());
             }
             let punkt = l.punkt.map(|q| m.knoten(q));
             if punkt.is_some_and(|i| !w.contains_key(&i)) {
@@ -686,7 +701,12 @@ impl System {
                 if punkt.is_some_and(|k| k != i) {
                     continue;
                 }
-                for (j, &z) in v.iter().enumerate().filter(|(_, v)| **v != 0.) {
+                for (j, &z) in v
+                    .iter()
+                    .chain(&moment)
+                    .enumerate()
+                    .filter(|(_, v)| **v != 0.)
+                {
                     let f = z * if punkt.is_some() { 1. } else { a };
                     if m.lasten.len() > 1_000_000 {
                         return Err("Zu viele Lastanteile".into());
@@ -700,7 +720,6 @@ impl System {
                 }
             }
         }
-        m.pruefen()?;
         Ok(m)
     }
 }
@@ -775,6 +794,7 @@ impl System {
     pub fn fortschreiben(&self, alt: &Plan, neu: &Plan) -> Self {
         let mut s = System::quelle(neu);
         s.teilung = self.teilung;
+        s.arme = self.arme.clone();
         let vorher = Self::quelle(alt);
         // Die Reihenfolge und der Geschossname können sich ändern. Eine lokale
         // Höhenkorrektur gehört ausschließlich zum selben Geschoss-Token.
@@ -919,6 +939,19 @@ impl System {
                 (Some(_), None) => s
                     .aenderungen
                     .push(format!("{} · entfernt. Lager und Lastpfade prüfen.", k.id)),
+            }
+        }
+        for (i, arm) in self.arme.iter().enumerate() {
+            let altpunkt = arm.punkte(&self.teile);
+            let neuer = arm.punkte(&s.teile);
+            if altpunkt != neuer || neuer.is_err() {
+                s.aenderungen.push(format!(
+                    "Arm {} an {} · {:?} → {:?}. Versatz und Lager prüfen.",
+                    i + 1,
+                    arm.id,
+                    altpunkt,
+                    neuer
+                ));
             }
         }
         s
@@ -1155,6 +1188,96 @@ mod tests {
         let m = s.netz(&p).unwrap();
         assert!(m.schalen.iter().all(|q| q.2 == "M"));
         assert!((fem::rechnen(&m, false).unwrap().faelle[0].reaktion[2] - last).abs() < 1e-5);
+    }
+    #[test]
+    fn versatzarm_mit_kombination_und_stuetze() {
+        use crate::anschluss::{Anschluss, Stelle};
+        let p = Plan::neu();
+        let mut s = System::quelle(&p);
+        let mut b = teil("B", [0.; 3], [3., 0., 0.], false);
+        b.versatz = Some([0., 0.4, 0.]);
+        s.teile.push(b);
+        s.lager.push(Lager {
+            fix: [true; 6],
+            ..Default::default()
+        });
+        s.arme.push(Anschluss {
+            id: "B".into(),
+            stelle: Stelle::Anfang,
+            ziel: String::new(),
+            bezug: Stelle::Global([0.; 3]),
+        });
+        s.lasten.push(Last {
+            fall: "P".into(),
+            id: "B".into(),
+            v: [0., 0., -10.],
+            punkt: Some([3., 0.4, 0.]),
+            ..Default::default()
+        });
+        s.lasten.push(Last {
+            fall: "G".into(),
+            id: "B".into(),
+            v: [0., 0., -2.],
+            ..Default::default()
+        });
+        s.kombinationen.push(Kombination {
+            name: "K".into(),
+            faktoren: BTreeMap::from([("P".into(), 1.5), ("G".into(), 1.)]),
+        });
+        let m = s.netz(&p).unwrap();
+        let l = fem::rechnen(&m, false).unwrap();
+        let nah = |x: f64, y: f64| assert!((x - y).abs() < 1e-6, "{x} ≠ {y}");
+        for (fall, z, mx, my) in [("P", 10., 4., -30.), ("K", 21., 8.4, -54.)] {
+            let f = &l.faelle[m.faelle.iter().position(|k| k == fall).unwrap()];
+            nah(f.lager[0][2], z);
+            nah(f.lager[0][3], mx);
+            nah(f.lager[0][4], my);
+            nah(f.armkraefte[0].am_bezug[3], -mx);
+            nah(f.armkraefte[0].am_ende[3], 0.);
+        }
+        let mut stand = entwurf::Stand::neu(&p);
+        s.pruefer = "Softwaretest".into();
+        s.bestaetigt = s.stand(&p);
+        stand.system = s.clone();
+        let path = std::env::temp_dir().join(format!("arm-{}.json", p.bezug.projekt_id));
+        entwurf::speichern(&path, &p, &stand).unwrap();
+        let quelle = entwurf::lokal(&path).unwrap();
+        let geladen = entwurf::lesen(&path, &quelle).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(stand, geladen);
+        let bericht = crate::arbeit::erneut(&quelle, &geladen).unwrap();
+        assert_eq!(bericht["rigidLinks"][0]["id"], "B");
+        nah(
+            bericht["results"][2]["armkraefte"][0]["am_bezug"][3]
+                .as_f64()
+                .unwrap(),
+            -8.4,
+        );
+        s.teile.push(teil("S", [0., 0., -3.], [0.; 3], false));
+        s.lager[0].ort = [0., 0., -3.];
+        s.arme[0].ziel = "S".into();
+        s.arme[0].bezug = Stelle::Ende;
+        s.lasten[0].moment = Some([1., 0., 0.]);
+        assert_ne!(s.stand(&p), s.bestaetigt);
+        let m = s.netz(&p).unwrap();
+        let l = fem::rechnen(&m, false).unwrap();
+        let a = &m.arme[0];
+        let f = &l.faelle[1];
+        nah(f.lager[0][3], 3.);
+        let du = kreuz(f.drehung[a.bezug], a.vektor);
+        assert!(norm(du) > 1e-9);
+        for j in 0..3 {
+            nah(f.u[a.ende][j] - f.u[a.bezug][j], 1000. * du[j]);
+            nah(f.drehung[a.ende][j], f.drehung[a.bezug][j]);
+        }
+        s.teile[0].gelenke = Some([true, false]);
+        assert!(fem::rechnen(&s.netz(&p).unwrap(), false).is_err());
+        s.arme.push(s.arme[0].clone());
+        assert!(s
+            .netz(&p)
+            .err()
+            .unwrap()
+            .contains("mehrere starre Bindungen"));
     }
     #[test]
     fn gebaeude_und_datei() {

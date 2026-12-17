@@ -11,14 +11,60 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 type Ergebnis<T> = Result<T, String>;
+#[derive(Clone)]
 struct Teil {
     nr: Vec<usize>,
     k: Rc<Matrix>,
     lokal: Option<Rc<Matrix>>,
 }
+impl Teil {
+    /// Erst nach der lokalen Gelenkkondensation werden die Freiheitsgrade
+    /// auf die unabhängigen Bezugsknoten projiziert. Zur Auswertung bleibt
+    /// die ursprüngliche Matrix am tatsächlichen Element erhalten.
+    fn reduzieren(&self, b: &super::arm::Bindung) -> Teil {
+        if !self.nr.iter().any(|i| b.abhaengig[i / 6]) {
+            return self.clone();
+        }
+        let mut nr = Vec::new();
+        let mut index = BTreeMap::new();
+        let mut t = Vec::new();
+        for &d in &self.nr {
+            let mut zeile = vec![];
+            for &(j, x) in &b.abbildung[d] {
+                let p = *index.entry(j).or_insert_with(|| {
+                    nr.push(j);
+                    nr.len() - 1
+                });
+                zeile.push((p, x));
+            }
+            t.push(zeile);
+        }
+        let mut k = vec![vec![0.; nr.len()]; nr.len()];
+        for (i, u) in t.iter().enumerate() {
+            for (j, v) in t.iter().enumerate() {
+                let wert = self.k[i][j];
+                if wert == 0. {
+                    continue;
+                }
+                for &(a, x) in u {
+                    for &(b, y) in v {
+                        k[a][b] += x * wert * y;
+                    }
+                }
+            }
+        }
+        Teil {
+            nr,
+            k: Rc::new(k),
+            lokal: None,
+        }
+    }
+}
 #[derive(Clone, serde::Serialize)]
 pub struct Fall {
     pub u: Vec<Punkt>,
+    pub drehung: Vec<Punkt>,
+    pub armkraefte: Vec<super::arm::Armkraft>,
     pub last: [f64; 6],
     pub reaktion: [f64; 6],
     pub enden: Vec<[f64; 12]>,
@@ -45,6 +91,21 @@ impl Lauf {
         }
         Ok(Fall {
             u: f.u.iter().zip(&g.u).map(|(x, y)| sum(x, y, a, b)).collect(),
+            drehung: f
+                .drehung
+                .iter()
+                .zip(&g.drehung)
+                .map(|(x, y)| sum(x, y, a, b))
+                .collect(),
+            armkraefte: f
+                .armkraefte
+                .iter()
+                .zip(&g.armkraefte)
+                .map(|(x, y)| super::arm::Armkraft {
+                    am_bezug: sum(&x.am_bezug, &y.am_bezug, a, b),
+                    am_ende: sum(&x.am_ende, &y.am_ende, a, b),
+                })
+                .collect(),
             last: sum(&f.last, &g.last, a, b),
             reaktion: sum(&f.reaktion, &g.reaktion, a, b),
             enden: f
@@ -264,18 +325,38 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
     for &(i, d, z, fall) in &m.lasten {
         lasten[fall][6 * i + d] += z;
     }
+    let bindung = super::arm::Bindung::neu(m)?;
+    let reduziert: Vec<_> = teile.iter().map(|t| t.reduzieren(&bindung)).collect();
+    for a in &m.arme {
+        gekoppelt[a.bezug] = true;
+        gekoppelt[a.ende] = true;
+    }
+    let mut rechts = lasten.clone();
+    for f in &mut rechts {
+        bindung.kraefte(m, f);
+    }
     let mut aktiv = vec![false; k];
-    for teil in &teile {
+    for teil in &reduziert {
         for (i, &j) in teil.nr.iter().enumerate() {
             aktiv[j] |= teil.k[i][i] > 0.;
         }
     }
-    if aktiv
-        .iter()
-        .enumerate()
-        .any(|(i, a)| !*a && (i % 6 < 3 || lasten.iter().any(|fall| fall[i] != 0.)))
-    {
-        return Err("Freier Knoten oder unbelegter Lastangriff.".into());
+    for i in 0..k {
+        let j = i / 6;
+        if bindung.abhaengig[j] {
+            continue;
+        }
+        let fest = m.fix.get(&j).is_some_and(|x| x[i % 6]);
+        if m.federn.get(&j).is_some_and(|c| c[i % 6] > 0.) {
+            aktiv[i] = true;
+        }
+        if !fest && !aktiv[i] && (i % 6 < 3 || rechts.iter().any(|fall| fall[i].abs() > 1e-10)) {
+            return Err(format!(
+                "{} · Freiheitsgrad {} ohne Steifigkeit. Last, Versatzarm und Gelenke prüfen.",
+                m.bezug(j),
+                i % 6 + 1
+            ));
+        }
     }
     // Nur an reinen, ebenen Schalenknoten ist die Bohrrotation unbestimmt.
     // Die größte Normalkomponente liefert eine unabhängige Zweierbasis.
@@ -292,6 +373,15 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
         let j = (0..3)
             .max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs()))
             .unwrap();
+        if rechts.iter().any(|fall| {
+            (0..3)
+                .map(|d| fall[6 * i + 3 + d] * n[d])
+                .sum::<f64>()
+                .abs()
+                > 1e-9
+        }) {
+            return Err(format!("{} · Moment um die Flächennormale ohne Bohrsteifigkeit. Anschluss oder Lastverteilung prüfen.",m.bezug(i)));
+        }
         aktiv[6 * i + 3 + j] = false;
     }
     let mut folge: Vec<_> = (0..m.punkte.len()).collect();
@@ -315,7 +405,7 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
         index[*nr] = i;
     }
     let mut left: Vec<_> = (0..ids.len()).collect();
-    for t in &teile {
+    for t in &reduziert {
         let min = t.nr.iter().map(|n| index[*n]).min().unwrap();
         for nr in &t.nr {
             let i = index[*nr];
@@ -338,7 +428,7 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
         .enumerate()
         .map(|(i, l)| vec![0.; i + 1 - l])
         .collect();
-    for t in &teile {
+    for t in &reduziert {
         for (i, nr) in t.nr.iter().enumerate() {
             let a = index[*nr];
             if a == AUS {
@@ -357,7 +447,7 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
             rows[j][j - left[j]] += c[i % 6];
         }
     }
-    let mut f: Vec<Vec<f64>> = lasten
+    let mut f: Vec<Vec<f64>> = rechts
         .iter()
         .map(|v| ids.iter().map(|id| v[*id]).collect())
         .collect();
@@ -395,6 +485,7 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
         for (id, x) in ids.iter().zip(&f[fall]) {
             u[*id] = *x;
         }
+        bindung.ausdehnen(m, &mut u);
         for t in &teile {
             let mul = |row: &[f64]| row.iter().zip(&t.nr).map(|(v, j)| v * u[*j]).sum::<f64>();
             for (i, nr) in t.nr.iter().enumerate() {
@@ -446,6 +537,7 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
                 schalen.push((0..4).map(|i| mul(&t.k[5 * i + 2])).collect());
             }
         }
+        let armkraefte = bindung.kraefte(m, &mut r);
         let mut fehler = ids
             .iter()
             .map(|j| (r[*j] + m.federn.get(&(j / 6)).map_or(0., |c| c[j % 6] * u[*j])).abs())
@@ -478,11 +570,14 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
         if fehler >= 1e-5 {
             return Err("Kräfte oder Momente sind nicht im Gleichgewicht.".into());
         }
+        let drehung = u.chunks_exact(6).map(|q| [q[3], q[4], q[5]]).collect();
         let u = u
             .chunks_exact(6)
             .map(|q| [q[0] * 1000., q[1] * 1000., q[2] * 1000.])
             .collect();
         Ok(Fall {
+            drehung,
+            armkraefte,
             u,
             last,
             reaktion,

@@ -1,4 +1,5 @@
 //! Eigenständiger Einstieg. Kein lokaler PLAN-Checkout und kein Server erforderlich.
+mod anschluss;
 mod ansicht;
 mod anzeige;
 mod app;
