@@ -131,6 +131,12 @@ impl System {
         let mut s = Self {
             name: p.name.clone(),
             revision: p.bezug.revision.clone(),
+            hoehen: p
+                .ebenen
+                .iter()
+                .cloned()
+                .zip(p.geschosse.iter().map(|g| g.ffb))
+                .collect(),
             teilung: 2,
             ..Default::default()
         };
@@ -224,6 +230,20 @@ impl System {
                         _ => {}
                     }
                 }
+                if let Some(g) = p.geschosse.get(t.geschoss) {
+                    if t.token == g.platte || t.art == "Dach" {
+                        if let Some([a, b]) = t.fach.bereich {
+                            k.grund=format!("PLAN · {} · Rohplatte von {a:.4} bis {b:.4} m. Mittelfläche bei {:.4} m. {} Öffnungen. Tragwirkung und Auflager prüfen.",t.art,(a+b)/2.,t.fach.aussparungen.len());
+                        }
+                    } else if t.art == "Bodenaufbau" {
+                        k.grund = format!(
+                            "PLAN · Aufbau {:.4} m als Lastquelle prüfen. Gehört zur Platte {}.",
+                            g.aufbau, g.platte
+                        );
+                    } else if t.art == "Treppe" {
+                        k.grund=format!("PLAN · Öffnung in {} berücksichtigt. Treppenlauf und Lastabtrag separat zuordnen.",t.bezug.as_deref().unwrap_or_default());
+                    }
+                }
                 if k.punkte.is_none()
                     && k.kontur.is_empty()
                     && !k.flaeche
@@ -246,10 +266,24 @@ impl System {
                     && t.fach.bereich.is_none()
                 {
                     if let Some(&z) = self.hoehen.get(&k.geschoss).filter(|_| t.hoehe > 0.) {
-                        k.kontur = crate::polygon::rechteck([
-                            [t.a.x, t.a.y, z],
-                            [t.b.x, t.b.y, z + t.hoehe],
-                        ]);
+                        let (unten, oben) = if let Some(g) = p
+                            .geschosse
+                            .get(t.geschoss)
+                            .filter(|g| (g.ffb - z).abs() < 1e-8)
+                        {
+                            (
+                                g.mitte,
+                                if (t.hoehe - g.licht).abs() < 1e-7 {
+                                    g.oben
+                                } else {
+                                    z + t.hoehe
+                                },
+                            )
+                        } else {
+                            (z, z + t.hoehe)
+                        };
+                        k.kontur =
+                            crate::polygon::rechteck([[t.a.x, t.a.y, unten], [t.b.x, t.b.y, oben]]);
                         k.punkte = None;
                         k.loecher.clear();
                         if !k.offen.contains("Geänderte Quelle") {
@@ -270,7 +304,7 @@ impl System {
                                 ));
                             }
                         }
-                        k.grund=format!("PLAN-Wandachse · Unterkante {z} m · Höhe {} m. Tragfunktion und Öffnungen prüfen.",t.hoehe);
+                        k.grund=format!("PLAN-Wandachse ab FFB {z:.4} m · Höhe {:.4} m. Vorschlag für die Schale von {unten:.4} bis {oben:.4} m. Anschluss an Plattenmitten, Öffnungen und Eigengewicht der Verlängerung prüfen.",t.hoehe);
                     } else if k.punkte.is_none() {
                         k.offen = "Höhenlage der Wand und Öffnungen prüfen".into();
                     }
@@ -741,9 +775,41 @@ impl System {
     pub fn fortschreiben(&self, alt: &Plan, neu: &Plan) -> Self {
         let mut s = System::quelle(neu);
         s.teilung = self.teilung;
-        s.hoehen = self.hoehen.clone();
-        s.lager = self.lager.clone();
         let vorher = Self::quelle(alt);
+        // Die Reihenfolge und der Geschossname können sich ändern. Eine lokale
+        // Höhenkorrektur gehört ausschließlich zum selben Geschoss-Token.
+        for (i, name) in neu.ebenen.iter().enumerate() {
+            let altname = match neu.geschosse.get(i) {
+                Some(g) => alt
+                    .geschosse
+                    .iter()
+                    .position(|a| a.kennung == g.kennung)
+                    .map(|j| &alt.ebenen[j]),
+                None => Some(name),
+            };
+            if let Some(key) = altname {
+                if self.hoehen.get(key) != vorher.hoehen.get(key) {
+                    if let Some(&v) = self.hoehen.get(key) {
+                        s.hoehen.insert(name.clone(), v);
+                    } else {
+                        s.hoehen.remove(name);
+                    }
+                    s.aenderungen.push(format!(
+                        "{name} · Lokalen Höhenbezug beibehalten. Plattenanschlüsse prüfen."
+                    ));
+                }
+            }
+        }
+        let mut vorschlag = s.clone();
+        vorschlag.regeln(neu);
+        let mut altvorschlag = vorher.clone();
+        altvorschlag.hoehen = self.hoehen.clone();
+        altvorschlag.regeln(alt);
+        s.lager = if !self.lager.is_empty() && self.lager == altvorschlag.lager {
+            vorschlag.lager.clone()
+        } else {
+            self.lager.clone()
+        };
         let neu_last = std::mem::take(&mut s.lasten);
         let mut lokal = self.lasten.clone();
         let bisher = vorher.lasten;
@@ -791,8 +857,18 @@ impl System {
         s.annahmen = self.annahmen.clone();
         for k in &self.teile {
             match (alt.index(&k.id), neu.index(&k.id)) {
-                (Some(i), Some(j)) if alt.teile[i] == neu.teile[j] => s.teile[j] = k.clone(),
-                (Some(_), Some(j)) => {
+                (Some(i), Some(j))
+                    if alt.teile[i] == neu.teile[j]
+                        && altvorschlag.teile[i].kontur == vorschlag.teile[j].kontur
+                        && altvorschlag.teile[i].punkte == vorschlag.teile[j].punkte
+                        && altvorschlag.teile[i].loecher == vorschlag.teile[j].loecher =>
+                {
+                    s.teile[j] = k.clone();
+                    if k.geschoss == alt.ebenen[alt.teile[i].geschoss] {
+                        s.teile[j].geschoss = neu.ebenen[neu.teile[j].geschoss].clone();
+                    }
+                }
+                (Some(i), Some(j)) => {
                     let altteil = &alt.teile[alt.index(&k.id).unwrap()];
                     let neuteil = &neu.teile[j];
                     let a = serde_json::to_value(altteil).unwrap();
@@ -805,8 +881,34 @@ impl System {
                                 .push(format!("{} · {feld} {} → {}", k.id, a[feld], b[feld]));
                         }
                     }
+                    if altvorschlag.teile[i].kontur != vorschlag.teile[j].kontur
+                        || altvorschlag.teile[i].loecher != vorschlag.teile[j].loecher
+                    {
+                        s.aenderungen.push(format!("{} · Mittelfläche oder Öffnungen geändert. Anschluss an die neuen Platten prüfen.",k.id));
+                    }
                     if k.gesperrt {
                         s.teile[j] = k.clone();
+                        s.aenderungen.push(format!(
+                            "{} · Manuelle Sperre erhalten. Neue Quelle separat prüfen.",
+                            k.id
+                        ));
+                    } else {
+                        s.teile[j] = vorschlag.teile[j].clone();
+                        // Ergänzte Baustoffe bzw. Kennwerte aus lokalen Sammeländerungen erhalten.
+                        let t = &mut s.teile[j];
+                        let alt = &altvorschlag.teile[i];
+                        if k.material != alt.material {
+                            t.material = k.material.clone();
+                        }
+                        if k.e_gpa != alt.e_gpa {
+                            t.e_gpa = k.e_gpa;
+                        }
+                        if k.nu != alt.nu {
+                            t.nu = k.nu;
+                        }
+                        if k.wichte != alt.wichte {
+                            t.wichte = k.wichte;
+                        }
                     }
                     s.teile[j].offen.push_str(
                         " Geänderte Quelle · Geometrie, Lasten und Anschluss abgleichen.",

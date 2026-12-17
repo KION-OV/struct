@@ -40,6 +40,10 @@ Astra verwendet lokale Regeln und auf ausdrücklichen Aufruf einen selbst betrie
 
 ## Mit einem PLAN-Projekt arbeiten
 
+Bei einem PLAN-Haus liest STRUCT die Geschosskoten einschließlich Untergeschossen, die Boden- und Geschossplatten, die Dachplatte und die Treppenöffnungen direkt aus dem Projektkopf. Die Kennungen aus dem PLAN-Register bleiben erhalten. Prüfe den Lastabtrag der Treppe und die Auflast des Bodenaufbaus separat.
+
+Im Astra-Feld rechts kannst du mit einem normalen Satz nach dem ausgewählten Bauteil fragen oder eine Änderung vorschlagen lassen. Antworte im selben Feld auf Rückfragen. Der [Fachstand](docs/Fachstand.md) beschreibt den lokalen Grat-Anschluss, den Umfang der Vorschau und die getrennte Prüfung vor dem Gesamtlauf.
+
 Ziehe eine .kplan-Datei im Format 2 ins Fenster oder öffne sie über **Strg+O**. Beim Projektwechsel wird der gespeicherte Modellstand geprüft. In der Objektliste kannst du nach Art oder Kennung filtern, im Grundriss das Geschoss wechseln, zoomen und Bauteile auswählen. Unter **Projektstand** findest du „Mögliche Tragachsen je Geschoss“. Ein Klick auf den Geschossnamen öffnet die entsprechende Ebene.
 
 - **Strg+K** sucht Bereiche und Bauteile. Pfeiltasten wechseln den Treffer. Eingabe öffnet ihn, Esc führt zurück.

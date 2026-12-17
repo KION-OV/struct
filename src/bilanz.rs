@@ -275,7 +275,7 @@ impl Bilanz {
     }
     pub fn daten(&self, p: &Plan) -> Value {
         let teile:Vec<_>=p.teile.iter().map(|t|{let e=self.wert(p,t);json!({"source":t,"level":p.ebenen[t.geschoss],"assignment":e,"issues":self.befund(p,t,&e)})}).collect();
-        json!({"units":"m","fixtureOnly":p.bezug.beispiel,"source":p.bezug,"modelId":p.modell,"objects":teile,"wallsReviewed":self.waende,"supportsReviewed":self.lager})
+        json!({"units":"m","storeys":p.geschosse,"fixtureOnly":p.bezug.beispiel,"source":p.bezug,"modelId":p.modell,"objects":teile,"wallsReviewed":self.waende,"supportsReviewed":self.lager})
     }
     pub fn entwurf(&self, p: &Plan, request: Value) -> Result<Value, String> {
         let a: Auftrag = serde_json::from_value(request).map_err(|e| e.to_string())?;
@@ -491,6 +491,9 @@ pub fn vergleich(a: &Plan, b: &Plan) -> String {
             .filter(|t| !neu.contains(&t.token))
             .map(|t| t.token.as_str()),
     );
+    if a.geschosse != b.geschosse {
+        ids.push("Geschossbezüge und Plattenhöhen");
+    }
     if ids.is_empty() {
         return "Erfasste Geometrie und Fachwerte unverändert. Metadaten und Quellstand prüfen."
             .into();

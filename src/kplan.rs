@@ -370,3 +370,7 @@ mod tests {
         fs::remove_dir(&root).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "plan/haus_test.rs"]
+mod haus_test;

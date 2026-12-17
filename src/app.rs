@@ -907,7 +907,8 @@ impl App {
         });
         if !self.plan.bezug.beispiel {
             let alt = self.stand.clone();
-            self.platz.astra(ui, &self.plan, &mut self.stand);
+            self.platz
+                .astra(ui, &self.plan, &mut self.stand, self.wahl.as_deref());
             if alt != self.stand {
                 self.merke(alt, "Astra · Systemvorschlag");
                 self.weg(Seite::Arbeit);

@@ -1,5 +1,6 @@
 //! Eingaben kommen entweder aus dem mitgelieferten Teststand oder aus genau einer .kplan.
 //! Das Original wird nie als Fachentwurf verwendet oder verändert.
+mod haus;
 use crate::kplan;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -45,6 +46,7 @@ pub struct Plan {
     pub bezug: Bezug,
     pub teile: Vec<Bauteil>,
     pub ebenen: Vec<String>,
+    pub geschosse: Vec<haus::Geschoss>,
     pub aktiv: usize,
 }
 #[derive(Deserialize)]
@@ -55,12 +57,14 @@ struct Header {
     modell: Option<String>,
     book: Book,
     levels: Vec<Vec<u32>>,
+    #[serde(default)]
+    other: Vec<haus::Eintrag>,
 }
 #[derive(Deserialize)]
 struct Book {
     meta: Meta,
     #[serde(default)]
-    house: Option<Haus>,
+    house: Option<haus::Haus>,
 }
 #[derive(Deserialize)]
 struct Meta {
@@ -68,16 +72,11 @@ struct Meta {
     uid: String,
     revision: String,
 }
-#[derive(Deserialize)]
-struct Haus {
-    active: usize,
-    #[serde(default)]
-    datum: Datum,
-}
 #[derive(Deserialize, Default)]
 struct Datum {
     #[serde(default)]
     ground: usize,
+    offset: f64,
     #[serde(default)]
     names: std::collections::BTreeMap<usize, String>,
 }
@@ -147,6 +146,7 @@ impl Plan {
             pfad: None,
             bezug,
             teile: vec![],
+            geschosse: Vec::new(),
             ebenen: vec!["Lokal".into()],
             aktiv: 0,
         }
@@ -234,6 +234,7 @@ impl Plan {
                 beispiel: true,
             },
             teile,
+            geschosse: Vec::new(),
             ebenen: vec!["EG".into(), "1. OG".into()],
             aktiv: 0,
         }
@@ -251,15 +252,17 @@ impl Plan {
         if !(1..=512).contains(&n) || h.book.meta.uid.trim().is_empty() {
             return Err("Projekt- oder Geschosskennung fehlt.".into());
         }
+        let leer = Datum::default();
         let (aktiv, datum) = h
             .book
             .house
-            .map(|b| (b.active, b.datum))
-            .unwrap_or_default();
+            .as_ref()
+            .map(|b| (b.active, &b.datum))
+            .unwrap_or((0, &leer));
         if aktiv >= n || datum.ground >= n {
             return Err("Unbekanntes aktives Geschoss.".into());
         }
-        let ebenen = (0..n)
+        let ebenen: Vec<String> = (0..n)
             .map(|i| {
                 datum
                     .names
@@ -344,6 +347,16 @@ impl Plan {
         if !ids.is_empty() {
             return Err("Der Plan enthält unaufgelöste Referenzen.".into());
         }
+        let geschosse = if let Some(haus) = h.book.house {
+            haus.lesen(&h.other, &ebenen, faktor, &mut teile)?
+        } else {
+            if h.other.iter().any(|e| e.gebaeudeteil()) {
+                return Err(
+                    "PLAN-Gebäudedaten für registrierte Platten oder Treppen fehlen".into(),
+                );
+            }
+            Vec::new()
+        };
         let meta = h.book.meta;
         Ok(Self {
             modell: h.modell,
@@ -356,6 +369,7 @@ impl Plan {
                 beispiel: false,
             },
             ebenen,
+            geschosse,
             aktiv,
             teile,
         })

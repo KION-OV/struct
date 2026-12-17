@@ -29,8 +29,10 @@ pub struct Platz {
     lauf: Option<(String, Receiver<R<Ergebnis>>, Arc<AtomicBool>)>,
     fertig: Option<(String, Ergebnis)>,
     vorschlag: Option<(String, System)>,
-    ki: Option<(String, Receiver<R<System>>)>,
+    ki: Option<(String, Receiver<R<crate::astra::Reaktion>>)>,
     frage: String,
+    verlauf: Vec<(String, String)>,
+    eingabe: String,
     modell: String,
     port: u16,
     seite: usize,
@@ -451,56 +453,146 @@ impl Platz {
     pub fn bauteile(&mut self) {
         self.seite = 0;
     }
-    fn anfordern(&mut self, ctx: &Context, p: &Plan, stand: &Stand) -> R<()> {
+    fn anfordern(&mut self, ctx: &Context, p: &Plan, stand: &Stand, wahl: Option<&str>) -> R<()> {
         p.aktuell()?;
+        if self.frage.trim().is_empty() {
+            return Err("Bitte eine Frage oder Änderung eingeben.".into());
+        }
         let key = stand.system.stand(p);
-        let mut s = if let Some((_, entwurf)) = &self.vorschlag {
-            entwurf.clone()
+        let s = self
+            .vorschlag
+            .as_ref()
+            .map(|(_, v)| v)
+            .unwrap_or(&stand.system)
+            .clone();
+        if wahl.is_some_and(|id| s.teile.iter().any(|t| t.gesperrt && t.id == id)) {
+            return Err("Die Auswahl ist vor Astra geschützt. Für diese Anfrage die Sperre am Bauteil lösen oder die Auswahl wechseln.".into());
+        }
+        let regeln = if self.vorschlag.is_none() {
+            let mut v = s.clone();
+            v.regeln(p);
+            Some(v)
         } else {
-            let mut neu = stand.system.clone();
-            neu.regeln(p);
-            neu
+            None
         };
-        s.bestaetigt.clear();
+        let mut ergebnis = Value::Null;
+        if let Some((_, e)) = self.fertig.as_ref().filter(|(k, _)| {
+            *k == key && self.vorschlag.is_none() && stand.system.bestaetigt == key
+        }) {
+            let i = self.fall.min(e.m.faelle.len() - 1);
+            let f = &e.l.faelle[i];
+            ergebnis = json!({"fall":e.m.faelle[i],"globalMaxMm":f.spitze().1,"wahlMaxMm":wahl.and_then(|id|spitzen(e).get(&(id.to_owned(),e.m.faelle[i].clone())).copied()),"lagerSummeKnKnm":f.reaktion,"rest":f.fehler});
+        }
+        let kon = crate::astra::Kontext {
+            wahl: wahl.map(str::to_owned),
+            verlauf: self.verlauf.clone(),
+            ergebnis,
+            regeln,
+        };
         let (tx, rx) = channel();
-        let (frage, modell, port) = (self.frage.clone(), self.modell.clone(), self.port);
+        self.eingabe = std::mem::take(&mut self.frage);
+        self.meldung.clear();
+        let (frage, modell, port) = (self.eingabe.clone(), self.modell.clone(), self.port);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(crate::astra::lokal(s, frage, modell, port));
+            let _ = tx.send(crate::astra::lokal(s, frage, modell, port, kon));
             ctx.request_repaint();
         });
-        self.ki = Some((hash(&(&key, &self.vorschlag)), rx));
+        self.ki = Some((hash(&(&key, &self.vorschlag, wahl)), rx));
         Ok(())
     }
-    pub fn astra(&mut self, ui: &mut Ui, p: &Plan, stand: &mut Stand) {
+    pub fn astra(&mut self, ui: &mut Ui, p: &Plan, stand: &mut Stand, wahl: Option<&str>) {
         let key = stand.system.stand(p);
         if self.vorschlag.as_ref().is_some_and(|(k, _)| *k != key) {
             self.vorschlag = None;
         }
-        ui.label(txt("Lokale Regeln schlagen Tragrollen, zentrierte Achsen, gemeinsame Knoten und mögliche Fußlager vor. Gesperrte Teile bleiben erhalten."));
-        if ui.button("System vorbereiten").clicked() {
+        if let Some(id) = wahl {
+            ui.label(txt(format!("Auswahl · {id}")));
+        }
+        ui.collapsing("KI auf diesem Rechner",|ui|{
+            ui.label(txt("Nur für lokale Inferenz ohne Weiterleitung. Anfrage, Dialog, sichtbare ungesperrte Objekte, Lager, Lasten, Kombinationen und verfügbare Ergebniswerte gehen nach Absenden an 127.0.0.1."));
+            ui.horizontal_wrapped(|ui|{ui.label("Port");ui.add(DragValue::new(&mut self.port));});
+            ui.add(TextEdit::singleline(&mut self.modell).hint_text("Lokales Modell"));
+        });
+        if !self.verlauf.is_empty() {
+            ScrollArea::vertical()
+                .id_salt("astra-verlauf")
+                .max_height(220.)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for (frage, antwort) in &self.verlauf {
+                        ui.label(txt(format!("Du · {frage}")));
+                        ui.label(antwort);
+                    }
+                });
+            if self.ki.is_none() && ui.small_button("Gespräch zurücksetzen").clicked() {
+                self.verlauf.clear();
+                self.frage.clear();
+                self.meldung.clear();
+            }
+        }
+        let feld = ui.add(
+            TextEdit::singleline(&mut self.frage)
+                .desired_width(f32::INFINITY)
+                .hint_text("Was möchtest du klären oder ändern?"),
+        );
+        if self.ki.is_none()
+            && (ui.button("Astra fragen").clicked()
+                || feld.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+        {
+            if let Err(e) = self.anfordern(ui.ctx(), p, stand, wahl) {
+                self.meldung = e;
+            }
+        }
+        if ui.button("System vorbereiten · lokale Regeln").clicked() {
             let mut s = stand.system.clone();
             s.regeln(p);
             self.vorschlag = Some((key.clone(), s));
         }
-        ui.collapsing("KI auf diesem Rechner",|ui|{
- ui.label(txt("Nur für einen lokal betriebenen Inferenzserver ohne Weiterleitung. Sendet nach Klick ungesperrte Objekte, Lasten ohne Fremdquelle, Kombinationen und Lager an 127.0.0.1."));
- ui.horizontal_wrapped(|ui|{ui.label("Port");ui.add(DragValue::new(&mut self.port));});
- ui.add(TextEdit::singleline(&mut self.modell).hint_text("Lokales Modell"));
- ui.add(TextEdit::multiline(&mut self.frage).desired_rows(2).hint_text("Auftrag an Astra"));
- if self.ki.is_none()&&ui.button("Lokal Vorschlag anfordern").clicked(){
- if let Err(e)=self.anfordern(ui.ctx(),p,stand){self.meldung=e;}
- }
- });
         if let Some((k, rx)) = &self.ki {
             match rx.try_recv() {
                 Ok(r) => {
-                    match r {
-                        Ok(s) if *k == hash(&(&key, &self.vorschlag)) => {
-                            self.vorschlag = Some((key.clone(), s))
+                    let aktuell = *k == hash(&(&key, &self.vorschlag, wahl)) && p.aktuell().is_ok();
+                    if !aktuell {
+                        self.meldung = "Stand oder Auswahl geändert. Antwort verworfen.".into();
+                    } else {
+                        let text = match r {
+                            Ok(mut reaktion) => {
+                                if let Some(v) = reaktion.vorschlag {
+                                    self.vorschlag = Some((key.clone(), v));
+                                }
+                                if reaktion.pruefen {
+                                    let v = self
+                                        .vorschlag
+                                        .as_ref()
+                                        .map(|(_, s)| s)
+                                        .unwrap_or(&stand.system);
+                                    let hinweis=match v.netz(p){
+                                        Ok(m)=>format!("{} Knoten, {} Stäbe, {} Schalen. {} Keine Stabilitätsfreigabe.",m.punkte.len(),m.staebe.len(),m.schalen.len(),wahl.map(|id|format!("Weg zum Lager {:?}",m.pfad(id))).unwrap_or_default()),
+                                        Err(e)=>e
+                                    };
+                                    reaktion.text.push_str(&format!(
+                                        "
+Netzprüfung · {hinweis}"
+                                    ));
+                                }
+                                format!(
+                                    "Lokale KI · {}
+Fachlich prüfen. Keine Freigabe.",
+                                    reaktion.text
+                                )
+                            }
+                            Err(e) => {
+                                if self.frage.is_empty() {
+                                    self.frage = self.eingabe.clone();
+                                }
+                                format!("Astra konnte die Anfrage nicht ausführen. {e} Manuelle Eingabe bleibt möglich.")
+                            }
+                        };
+                        self.verlauf.push((std::mem::take(&mut self.eingabe), text));
+                        if self.verlauf.len() > 6 {
+                            self.verlauf.remove(0);
                         }
-                        Ok(_) => self.meldung = "Stand geändert. KI-Vorschlag verworfen.".into(),
-                        Err(e) => self.meldung = e,
                     }
                     self.ki = None;
                 }
@@ -509,6 +601,7 @@ impl Platz {
                     self.meldung = "KI-Verbindung abgebrochen".into();
                 }
                 Err(_) => {
+                    ui.label(txt(&self.eingabe));
                     ui.spinner();
                     if ui.button("Antwort verwerfen").clicked() {
                         self.ki = None;
@@ -531,6 +624,13 @@ impl Platz {
                     s.lasten.len()
                 ));
             }
+            if s.teilung != stand.system.teilung {
+                ui.add(
+                    DragValue::new(&mut s.teilung)
+                        .range(1..=24)
+                        .prefix("Netzteilung "),
+                );
+            }
             ui.label(txt(&s.annahmen));
             for (i, t) in s.teile.iter_mut().enumerate() {
                 if stand.system.teile.get(i) != Some(t) {
@@ -546,6 +646,9 @@ impl Platz {
             if primary(ui, "Vorschlag übernehmen").clicked() {
                 match p.aktuell() {
                     Ok(()) => {
+                        if let Some((_, antwort)) = self.verlauf.last_mut() {
+                            antwort.push_str(" Vorschau ausdrücklich übernommen.");
+                        }
                         stand.system = s.clone();
                         stand.vorschlag=Some("Systemvorschlag im lokalen Entwurf übernommen. Annahmen vor der Rechnung prüfen.".into());
                         fertig = true;
@@ -554,6 +657,9 @@ impl Platz {
                 }
             }
             if ui.button("Verwerfen").clicked() {
+                if let Some((_, antwort)) = self.verlauf.last_mut() {
+                    antwort.push_str(" Vorschau verworfen.");
+                }
                 fertig = true
             }
         }
@@ -613,8 +719,13 @@ impl Platz {
         if self.seite == 0 {
             if p.pfad.is_some() {
                 ui.collapsing("Geschosshöhen für Astra · PLAN-Wände",|ui|{
- ui.label(txt("Unterkanten im gemeinsamen XYZ-System eintragen. Danach rechts das System vorbereiten und Öffnungen prüfen."));
- for name in &p.ebenen{ui.horizontal_wrapped(|ui|{
+ ui.label(txt("OK Fertigfußboden in m. Eigene Höhen ändern die Wandvorschläge, die Platten bleiben an der PLAN-Kote. Danach System erneut vorbereiten und Anschlüsse prüfen."));
+ for (i,name) in p.ebenen.iter().enumerate(){
+ if let Some(g)=p.geschosse.get(i){
+    ui.label(txt(format!("{name} · {} · PLAN FFB {:.4} m · lichte Höhe {:.4} m · Aufbau {:.4} m · Plattenmitten {:.4} / {:.4} m",g.kennung,g.ffb,g.licht,g.aufbau,g.mitte,g.oben)));
+    if s.hoehen.get(name)!=Some(&g.ffb)&&ui.button(format!("{name} auf PLAN-Höhe zurücksetzen")).clicked(){s.hoehen.insert(name.clone(),g.ffb);}
+ }
+ ui.horizontal_wrapped(|ui|{
  let mut z=s.hoehen.get(name).copied();option(ui,&format!("{} · m",name),&mut z);if let Some(h)=z{s.hoehen.insert(name.clone(),h);}else{s.hoehen.remove(name);}
  });}
  });
@@ -1193,7 +1304,7 @@ fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool
                     .collect::<Vec<_>>()
             })
             .collect();
-    json!({"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}})
+    json!({"storeys":p.geschosse,"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}})
 }
 fn export(p: &Plan, a: Option<&Value>, an_plan: bool, data: Value) -> R<Value> {
     p.aktuell()?;
@@ -1252,29 +1363,43 @@ fn wand_vorschau(grat: bool) {
         grund: "Synthetische schräge Wand unter einer tragenden Decke auf Streifenfundament".into(),
         ..Default::default()
     });
+    assert_eq!(
+        crate::astra::flaechenlage(&stand.system.teile[0]),
+        Some("lotrecht, nur im Grundriss gedreht")
+    );
     let alt = stand.clone();
-    platz.frage="Schlage für die im Grundriss schräge Wand W-SYN-17 eine Tragrolle vor. Begründe die Lastabtragung und nenne eine Alternative in höchstens zwei kurzen Sätzen. Nur werkzeug, id, rolle und grund im Eintrag unter vorschlaege.".into();
+    platz.frage="Wie würdest du die schräge Wand unter der Decke ansetzen? Mach mir bitte einen Vorschlag für die Tragfunktion und sag kurz, wie sie die Lasten weitergibt und was alternativ infrage kommt.".into();
     let ctx = Context::default();
     crate::design::style(&ctx);
     if grat {
         assert_eq!((platz.modell.as_str(), platz.port), ("grat", 18473));
-        platz.anfordern(&ctx, &p, &stand).unwrap();
+        platz.anfordern(&ctx, &p, &stand, Some("W-SYN-17")).unwrap();
     } else {
         let mut v = stand.system.clone();
         v.teile[0].grund = "Synthetische Antwort für den isolierten Vorschautest".into();
         v.teile[0].rolle = Rolle::Tragend;
         let (tx, rx) = channel();
-        tx.send(Ok(v)).unwrap();
-        platz.ki = Some((hash(&(&stand.system.stand(&p), &platz.vorschlag)), rx));
+        tx.send(Ok(crate::astra::Reaktion {
+            text: "Lokale Testantwort".into(),
+            vorschlag: Some(v),
+            pruefen: false,
+        }))
+        .unwrap();
+        platz.ki = Some((
+            hash(&(&stand.system.stand(&p), &platz.vorschlag, Some("W-SYN-17"))),
+            rx,
+        ));
     }
     let start = std::time::Instant::now();
     while platz.ki.is_some() {
-        assert!(start.elapsed().as_secs() < 130, "Zeitüberschreitung");
+        assert!(start.elapsed().as_secs() < 320, "Zeitüberschreitung");
         std::thread::sleep(std::time::Duration::from_millis(100));
         let _ = ctx.run(Default::default(), |ctx| {
-            CentralPanel::default().show(ctx, |ui| platz.astra(ui, &p, &mut stand));
+            CentralPanel::default()
+                .show(ctx, |ui| platz.astra(ui, &p, &mut stand, Some("W-SYN-17")));
         });
     }
+    println!("{:?}", platz.verlauf);
     assert_eq!(stand, alt);
     let (_, v) = platz.vorschlag.as_ref().expect(&platz.meldung);
     let t = &v.teile[0];
