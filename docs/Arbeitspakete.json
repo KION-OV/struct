@@ -1,0 +1,92 @@
+[
+  {
+    "code": "STRUCT-01",
+    "product": "KIONOV.struct",
+    "title": "PLAN-Gesamtmodell und Bilanz der Objekte",
+    "detail": "Alle Gebäudeteile einschließlich Untergeschossen, Tragwänden, Decken, Dach und Gründung einlesen. Geometrie in m normalisieren und jede physische ID als tragend, nichttragend, offen oder ersetzt klassifizieren.",
+    "accept": "Kein Objekt verschwindet. Ein nicht behandelter tragender Körper verhindert die Bezeichnung „Gesamtmodell“. Ein Geschossfilter ändert nur die Anzeige, niemals die Rechenmenge.",
+    "source": "PLAN · wholeBuilding",
+    "order": 1,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "STRUCT-02",
+    "product": "KIONOV.struct",
+    "title": "Astra schlägt das statische System vor",
+    "detail": "Stabachsen, Mittelflächen, Knoten, Lager, biegesteife oder gelenkige Anschlüsse, Versätze und Deckenwirkung aus dem Modell vorschlagen. Quelle und Begründung je Annahme mit alternativer Interpretation zeigen.",
+    "accept": "Für den Pilot erscheinen zwei Wandscheiben und die Fußlager als offene Entscheidungen. Ein 12-mm-Spalt wird markiert und ohne Bestätigung nicht überbrückt. Eine manuelle Sperre bleibt beim neuen Vorschlag erhalten.",
+    "source": "PLAN · wholeBuilding",
+    "order": 2,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "STRUCT-03",
+    "product": "KIONOV.struct",
+    "title": "Verbindungen, Material und Lastpfade",
+    "detail": "Freiheitsgrade, Querschnitte, lokale Achsen, Baustoffe und Auflagersteifigkeiten prüfen. Lastpfad bis zu den Auflagern verfolgen. Nichttragende Teile bei Bedarf als Lastquelle behalten.",
+    "accept": "Eine frei schwebende Decke, ein Mechanismus und eine fehlende Materialzuordnung erzeugen unterschiedliche lokalisierte Befunde. Keine versteckte Feder repariert eine Instabilität.",
+    "source": "PLAN · wholeBuilding",
+    "order": 3,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "STRUCT-04",
+    "product": "KIONOV.struct",
+    "title": "Einwirkungen und Kombinationen",
+    "detail": "Einzel-, Linien- und Flächenlasten mit Koordinatensystem und Einheiten führen. Automatisches Eigengewicht je Körper kontrollieren. Kombinationen und Faktoren explizit versionieren.",
+    "accept": "3 kN/m² auf 24 m² ergeben 72 kN. Die Resultierende muss nach der Verteilung erhalten bleiben. Doppeltes Eigengewicht blockiert den Lauf. Das Flächenbeispiel ist ein separater Lasttest.",
+    "source": "PLAN · wholeBuilding",
+    "order": 4,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "STRUCT-05",
+    "product": "KIONOV.struct",
+    "title": "Gemeinsames FE-Netz",
+    "detail": "Stäbe, Platten und Wände mit kompatiblen Übergängen vernetzen. Aussparungen als freie Ränder berücksichtigen. Verzerrung, Doppelknoten, Kopplungen und unzulässige Freiheitsgrade prüfen.",
+    "accept": "Ein Modell mit Öffnung hat keine Elemente über dem Loch. Eine bewusst getrennte Wandkante meldet den fehlenden Anschluss. Jeder Ergebniswert führt zurück zu einem PLAN-Objekt.",
+    "source": "PLAN · wholeBuilding",
+    "order": 5,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "STRUCT-06",
+    "product": "KIONOV.struct",
+    "title": "Globaler FEM-Löser",
+    "detail": "Globale Steifigkeit, Randbedingungen und Lastvektoren aufbauen. Alle freigegebenen Lastfälle und Kombinationen in einem Auftrag rechnen. Abbruch, Speichergrenzen, Singularitäten und Protokolle behandeln.",
+    "accept": "Der Gesamtfall enthält beide Geschosse und das Dach. Im Test FE-06 sind 1.120 Knoten, 557 Stab- und 864 Schalenelemente gekoppelt. Eine fehlende Geschossebene, ein mechanisch unzulässiger Zustand oder ein abgebrochener Lauf darf keinen vollständigen Ergebnisstand erzeugen.",
+    "source": "PLAN · wholeBuilding",
+    "order": 6,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "STRUCT-07",
+    "product": "KIONOV.struct",
+    "title": "Ergebnis und Rücksprung",
+    "detail": "Verformungen, Lagerreaktionen, Stabschnittgrößen und Flächenergebnisse mit Achsen, Vorzeichen und Einheiten ausgeben. Von der Hüllkurve zum maßgebenden Lastfall springen.",
+    "accept": "Die Auswahl UZ-04 liefert im Test FE-06 sieben Knoten und sechs Stabelemente aus demselben Lauf. Die Mitte hat rund −0,110 mm in z. Beim Auswählen wird kein neuer Rechenauftrag erzeugt.",
+    "source": "PLAN · wholeBuilding",
+    "order": 7,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "STRUCT-08",
+    "product": "KIONOV.struct",
+    "title": "Gegenrechnung und Netzstudie",
+    "detail": "Analytische Einzelfälle, unabhängige Modellrechnung, Kraft- und Momentenbilanz sowie Netzverfeinerung dokumentieren. Lokale Spitzen und Glättung getrennt anzeigen.",
+    "accept": "R-01 liefert bei 6 m Spannweite und 20 kN/m Gleichlast je 60 kN und 90 kNm in Feldmitte. Der Gebäudetest zeigt noch rund 7,4 % Änderung des maximalen Knotenbetrags. Gleichgewicht allein erteilt keine Netzfreigabe.",
+    "source": "PLAN · wholeBuilding",
+    "order": 8,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "STRUCT-09",
+    "product": "KIONOV.struct",
+    "title": "Änderungen aus PLAN",
+    "detail": "Bei einer neuen Revision Querschnitte, Lage, Verbindungen und Lastflächen abgleichen. Alte Resultate als überholt markieren. Nach Klärung eine globale Neuberechnung auslösen.",
+    "accept": "Wird eine Stütze verschoben, aktualisieren sich auch Ergebnisse anderer betroffener Elemente. Eine reine Umbenennung ohne fachliche Auswirkung löst nur eine Metadatenänderung aus.",
+    "source": "PLAN · wholeBuilding",
+    "order": 9,
+    "state": "Vorgeschlagen"
+  }
+]

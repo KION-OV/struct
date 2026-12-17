@@ -1,0 +1,309 @@
+//! Eine globale Matrix je Variante, gemeinsame Cholesky-Zerlegung für beide Lastfälle.
+//! Symmetrischer Profilspeicher mit nach X, Y, Z sortierten Knoten.
+use super::{
+    abzug,
+    element::{self, Matrix},
+    kreuz,
+    netz::Netz,
+    norm, Punkt,
+};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+type Ergebnis<T> = Result<T, String>;
+struct Teil {
+    nr: Vec<usize>,
+    k: Rc<Matrix>,
+    lokal: Option<Rc<Matrix>>,
+}
+#[derive(Clone)]
+pub struct Fall {
+    pub u: Vec<Punkt>,
+    pub last: [f64; 6],
+    pub reaktion: [f64; 6],
+    pub my: Vec<[f64; 2]>,
+    pub lager: Vec<[f64; 6]>,
+    pub fehler: f64,
+}
+pub struct Lauf {
+    pub faelle: [Fall; 2],
+    pub anzahl: usize,
+}
+impl Lauf {
+    pub fn kombinieren(&self, a: f64, b: f64) -> Ergebnis<Fall> {
+        if !(0.0..=2.).contains(&a) || !(-2.0..=2.).contains(&b) || a + b.abs() == 0. {
+            return Err("Mindestens eine Testlast wählen.".into());
+        }
+        let [f, g] = &self.faelle;
+        fn sum<const N: usize>(x: &[f64; N], y: &[f64; N], a: f64, b: f64) -> [f64; N] {
+            std::array::from_fn(|i| a * x[i] + b * y[i])
+        }
+        Ok(Fall {
+            u: f.u.iter().zip(&g.u).map(|(x, y)| sum(x, y, a, b)).collect(),
+            last: sum(&f.last, &g.last, a, b),
+            reaktion: sum(&f.reaktion, &g.reaktion, a, b),
+            my: f
+                .my
+                .iter()
+                .zip(&g.my)
+                .map(|(x, y)| sum(x, y, a, b))
+                .collect(),
+            lager: f
+                .lager
+                .iter()
+                .zip(&g.lager)
+                .map(|(x, y)| sum(x, y, a, b))
+                .collect(),
+            fehler: a * f.fehler + b.abs() * g.fehler,
+        })
+    }
+}
+impl Fall {
+    pub fn spitze(&self) -> (usize, f64) {
+        self.u.iter().enumerate().fold((0, 0.), |(k, m), (i, p)| {
+            let v = norm(*p);
+            if v > m {
+                (i, v)
+            } else {
+                (k, m)
+            }
+        })
+    }
+}
+fn loese(mut rows: Matrix, left: &[usize], lasten: &mut [Vec<f64>]) -> Ergebnis<()> {
+    for i in 0..rows.len() {
+        let (vorher, rest) = rows.split_at_mut(i);
+        let s = left[i];
+        let r = &mut rest[0];
+        let diag = i - s;
+        let mut d = r[diag];
+        for j in s..i {
+            let l = left[j];
+            let q = &vorher[j];
+            let start = s.max(l);
+            let mut a = r[j - s];
+            for (p, v) in r[start - s..j - s].iter().zip(&q[start - l..j - l]) {
+                a -= p * v;
+            }
+            a /= q[j - l];
+            r[j - s] = a;
+            d -= a * a;
+        }
+        if !d.is_finite() || d <= 1e-10 * r[diag] {
+            return Err(format!(
+                "System instabil oder schlecht konditioniert bei Gleichung {}.",
+                i + 1
+            ));
+        }
+        r[diag] = d.sqrt();
+    }
+    for f in lasten {
+        for (i, r) in rows.iter().enumerate() {
+            let s = left[i];
+            let mut v = f[i];
+            for j in s..i {
+                v -= r[j - s] * f[j];
+            }
+            f[i] = v / r[i - s];
+        }
+        for (i, r) in rows.iter().enumerate().rev() {
+            let s = left[i];
+            f[i] /= r[i - s];
+            for j in s..i {
+                f[j] -= r[j - s] * f[i];
+            }
+        }
+    }
+    Ok(())
+}
+const AUS: usize = usize::MAX;
+pub fn rechnen(m: &Netz, gelenk: bool) -> Ergebnis<Lauf> {
+    let k = 6 * m.punkte.len();
+    let mut lasten = [vec![0.; k], vec![0.; k]];
+    let mut teile = Vec::new();
+    for (a, b, w, h, id) in &m.staebe {
+        let (kg, kt) = element::stab(m.punkte[*a], m.punkte[*b], *w, *h);
+        let nr = [*a, *b]
+            .into_iter()
+            .flat_map(|x| 6 * x..6 * x + 6)
+            .collect();
+        teile.push(Teil {
+            nr,
+            k: Rc::new(kg),
+            lokal: (id == "UZ-04").then(|| Rc::new(kt)),
+        });
+    }
+    let mut cache = BTreeMap::new();
+    for (q, t, id) in &m.schalen {
+        let [p0, p1, _, p3] = q.map(|i| m.punkte[i]);
+        let a = norm(abzug(p1, p0));
+        let b = norm(abzug(p3, p0));
+        let wand = !id.starts_with("Decke");
+        let richtung = if wand {
+            [0, 2, 1, 3, 5]
+        } else {
+            [0, 1, 2, 3, 4]
+        };
+        let nr = q.iter().flat_map(|p| richtung.map(|x| 6 * p + x)).collect();
+        let key = (a.to_bits(), b.to_bits(), t.to_bits(), wand);
+        let k = cache
+            .entry(key)
+            .or_insert_with(|| Rc::new(element::schale(a, b, *t, wand)))
+            .clone();
+        if !wand {
+            for p in q {
+                lasten[0][p * 6 + 2] -= if id == "Decke-1" { 2. } else { 1. } * a * b / 4.;
+            }
+        }
+        teile.push(Teil { nr, k, lokal: None });
+    }
+    for &(i, d, z, fall) in &m.lasten {
+        lasten[fall][6 * i + d] += z;
+    }
+    let mut aktiv = vec![false; k];
+    for teil in &teile {
+        for &j in &teil.nr {
+            aktiv[j] = true;
+        }
+    }
+    if aktiv
+        .iter()
+        .enumerate()
+        .any(|(i, a)| !*a && (i % 6 < 3 || lasten[0][i] != 0. || lasten[1][i] != 0.))
+    {
+        return Err("Freier Knoten oder unbelegter Lastangriff.".into());
+    }
+    let mut folge: Vec<_> = (0..m.punkte.len()).collect();
+    folge.sort_by(|i, j| m.punkte[*i].partial_cmp(&m.punkte[*j]).unwrap());
+    let ids: Vec<_> = folge
+        .into_iter()
+        .flat_map(|x| 6 * x..6 * x + 6)
+        .filter(|i| aktiv[*i] && (!m.lager.contains(&(i / 6)) || (gelenk && i % 6 >= 3)))
+        .collect();
+    if ids.is_empty() {
+        return Err("Das Modell enthält keine freien Gleichungen.".into());
+    }
+    let mut index = vec![AUS; k];
+    for (i, nr) in ids.iter().enumerate() {
+        index[*nr] = i;
+    }
+    let mut left: Vec<_> = (0..ids.len()).collect();
+    for t in &teile {
+        let min = t.nr.iter().map(|n| index[*n]).min().unwrap();
+        for nr in &t.nr {
+            let i = index[*nr];
+            if i != AUS {
+                left[i] = left[i].min(min);
+            }
+        }
+    }
+    let mut rows: Matrix = left
+        .iter()
+        .enumerate()
+        .map(|(i, l)| vec![0.; i + 1 - l])
+        .collect();
+    for t in &teile {
+        for (i, nr) in t.nr.iter().enumerate() {
+            let a = index[*nr];
+            if a == AUS {
+                continue;
+            }
+            for (j, mr) in t.nr.iter().enumerate() {
+                let b = index[*mr];
+                if b <= a {
+                    rows[a][b - left[a]] += t.k[i][j];
+                }
+            }
+        }
+    }
+    let mut f = lasten
+        .each_ref()
+        .map(|v| ids.iter().map(|id| v[*id]).collect::<Vec<_>>());
+    loese(rows, &left, &mut f)?;
+    let auswerten = |fall: usize| -> Ergebnis<Fall> {
+        let mut u = vec![0.; k];
+        let mut r: Vec<_> = lasten[fall].iter().map(|x| -*x).collect();
+        let mut my = vec![];
+        for (id, x) in ids.iter().zip(&f[fall]) {
+            u[*id] = *x;
+        }
+        for t in &teile {
+            let mul = |row: &[f64]| row.iter().zip(&t.nr).map(|(v, j)| v * u[*j]).sum::<f64>();
+            for (i, nr) in t.nr.iter().enumerate() {
+                r[*nr] += mul(&t.k[i]);
+            }
+            if let Some(loc) = &t.lokal {
+                my.push([-mul(&loc[4]), mul(&loc[10])]);
+            }
+        }
+        let mut fehler = ids.iter().map(|j| r[*j].abs()).fold(0., f64::max);
+        if r.iter().chain(&u).any(|x| !x.is_finite()) || fehler >= 1e-5 {
+            return Err("Restkräfte sind zu groß oder nicht endlich.".into());
+        }
+        let mut last = [0.; 6];
+        let mut reaktion = [0.; 6];
+        let mut lager = vec![];
+        for (i, p) in m.punkte.iter().enumerate() {
+            let wert = |v: &[f64]| std::array::from_fn::<_, 6, _>(|j| v[i * 6 + j]);
+            let sum = |a: [f64; 6], ziel: &mut [f64; 6]| {
+                let mom = kreuz(*p, [a[0], a[1], a[2]]);
+                for j in 0..3 {
+                    ziel[j] += a[j];
+                    ziel[j + 3] += a[j + 3] + mom[j];
+                }
+            };
+            sum(wert(&lasten[fall]), &mut last);
+            if m.lager.contains(&i) {
+                let v = wert(&r);
+                sum(v, &mut reaktion);
+                lager.push(v);
+            }
+        }
+        for i in 0..6 {
+            fehler = fehler.max((last[i] + reaktion[i]).abs());
+        }
+        if fehler >= 1e-5 {
+            return Err("Kräfte oder Momente sind nicht im Gleichgewicht.".into());
+        }
+        let u = u
+            .chunks_exact(6)
+            .map(|q| [q[0] * 1000., q[1] * 1000., q[2] * 1000.])
+            .collect();
+        Ok(Fall {
+            u,
+            last,
+            reaktion,
+            my,
+            lager,
+            fehler,
+        })
+    };
+    Ok(Lauf {
+        faelle: [auswerten(0)?, auswerten(1)?],
+        anzahl: ids.len(),
+    })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn singulaere_matrix() {
+        let mut f = [vec![1., 0.]];
+        assert!(loese(vec![vec![1.], vec![1., 1.]], &[0, 0], &mut f).is_err());
+    }
+    #[test]
+    fn lager_lasten_und_steifigkeit() {
+        let m = super::super::netz::aufbauen(2, false).unwrap();
+        let k = rechnen(&m, false).unwrap();
+        assert!(k.kombinieren(0., 0.).is_err());
+        assert!(k.kombinieren(f64::NAN, 1.).is_err());
+        let begrenzt = k.kombinieren(1., 0.).unwrap();
+        assert!((begrenzt.last[2] + 780.).abs() < 1e-6);
+        let seitlich = k.kombinieren(0., -1.).unwrap();
+        assert!((seitlich.last[0] + 30.).abs() < 1e-6);
+        let gelenk = rechnen(&m, true).unwrap();
+        assert!(gelenk.anzahl > k.anzahl);
+        let dick = super::super::netz::aufbauen(2, true).unwrap();
+        let b = rechnen(&dick, false).unwrap().kombinieren(1., 0.).unwrap();
+        assert!((b.spitze().1 - begrenzt.spitze().1).abs() > 1e-6);
+    }
+}

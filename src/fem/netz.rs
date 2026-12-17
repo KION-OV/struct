@@ -1,0 +1,230 @@
+//! Vernetzung des festen P27-Prüfkörpers. Gleich liegende Knoten werden gemeinsam genutzt.
+use super::{abzug, norm, Punkt};
+use crate::plan::BEISPIEL;
+use serde::Deserialize;
+use std::collections::{BTreeSet, HashMap};
+#[derive(Deserialize)]
+struct Stab {
+    id: String,
+    a: Punkt,
+    b: Punkt,
+    #[serde(rename = "bM")]
+    breite: f64,
+    #[serde(rename = "hM")]
+    hoehe: f64,
+}
+#[derive(Deserialize)]
+struct Platte {
+    id: String,
+    from: [f64; 2],
+    to: [f64; 2],
+    #[serde(rename = "bottomM")]
+    unten: f64,
+    #[serde(rename = "topM")]
+    oben: f64,
+}
+#[derive(Deserialize)]
+struct Wand {
+    id: String,
+    a: Punkt,
+    b: Punkt,
+    #[serde(rename = "thicknessM")]
+    dicke: f64,
+    #[serde(rename = "topM")]
+    oben: f64,
+}
+#[derive(Deserialize)]
+struct Haus {
+    units: String,
+    #[serde(rename = "X")]
+    x: [f64; 6],
+    #[serde(rename = "Y")]
+    y: [f64; 3],
+    #[serde(rename = "Z")]
+    z: [f64; 3],
+    ridge: f64,
+    columns: Vec<Stab>,
+    beams: Vec<Stab>,
+    roof: Vec<Stab>,
+    slabs: Vec<Platte>,
+    walls: Vec<Wand>,
+}
+pub type Achse = (usize, usize, f64, f64, String);
+pub type Feld = ([usize; 4], f64, String);
+#[derive(Default)]
+pub struct Netz {
+    pub punkte: Vec<Punkt>,
+    pub staebe: Vec<Achse>,
+    pub schalen: Vec<Feld>,
+    pub lager: BTreeSet<usize>,
+    pub lasten: Vec<(usize, usize, f64, usize)>,
+    index: HashMap<[i64; 3], usize>,
+}
+impl Netz {
+    fn knoten(&mut self, p: Punkt) -> usize {
+        let key = p.map(|x| (x * 1e9).round() as i64);
+        *self.index.entry(key).or_insert_with(|| {
+            self.punkte.push(key.map(|x| x as f64 / 1e9));
+            self.punkte.len() - 1
+        })
+    }
+    fn teil(&mut self, s: &Stab, i: usize, n: usize) {
+        let a = self.knoten(interp(s.a, s.b, i, n));
+        let b = self.knoten(interp(s.a, s.b, i + 1, n));
+        self.staebe.push((a, b, s.breite, s.hoehe, s.id.clone()));
+    }
+}
+fn interp(a: Punkt, b: Punkt, i: usize, n: usize) -> Punkt {
+    std::array::from_fn(|j| a[j] + (b[j] - a[j]) * i as f64 / n as f64)
+}
+fn referenz(d: &serde_json::Value, p: &serde_json::Value) -> Result<Haus, String> {
+    let b = &d["base"];
+    let r = &p["request"];
+    if d["fixtureOnly"] != true
+        || r["source"] != "KIONOV.plan"
+        || r["appId"] != "struct"
+        || r["scope"] != "wholeBuilding"
+        || r["tool"] != "deriveSystem"
+    {
+        return Err("Für den Versuch muss das vollständige Testgebäude vorliegen.".into());
+    }
+    if r["snapshotHash"] != d["snapshotHash"]
+        || ["projectId", "modelId", "revisionId"]
+            .iter()
+            .any(|k| b[*k] != r[*k])
+    {
+        return Err("Die PLAN-Referenz stimmt nicht mit dem Auftrag überein.".into());
+    }
+    let h: Haus = serde_json::from_value(b["structure"].clone()).map_err(|e| e.to_string())?;
+    if h.units != "m"
+        || h.columns.len() != 36
+        || h.roof.len() != 17
+        || h.beams.len() != 54
+        || h.slabs.len() != 2
+        || h.walls.len() != 2
+    {
+        return Err("Das Vergleichsmodell P27 ist unvollständig.".into());
+    }
+    for a in h.columns.iter().chain(&h.roof).chain(&h.beams) {
+        if norm(abzug(a.b, a.a)) < 1e-8 || a.breite <= 0. || a.hoehe <= 0. {
+            return Err(format!("Querschnitt oder Achse bei {} ungültig.", a.id));
+        }
+    }
+    if h.walls.iter().any(|w| w.dicke <= 0. || w.oben <= w.a[2])
+        || h.slabs.iter().any(|s| s.oben <= s.unten)
+    {
+        return Err("Ungültige Fläche.".into());
+    }
+    Ok(h)
+}
+const AUFTRAG: &str = include_str!("../../beispiele/uebergabe.json");
+pub fn aufbauen(n: usize, dick: bool) -> Result<Netz, String> {
+    if ![2, 4, 6].contains(&n) {
+        return Err("Netzstufe muss 2, 4 oder 6 sein.".into());
+    }
+    let h = referenz(
+        &serde_json::from_str(BEISPIEL).unwrap(),
+        &serde_json::from_str(AUFTRAG).unwrap(),
+    )?;
+    let mut m = Netz::default();
+    for x in h.x {
+        for s in h.columns.iter().filter(|s| s.a[0] == x) {
+            if s.a[2] == 0. {
+                let j = m.knoten(s.a);
+                m.lager.insert(j);
+            }
+            for i in 0..n {
+                m.teil(s, i, n);
+            }
+        }
+        for s in h.roof.iter().filter(|s| s.a[0] == x) {
+            m.knoten(s.b);
+            m.teil(s, 0, 1);
+        }
+    }
+    for s in &h.slabs {
+        let z = (((s.oben + s.unten) * 0.5) * 1e8).round() / 1e8;
+        let t = ((s.oben - s.unten + if dick { 0.04 } else { 0. }) * 1e8).round() / 1e8;
+        let punkt = |i: usize, j: usize| {
+            [
+                s.from[0] + (s.to[0] - s.from[0]) * i as f64 / (5 * n) as f64,
+                s.from[1] + (s.to[1] - s.from[1]) * j as f64 / (2 * n) as f64,
+                z,
+            ]
+        };
+        for i in 0..5 * n {
+            for j in 0..2 * n {
+                let q = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+                    .map(|(ii, jj)| m.knoten(punkt(ii, jj)));
+                m.schalen.push((q, t, s.id.clone()));
+            }
+            for b in h
+                .beams
+                .iter()
+                .filter(|b| b.a[2] == z && b.a[0] != b.b[0] && b.a[0] == h.x[i / n])
+            {
+                m.teil(b, i % n, n);
+            }
+        }
+        for b in h.beams.iter().filter(|b| b.a[2] == z && b.a[1] != b.b[1]) {
+            for i in 0..n {
+                m.teil(b, i, n);
+            }
+        }
+    }
+    for w in &h.walls {
+        let punkt = |i: usize, j: usize| {
+            let mut p = interp(w.a, w.b, i, n);
+            p[2] += (w.oben - w.a[2]) * j as f64 / (2 * n) as f64;
+            p
+        };
+        for i in 0..n {
+            for j in 0..2 * n {
+                let q = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+                    .map(|(ii, jj)| m.knoten(punkt(ii, jj)));
+                m.schalen.push((q, w.dicke, w.id.clone()));
+                if j == 0 {
+                    m.lager.extend([q[0], q[1]]);
+                }
+            }
+        }
+    }
+    for (i, x) in h.x.into_iter().enumerate() {
+        let f = if i == 0 || i == 5 { 0.5 } else { 1. };
+        let k = m.knoten([x, h.y[1], h.ridge]);
+        m.lasten.push((k, 2, -12. * f, 0));
+        for (j, y) in h.y.into_iter().enumerate() {
+            let k = m.knoten([x, y, h.z[2]]);
+            m.lasten
+                .push((k, 0, 3. * f * if j == 1 { 1. } else { 0.5 }, 1));
+        }
+    }
+    let ids: BTreeSet<_> = m
+        .staebe
+        .iter()
+        .map(|b| &b.4)
+        .chain(m.schalen.iter().map(|s| &s.2))
+        .collect();
+    if ids.len() != 111 {
+        return Err("Die Zuordnung der 111 Originalbauteile ist unvollständig.".into());
+    }
+    Ok(m)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn verwirft_teilauswahl_und_fehlende_wand() {
+        let mut d: serde_json::Value = serde_json::from_str(BEISPIEL).unwrap();
+        let mut r: serde_json::Value = serde_json::from_str(AUFTRAG).unwrap();
+        r["request"]["scope"] = "selection".into();
+        assert!(referenz(&d, &r).is_err());
+        r["request"]["scope"] = "wholeBuilding".into();
+        d["base"]["structure"]["walls"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        assert!(referenz(&d, &r).is_err());
+        assert!(aufbauen(3, false).is_err());
+    }
+}
