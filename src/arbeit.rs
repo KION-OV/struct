@@ -451,6 +451,27 @@ impl Platz {
     pub fn bauteile(&mut self) {
         self.seite = 0;
     }
+    fn anfordern(&mut self, ctx: &Context, p: &Plan, stand: &Stand) -> R<()> {
+        p.aktuell()?;
+        let key = stand.system.stand(p);
+        let mut s = if let Some((_, entwurf)) = &self.vorschlag {
+            entwurf.clone()
+        } else {
+            let mut neu = stand.system.clone();
+            neu.regeln(p);
+            neu
+        };
+        s.bestaetigt.clear();
+        let (tx, rx) = channel();
+        let (frage, modell, port) = (self.frage.clone(), self.modell.clone(), self.port);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::astra::lokal(s, frage, modell, port));
+            ctx.request_repaint();
+        });
+        self.ki = Some((hash(&(&key, &self.vorschlag)), rx));
+        Ok(())
+    }
     pub fn astra(&mut self, ui: &mut Ui, p: &Plan, stand: &mut Stand) {
         let key = stand.system.stand(p);
         if self.vorschlag.as_ref().is_some_and(|(k, _)| *k != key) {
@@ -468,10 +489,7 @@ impl Platz {
  ui.add(TextEdit::singleline(&mut self.modell).hint_text("Lokales Modell"));
  ui.add(TextEdit::multiline(&mut self.frage).desired_rows(2).hint_text("Auftrag an Astra"));
  if self.ki.is_none()&&ui.button("Lokal Vorschlag anfordern").clicked(){
- if let Err(e)=p.aktuell(){self.meldung=e;return}
- let mut s=if let Some((_,entwurf))=&self.vorschlag{entwurf.clone()}else{let mut neu=stand.system.clone();neu.regeln(p);neu};s.bestaetigt.clear();let (tx,rx)=channel();let (f,m,port)=(self.frage.clone(),self.modell.clone(),self.port);
- let ctx=ui.ctx().clone();std::thread::spawn(move||{let _=tx.send(crate::astra::lokal(s,f,m,port));ctx.request_repaint();});
- self.ki=Some((hash(&(&key,&self.vorschlag)),rx));
+ if let Err(e)=self.anfordern(ui.ctx(),p,stand){self.meldung=e;}
  }
  });
         if let Some((k, rx)) = &self.ki {
@@ -1208,4 +1226,63 @@ pub fn erneut(p: &Plan, stand: &Stand) -> R<Value> {
         stand.auftrag.as_ref(),
         false,
     ))
+}
+
+#[test]
+#[ignore = "Ein expliziter Aufruf des lokalen Grat-Modells mit einer synthetischen Wand"]
+fn grat_wand_vorschau() {
+    wand_vorschau(true);
+}
+
+#[test]
+fn wand_vorschau_ohne_uebernahme() {
+    wand_vorschau(false);
+}
+
+#[cfg(test)]
+fn wand_vorschau(grat: bool) {
+    let mut platz = Platz::start();
+    let p = Plan::neu();
+    let mut stand = Stand::neu(&p);
+    stand.system.teile.push(Körper {
+        id: "W-SYN-17".into(),
+        geschoss: "EG".into(),
+        flaeche: true,
+        kontur: vec![[0., 0., 0.], [4., 3., 0.], [4., 3., 3.], [0., 0., 3.]],
+        grund: "Synthetische schräge Wand unter einer tragenden Decke auf Streifenfundament".into(),
+        ..Default::default()
+    });
+    let alt = stand.clone();
+    platz.frage="Schlage für die im Grundriss schräge Wand W-SYN-17 eine Tragrolle vor. Begründe die Lastabtragung und nenne eine Alternative in höchstens zwei kurzen Sätzen. Nur werkzeug, id, rolle und grund im Eintrag unter vorschlaege.".into();
+    let ctx = Context::default();
+    crate::design::style(&ctx);
+    if grat {
+        assert_eq!((platz.modell.as_str(), platz.port), ("grat", 18473));
+        platz.anfordern(&ctx, &p, &stand).unwrap();
+    } else {
+        let mut v = stand.system.clone();
+        v.teile[0].grund = "Synthetische Antwort für den isolierten Vorschautest".into();
+        v.teile[0].rolle = Rolle::Tragend;
+        let (tx, rx) = channel();
+        tx.send(Ok(v)).unwrap();
+        platz.ki = Some((hash(&(&stand.system.stand(&p), &platz.vorschlag)), rx));
+    }
+    let start = std::time::Instant::now();
+    while platz.ki.is_some() {
+        assert!(start.elapsed().as_secs() < 130, "Zeitüberschreitung");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let _ = ctx.run(Default::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| platz.astra(ui, &p, &mut stand));
+        });
+    }
+    assert_eq!(stand, alt);
+    let (_, v) = platz.vorschlag.as_ref().expect(&platz.meldung);
+    let t = &v.teile[0];
+    assert_eq!(t.id, "W-SYN-17");
+    if grat {
+        assert!(t.grund.starts_with("Lokale KI · grat"));
+    } else {
+        assert_eq!(t.rolle, Rolle::Tragend);
+    }
+    println!("{} · {:?} · {} · Stand unverändert", t.id, t.rolle, t.grund);
 }
