@@ -22,7 +22,7 @@ Der erste Build kann Pakete von crates.io laden. Mit vorhandenem Cargo-Cache lä
 
 ## Ausprobieren
 
-Öffne den Systemvorschlag. Wähle FE-04, 18 cm und eingespannte Lager. Übernimm den Vorschlag und starte „Gesamtes Modell berechnen“. Der Vergleichsfall mit 100 % T1 und 100 % T2 hat 552 Knoten und 2.952 Gleichungen. Die maximale Verschiebung liegt bei rund 0,3495 mm. Ändere T2 oder die Anzeigevergrößerung und vergleiche die Wirkung.
+Öffne den Systemvorschlag. Wähle FE-04, 18 cm und eingespannte Lager. Übernimm den Vorschlag, prüfe beide Wandscheiben und die Fußlager einzeln und starte „Gesamtes Modell berechnen“. Der Vergleichsfall mit 100 % T1 und 100 % T2 hat 552 Knoten und 2.952 Gleichungen. Die maximale Verschiebung liegt bei rund 0,3495 mm. Ändere T2 oder die Anzeigevergrößerung und vergleiche die Wirkung.
 
 **Entwicklungsgrenze**
 
@@ -61,9 +61,13 @@ cargo run --locked -- --grat
 
 `--check` gibt lokal eine JSON-Zusammenfassung aus. Bei echten Projekten kann sie Projektangaben enthalten. Für Screenshots einen freien Dateinamen wählen. `--grat` zeigt den App-Rahmen ohne zweite Wortmarke. Eine Integration in die Systemleiste wird dadurch nicht simuliert.
 
-**Nächster konkreter Schritt**
+**Objektbilanz und Ergebnis**
 
-Einen typisierten Übergabevertrag für alle tragenden Bauteile ergänzen. Pro Bauteil Herkunft, Exzentrizitäten, Material, Verbindungen und ungeklärte Annahmen zeigen. Bei einer offenen Zuordnung die Berechnung sperren.
+Öffne unter „System und FEM“ die Objektbilanz. Prüfe Quelle, Tragfunktion, Versatz, Material, Lastquellen und Verbindungen. „Nächster Befund“ führt zum nächsten offenen Punkt. Änderungen bleiben im lokalen Entwurf. Eine abweichende Zuordnung sperrt den P27-Lauf. Die realen PLAN-Stände bleiben auf die Modellprüfung beschränkt.
+
+Im Ergebnis wählst du Stäbe und Flächen per Klick oder über die Objektbilanz aus. Unter „Knoten und Elementkräfte“ stehen die Werte desselben Gebäudelaufs. „Netzvergleich“ vergleicht bereits berechnete Stufen. Das [Arbeitsprotokoll](docs/Fachstand.md) beschreibt den Prüfablauf und die Grenzen der neun Pakete.
+
+Mit `cargo run --locked -- --vorschlag Entwurf.json` erhältst du aus einem gespeicherten P27-Systemvorschlag einen lokalen JSON-Entwurf gemäß [Koordination](docs/Koordination.md). Bei gespeicherter Berechnungsanforderung wird das Gebäude in diesem separaten Prozess neu gelöst. Die Ausgabe enthält dann auch das Bauteilergebnis von UZ-04. Es erfolgt keine Übertragung.
 
 Die [Entwicklungsanleitung](docs/Entwicklung.md) beschreibt die Codebereiche, den optionalen Windows-Build und die Testdaten. [Design.html](docs/Design.html) nach dem Klonen direkt im Browser öffnen. Die Galerie enthält den laufenden Arbeitsplatz und 11 Entwurfsansichten. Die Anzeige auf GitHub funktioniert über [Design.md](docs/Design.md).
 

@@ -9,6 +9,7 @@ use super::{
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 type Ergebnis<T> = Result<T, String>;
 struct Teil {
     nr: Vec<usize>,
@@ -20,6 +21,8 @@ pub struct Fall {
     pub u: Vec<Punkt>,
     pub last: [f64; 6],
     pub reaktion: [f64; 6],
+    pub enden: Vec<[f64; 12]>,
+    pub schalen: Vec<[f64; 4]>,
     pub my: Vec<[f64; 2]>,
     pub lager: Vec<[f64; 6]>,
     pub fehler: f64,
@@ -41,6 +44,18 @@ impl Lauf {
             u: f.u.iter().zip(&g.u).map(|(x, y)| sum(x, y, a, b)).collect(),
             last: sum(&f.last, &g.last, a, b),
             reaktion: sum(&f.reaktion, &g.reaktion, a, b),
+            enden: f
+                .enden
+                .iter()
+                .zip(&g.enden)
+                .map(|(x, y)| sum(x, y, a, b))
+                .collect(),
+            schalen: f
+                .schalen
+                .iter()
+                .zip(&g.schalen)
+                .map(|(x, y)| sum(x, y, a, b))
+                .collect(),
             my: f
                 .my
                 .iter()
@@ -69,8 +84,16 @@ impl Fall {
         })
     }
 }
-fn loese(mut rows: Matrix, left: &[usize], lasten: &mut [Vec<f64>]) -> Ergebnis<()> {
+fn loese(
+    mut rows: Matrix,
+    left: &[usize],
+    lasten: &mut [Vec<f64>],
+    stop: &AtomicBool,
+) -> Ergebnis<()> {
     for i in 0..rows.len() {
+        if stop.load(Ordering::Relaxed) {
+            return Err("Rechnung abgebrochen.".into());
+        }
         let (vorher, rest) = rows.split_at_mut(i);
         let s = left[i];
         let r = &mut rest[0];
@@ -117,10 +140,14 @@ fn loese(mut rows: Matrix, left: &[usize], lasten: &mut [Vec<f64>]) -> Ergebnis<
 }
 const AUS: usize = usize::MAX;
 pub fn rechnen(m: &Netz, gelenk: bool) -> Ergebnis<Lauf> {
+    mit_abbruch(m, gelenk, &AtomicBool::new(false))
+}
+pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> {
+    m.pruefen()?;
     let k = 6 * m.punkte.len();
     let mut lasten = [vec![0.; k], vec![0.; k]];
     let mut teile = Vec::new();
-    for (a, b, w, h, id) in &m.staebe {
+    for (a, b, w, h, _) in &m.staebe {
         let (kg, kt) = element::stab(m.punkte[*a], m.punkte[*b], *w, *h);
         let nr = [*a, *b]
             .into_iter()
@@ -129,7 +156,7 @@ pub fn rechnen(m: &Netz, gelenk: bool) -> Ergebnis<Lauf> {
         teile.push(Teil {
             nr,
             k: Rc::new(kg),
-            lokal: (id == "UZ-04").then(|| Rc::new(kt)),
+            lokal: Some(Rc::new(kt)),
         });
     }
     let mut cache = BTreeMap::new();
@@ -151,7 +178,8 @@ pub fn rechnen(m: &Netz, gelenk: bool) -> Ergebnis<Lauf> {
             .clone();
         if !wand {
             for p in q {
-                lasten[0][p * 6 + 2] -= if id == "Decke-1" { 2. } else { 1. } * a * b / 4.;
+                lasten[0][p * 6 + 2] -=
+                    crate::last::flaeche(if id == "Decke-1" { 2. } else { 1. }, a, b);
             }
         }
         teile.push(Teil { nr, k, lokal: None });
@@ -196,6 +224,15 @@ pub fn rechnen(m: &Netz, gelenk: bool) -> Ergebnis<Lauf> {
             }
         }
     }
+    if left
+        .iter()
+        .enumerate()
+        .map(|(i, l)| i + 1 - l)
+        .sum::<usize>()
+        > 32 * 1024 * 1024
+    {
+        return Err("Matrixprofil über 256 MiB.".into());
+    }
     let mut rows: Matrix = left
         .iter()
         .enumerate()
@@ -218,11 +255,25 @@ pub fn rechnen(m: &Netz, gelenk: bool) -> Ergebnis<Lauf> {
     let mut f = lasten
         .each_ref()
         .map(|v| ids.iter().map(|id| v[*id]).collect::<Vec<_>>());
-    loese(rows, &left, &mut f)?;
+    loese(rows, &left, &mut f, stop).map_err(|e| {
+        if let Some(i) = e
+            .trim_end_matches('.')
+            .split_whitespace()
+            .last()
+            .and_then(|s| s.parse::<usize>().ok())
+            .and_then(|j| ids.get(j - 1))
+        {
+            format!("{e} Knoten {}, Freiheitsgrad {}.", i / 6, i % 6 + 1)
+        } else {
+            e
+        }
+    })?;
     let auswerten = |fall: usize| -> Ergebnis<Fall> {
         let mut u = vec![0.; k];
         let mut r: Vec<_> = lasten[fall].iter().map(|x| -*x).collect();
         let mut my = vec![];
+        let mut enden = vec![];
+        let mut schalen = vec![];
         for (id, x) in ids.iter().zip(&f[fall]) {
             u[*id] = *x;
         }
@@ -232,7 +283,13 @@ pub fn rechnen(m: &Netz, gelenk: bool) -> Ergebnis<Lauf> {
                 r[*nr] += mul(&t.k[i]);
             }
             if let Some(loc) = &t.lokal {
-                my.push([-mul(&loc[4]), mul(&loc[10])]);
+                let v: [f64; 12] = std::array::from_fn(|i| mul(&loc[i]));
+                if m.staebe[enden.len()].4 == "UZ-04" {
+                    my.push([-v[4], v[10]]);
+                }
+                enden.push(v);
+            } else {
+                schalen.push(std::array::from_fn(|i| mul(&t.k[5 * i + 2])));
             }
         }
         let mut fehler = ids.iter().map(|j| r[*j].abs()).fold(0., f64::max);
@@ -272,6 +329,8 @@ pub fn rechnen(m: &Netz, gelenk: bool) -> Ergebnis<Lauf> {
             u,
             last,
             reaktion,
+            enden,
+            schalen,
             my,
             lager,
             fehler,
@@ -288,7 +347,13 @@ mod tests {
     #[test]
     fn singulaere_matrix() {
         let mut f = [vec![1., 0.]];
-        assert!(loese(vec![vec![1.], vec![1., 1.]], &[0, 0], &mut f).is_err());
+        assert!(loese(
+            vec![vec![1.], vec![1., 1.]],
+            &[0, 0],
+            &mut f,
+            &AtomicBool::new(false)
+        )
+        .is_err());
     }
     #[test]
     fn lager_lasten_und_steifigkeit() {

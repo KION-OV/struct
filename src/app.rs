@@ -73,6 +73,7 @@ pub struct App {
     details: bool,
     seite: Seite,
     letzte: Seite,
+    vergleich: String,
     plan: Plan,
     stand: Stand,
     gesichert: Stand,
@@ -132,6 +133,7 @@ impl App {
             letzte: seite,
             details: false,
             schmal: false,
+            vergleich: String::new(),
             plan: p,
             stand: Stand::default(),
             gesichert: Stand::default(),
@@ -216,10 +218,15 @@ impl App {
     }
     fn astra(&mut self) {
         let alt = self.stand.clone();
+        if let Err(e) = self.plan.aktuell() {
+            self.melden(e, true);
+            return;
+        }
         let text = self.empfehlung();
         if self.plan.bezug.beispiel {
             self.stand.fach = alt.fach.vorschlag();
         }
+        self.stand.fach.bilanz.astra(&self.plan);
         self.stand.vorschlag = Some(text);
         self.stand.markierung = self.wahl.clone();
         self.merke(alt, "Astra · Prüfvorschlag");
@@ -235,6 +242,7 @@ impl App {
             Seite::Modell
         };
         self.wahl = startziel(&p);
+        self.vergleich = crate::bilanz::vergleich(&self.plan, &p);
         self.plan = p;
         self.stand = Stand::default();
         self.gesichert = self.stand.clone();
@@ -731,6 +739,9 @@ impl App {
         if demo {
             ui.label(title(OBJEKT, 19.));
             ui.label(txt(QUELLE));
+            if let Some(id) = &self.wahl {
+                ui.label(bold(id, 14.));
+            }
             ui.add_space(6.);
             for (name, value) in self.stand.fach.fakten() {
                 textzeile(ui, name, &value);
@@ -817,7 +828,11 @@ impl App {
             if demo {
                 AKTION
             } else {
-                "Prüfhinweis vormerken"
+                if self.plan.bezug.beispiel {
+                    "Prüfhinweis vormerken"
+                } else {
+                    "Zuordnung übernehmen"
+                }
             },
         )
         .clicked()
@@ -915,7 +930,7 @@ impl App {
             match seite{
                 Seite::Arbeit if self.plan.bezug.beispiel=>{
                     let alt=self.stand.clone();
-                    self.stand.fach.zeigen(ui,&self.plan);
+                    self.stand.fach.zeigen(ui,&self.plan,&mut self.wahl);
                     if self.stand!=alt{
                         self.stand.vorschlag=None;
                         if !(ui.input(|i|i.pointer.any_down())&&self.historie.last().is_some_and(|s|s.titel=="Fachwerte")&&self.gesichert!=alt){
@@ -925,7 +940,11 @@ impl App {
                     ui.add_space(6.);ui.label(txt(GRENZE));
                 }
                 Seite::Arbeit=>{
-                    band(ui,"Daten aus dem geöffneten PLAN-Modell");
+                    if !self.vergleich.is_empty(){ui.colored_label(WARNUNG,&self.vergleich);}
+ let alt=self.stand.clone();
+ self.stand.fach.bilanz.zeigen(ui,&self.plan,&mut self.wahl);
+ if self.stand!=alt{self.stand.vorschlag=None;self.merke(alt,"Objektzuordnung");}
+ band(ui,"Daten aus dem geöffneten PLAN-Modell");
                     werte(ui,&[("Geschosse",self.plan.ebenen.len().to_string()),("Zeichenobjekte",self.plan.teile.len().to_string()),("Wände",self.plan.anzahl("Wand").to_string()),("Fenster",self.plan.anzahl("Fenster").to_string())]);
                     self.auswertung(ui);
                     ui.label(fach::pruefe(&self.plan));ui.label(txt(GRENZE));ui.add_space(8.);

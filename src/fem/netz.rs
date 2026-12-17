@@ -80,7 +80,11 @@ fn interp(a: Punkt, b: Punkt, i: usize, n: usize) -> Punkt {
 fn referenz(d: &serde_json::Value, p: &serde_json::Value) -> Result<Haus, String> {
     let b = &d["base"];
     let r = &p["request"];
-    if d["fixtureOnly"] != true
+    if r["schemaVersion"] != "kionov.plan-handoff/1"
+        || r["operationId"]
+            .as_str()
+            .is_none_or(|s| s.trim().is_empty())
+        || d["fixtureOnly"] != true
         || r["source"] != "KIONOV.plan"
         || r["appId"] != "struct"
         || r["scope"] != "wholeBuilding"
@@ -226,5 +230,70 @@ mod tests {
             .pop();
         assert!(referenz(&d, &r).is_err());
         assert!(aufbauen(3, false).is_err());
+    }
+}
+
+impl Netz {
+    pub fn pruefen(&self) -> Result<(), String> {
+        let mut graph = vec![Vec::new(); self.punkte.len()];
+        let mut kante = |a: usize, b: usize| {
+            graph[a].push(b);
+            graph[b].push(a)
+        };
+        for (a, b, w, h, id) in &self.staebe {
+            if *w <= 0. || *h <= 0. || a == b {
+                return Err(format!("{id} · Achse oder Querschnitt ungültig"));
+            }
+            kante(*a, *b);
+        }
+        for (q, t, id) in &self.schalen {
+            let [a, b, c, d] = q.map(|i| self.punkte[i]);
+            let u = abzug(b, a);
+            let v = abzug(d, a);
+            if *t <= 0.
+                || norm(super::kreuz(u, v)) < 1e-10
+                || norm(abzug(abzug(c, d), u)) > 1e-7
+                || u.into_iter().zip(v).map(|(x, y)| x * y).sum::<f64>().abs() > 1e-8
+            {
+                return Err(format!("{id} · verzerrtes Rechteck bei Knoten {}", q[0]));
+            }
+            for i in 0..4 {
+                kante(q[i], q[(i + 1) % 4]);
+            }
+        }
+        let mut besucht = self.lager.clone();
+        let mut offen: Vec<_> = besucht.iter().copied().collect();
+        while let Some(i) = offen.pop() {
+            for &j in &graph[i] {
+                if besucht.insert(j) {
+                    offen.push(j)
+                }
+            }
+        }
+        for (q, _, id) in &self.schalen {
+            if !besucht.contains(&q[0]) {
+                return Err(format!(
+                    "{id} · kein Lastpfad zum Lager bei Knoten {}",
+                    q[0]
+                ));
+            }
+        }
+        for (a, _, _, _, id) in &self.staebe {
+            if !besucht.contains(a) {
+                return Err(format!("{id} · Anschluss zum Lager fehlt bei Knoten {a}"));
+            }
+        }
+        for (i, p) in self.punkte.iter().enumerate() {
+            for (j, q) in self.punkte[..i].iter().enumerate() {
+                let dist = norm(abzug(*p, *q));
+                if dist <= 0.01200001 {
+                    return Err(format!(
+                        "Knoten {j} und {i} · Abstand {:.2} mm. Kopplung ungeklärt.",
+                        dist * 1000.
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }

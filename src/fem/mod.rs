@@ -4,7 +4,7 @@ mod element;
 mod netz;
 mod solver;
 pub use netz::{aufbauen, Netz};
-pub use solver::{rechnen, Fall, Lauf};
+pub use solver::{mit_abbruch, rechnen, Fall, Lauf};
 pub type Punkt = [f64; 3];
 fn abzug(a: Punkt, b: Punkt) -> Punkt {
     std::array::from_fn(|i| a[i] - b[i])
@@ -80,6 +80,11 @@ mod tests {
             for (j, v) in m.iter().enumerate() {
                 nah(*v, r.stats["uz04My_kNm"][i][j].as_f64().unwrap(), 1e-5);
             }
+        }
+        if n == 6 {
+            let ids: Vec<_> = m.staebe.iter().filter(|s| s.4 == "UZ-04").collect();
+            assert_eq!(ids.len(), 6);
+            assert!((out.u[ids[3].0][2] + 0.110).abs() < 0.001);
         }
         assert!(out.fehler < 1e-5);
     }

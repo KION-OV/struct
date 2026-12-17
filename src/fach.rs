@@ -3,6 +3,7 @@ use crate::fem::{self, Fall, Lauf, Netz, Punkt};
 use crate::{anzeige::*, design::*, plan::Plan};
 use eframe::egui::*;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(deny_unknown_fields)]
@@ -19,6 +20,8 @@ impl Variante {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Fach {
+    #[serde(default)]
+    pub bilanz: crate::bilanz::Bilanz,
     modell: Variante,
     vorgeschlagen: bool,
     rechnen: bool,
@@ -27,12 +30,15 @@ pub struct Fach {
     vergroesserung: i32,
     winkel: i32,
     netzlinien: bool,
+    #[serde(default)]
+    kombinationen: Vec<[i32; 2]>,
 }
 static START: OnceLock<(Variante, Arc<Lauf>)> = OnceLock::new();
 impl Default for Fach {
     fn default() -> Self {
         let variante = START.get().map(|(v, _)| *v);
         Self {
+            bilanz: crate::bilanz::Bilanz::start(variante.is_some()),
             modell: variante.unwrap_or(Variante {
                 n: 4,
                 dick: false,
@@ -45,6 +51,7 @@ impl Default for Fach {
             vergroesserung: 1400,
             winkel: 29,
             netzlinien: true,
+            kombinationen: vec![],
         }
     }
 }
@@ -60,7 +67,7 @@ pub fn kommando(n: usize, fenster: bool) -> Result<(), String> {
     let (i, max) = f.spitze();
     println!(
         "{}",
-        serde_json::json!({"fixtureOnly":true,"model":"P27","mesh":n,"nodes":m.punkte.len(),"members":m.staebe.len(),"shells":m.schalen.len(),"equations":l.anzahl,"maxMm":max,"maxId":i,"load":f.last,"reaction":f.reaktion,"uz04My_kNm":f.my,"supports":f.lager.len(),"residualBound":f.fehler})
+        serde_json::json!({"fixtureOnly":true,"model":"P27","mesh":n,"nodes":m.punkte.len(),"members":m.staebe.len(),"shells":m.schalen.len(),"equations":l.anzahl,"maxMm":max,"maxId":i,"load":f.last,"reaction":f.reaktion,"memberResult":bauteil(&Plan::beispiel(),&m,&f)?,"uz04My_kNm":f.my,"supports":f.lager.len(),"residualBound":f.fehler})
     );
     if fenster {
         START
@@ -70,7 +77,7 @@ pub fn kommando(n: usize, fenster: bool) -> Result<(), String> {
     Ok(())
 }
 type Fertig = Option<Result<Arc<Lauf>, String>>;
-type Job = Arc<Mutex<Fertig>>;
+type Job = (Arc<Mutex<Fertig>>, Arc<AtomicBool>);
 fn berechnung(ctx: &Context, v: Variante, m: Arc<Netz>) -> Fertig {
     let id = Id::new(("fem-p27", v));
     let state: Job = if let Some(z) = ctx.data(|d| d.get_temp::<Job>(id)) {
@@ -81,27 +88,38 @@ fn berechnung(ctx: &Context, v: Variante, m: Arc<Netz>) -> Fertig {
             .filter(|(k, _)| *k == v)
             .map(|(_, l)| Ok(l.clone()));
         let fertig = basis.is_some();
-        let state = Arc::new(Mutex::new(basis));
+        let state = (
+            Arc::new(Mutex::new(basis)),
+            Arc::new(AtomicBool::new(false)),
+        );
         ctx.data_mut(|d| d.insert_temp(id, state.clone()));
         if !fertig {
             let z = state.clone();
             let c = ctx.clone();
             std::thread::spawn(move || {
-                let ergebnis = std::panic::catch_unwind(|| fem::rechnen(&m, v.gelenk))
+                let ergebnis = std::panic::catch_unwind(|| fem::mit_abbruch(&m, v.gelenk, &z.1))
                     .unwrap_or_else(|_| Err("Rechenlauf abgebrochen.".into()))
                     .map(Arc::new);
-                *z.lock().unwrap() = Some(ergebnis);
+                *z.0.lock().unwrap() = Some(ergebnis);
                 c.request_repaint();
             });
         }
         state
     };
-    let result = state.lock().unwrap().clone();
+    let result = state.0.lock().unwrap().clone();
     result
 }
 impl Fach {
+    pub fn passt(&self, p: &Plan) -> bool {
+        self.bilanz.valide(p)
+            && (!self.rechnen || self.modell.netz().is_ok_and(|m| self.bilanz.bereit(p, &m)))
+    }
     pub fn gueltig(&self) -> bool {
-        [2, 4, 6].contains(&self.modell.n)
+        self.kombinationen.len() <= 100
+            && self.kombinationen.iter().all(|[a, b]| {
+                (0..=200).contains(a) && (-200..=200).contains(b) && (*a != 0 || *b != 0)
+            })
+            && [2, 4, 6].contains(&self.modell.n)
             && (!self.rechnen || self.vorgeschlagen)
             && (0..=200).contains(&self.last_a)
             && (-200..=200).contains(&self.last_b)
@@ -142,7 +160,10 @@ impl Fach {
             ),
         ]
     }
-    pub fn zeigen(&mut self, ui: &mut Ui, _: &Plan) {
+    pub fn zeigen(&mut self, ui: &mut Ui, plan: &Plan, wahl: &mut Option<String>) {
+        ui.collapsing("Objektbilanz und Annahmen · alle Geschosse", |ui| {
+            self.bilanz.zeigen(ui, plan, wahl)
+        });
         let key = Id::new(("netz", self.modell.n, self.modell.dick));
         let m = if let Some(m) = ui.ctx().data(|d| d.get_temp::<Arc<Netz>>(key)) {
             m
@@ -151,10 +172,18 @@ impl Fach {
                 ui.colored_label(RED, "Netz konnte nicht aufgebaut werden.");
                 return;
             };
+            if let Err(e) = m.pruefen() {
+                ui.colored_label(RED, e);
+                return;
+            }
             let m = Arc::new(m);
             ui.ctx().data_mut(|d| d.insert_temp(key, m.clone()));
             m
         };
+        let bereit = self.bilanz.bereit(plan, &m);
+        if !bereit {
+            self.rechnen = false;
+        }
         let ergebnis = if self.rechnen {
             berechnung(ui.ctx(), self.modell, m.clone())
         } else {
@@ -177,7 +206,14 @@ impl Fach {
                 vierte,
             ],
         );
-        zeichne(ui, &m, fall, self);
+        zeichne(ui, &m, fall, self, wahl, bereit);
+        if let (Some(l), Some(f)) = (lauf, fall) {
+            self.ergebnis(ui, &m, l, f, wahl);
+        }
+
+        ui.collapsing("Lasten und Referenzfälle", |ui| {
+            crate::last::anzeigen(ui, &m)
+        });
         let alt = self.modell;
         ui.horizontal_wrapped(|ui| {
             ui.label("Netz");
@@ -203,6 +239,8 @@ impl Fach {
             );
         });
         if self.modell != alt {
+            self.bilanz.lager = false;
+            self.bilanz.waende = [false; 2];
             self.vorgeschlagen = false;
             self.rechnen = false;
         }
@@ -212,7 +250,22 @@ impl Fach {
             }
         } else if !self.rechnen {
             ui.label(txt("Alle Stützen, Träger, Dachstäbe, Wände und Decken werden gemeinsam berechnet. T1 wirkt vertikal, T2 in X-Richtung."));
-            if primary(ui, "Gesamtes Modell berechnen").clicked() {
+            ui.horizontal_wrapped(|ui| {
+                for i in 0..2 {
+                    ui.checkbox(
+                        &mut self.bilanz.waende[i],
+                        format!("Wand-{} als Scheibe", i + 1),
+                    );
+                }
+                let lager = self.lager();
+                ui.checkbox(
+                    &mut self.bilanz.lager,
+                    format!("Fußlager geprüft · {lager}"),
+                );
+            });
+            if !self.bilanz.bereit(plan, &m) {
+                ui.colored_label(WARNUNG,"Rechnung gesperrt. Wandscheiben, Lager und Objektbilanz prüfen. Nur die P27-Testannahmen sind rechenbar.");
+            } else if primary(ui, "Gesamtes Modell berechnen").clicked() {
                 self.rechnen = true;
             }
         } else {
@@ -233,11 +286,44 @@ impl Fach {
                         .suffix("×"),
                 );
             });
+            ui.horizontal_wrapped(|ui| {
+                let k = [self.last_a, self.last_b];
+                if ui
+                    .add_enabled(
+                        k != [0, 0]
+                            && self.kombinationen.len() < 100
+                            && !self.kombinationen.contains(&k),
+                        Button::new("Kombination merken"),
+                    )
+                    .clicked()
+                {
+                    self.kombinationen.push(k)
+                }
+                for (i, &[a, b]) in self.kombinationen.iter().enumerate() {
+                    if ui
+                        .selectable_label(k == [a, b], format!("K{} · {a} / {b} %", i + 1))
+                        .clicked()
+                    {
+                        self.last_a = a;
+                        self.last_b = b;
+                    }
+                }
+            });
             match ergebnis.as_ref() {
                 None => {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label("Gesamtsystem wird gelöst …");
+                        if ui.button("Abbrechen").clicked() {
+                            let id = Id::new(("fem-p27", self.modell));
+                            ui.ctx().data_mut(|d| {
+                                if let Some(job) = d.get_temp::<Job>(id) {
+                                    job.1.store(true, Ordering::Relaxed);
+                                }
+                                d.remove::<Job>(id);
+                            });
+                            self.rechnen = false;
+                        }
                     });
                 }
                 Some(Err(e)) => {
@@ -283,7 +369,14 @@ fn skala(k: f32) -> Color32 {
     let c = |j: usize| (farben[i][j] + (farben[i + 1][j] - farben[i][j]) * (t - i as f32)) as u8;
     Color32::from_rgb(c(0), c(1), c(2))
 }
-fn zeichne(ui: &mut Ui, m: &Netz, f: Option<&Fall>, fach: &mut Fach) {
+fn zeichne(
+    ui: &mut Ui,
+    m: &Netz,
+    f: Option<&Fall>,
+    fach: &mut Fach,
+    wahl: &mut Option<String>,
+    bereit: bool,
+) {
     let (p, r, resp) = flaeche(ui, (flaechenhoehe(ui) + 30.).clamp(280., 530.), true);
     if resp.dragged() {
         fach.winkel =
@@ -350,6 +443,35 @@ fn zeichne(ui: &mut Ui, m: &Netz, f: Option<&Fall>, fach: &mut Fach) {
             Stroke::new(0.7_f32, Color32::from_rgb(43, 68, 87)),
         );
     }
+    if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.clicked()) {
+        let mut dist = 7.;
+        let mut hit = None;
+        for (a, b, _, _, id) in &m.staebe {
+            let x = punkt(*a);
+            let d = punkt(*b) - x;
+            let z = x + d * ((pos - x).dot(d) / d.length_sq().max(0.001)).clamp(0., 1.);
+            if pos.distance(z) < dist {
+                dist = pos.distance(z);
+                hit = Some(id)
+            }
+        }
+        if hit.is_none() {
+            hit = m
+                .schalen
+                .iter()
+                .filter(|(q, _, _)| {
+                    let e = q.map(punkt);
+                    let cross: [f32; 4] =
+                        std::array::from_fn(|i| (e[(i + 1) % 4] - e[i]).rot90().dot(pos - e[i]));
+                    cross.iter().all(|v| *v >= 0.) || cross.iter().all(|v| *v <= 0.)
+                })
+                .min_by(|a, b| punkte[a.0[0]][2].total_cmp(&punkte[b.0[0]][2]))
+                .map(|s| &s.2);
+        }
+        if let Some(id) = hit {
+            *wahl = Some(id.clone());
+        }
+    }
     let mut draw = vec![];
     for (q, _, id) in &m.schalen {
         let level = q.iter().map(|i| punkte[*i][2]).sum::<f64>() / 4.;
@@ -361,7 +483,9 @@ fn zeichne(ui: &mut Ui, m: &Netz, f: Option<&Fall>, fach: &mut Fach) {
         } else {
             Color32::from_rgb(64, 100, 134)
         };
-        let line = if fach.netzlinien {
+        let line = if wahl.as_ref() == Some(id) {
+            Stroke::new(1.4_f32, Color32::GOLD)
+        } else if fach.netzlinien {
             Stroke::new(0.7_f32, Color32::from_rgba_unmultiplied(171, 219, 239, 149))
         } else {
             Stroke::NONE
@@ -389,7 +513,14 @@ fn zeichne(ui: &mut Ui, m: &Netz, f: Option<&Fall>, fach: &mut Fach) {
         let level = (punkte[*a][2] + punkte[*b][2]) / 2. - 0.06;
         draw.push((
             level,
-            Shape::line_segment([punkt(*a), punkt(*b)], Stroke::new(w, col)),
+            Shape::line_segment(
+                [punkt(*a), punkt(*b)],
+                if wahl.as_ref() == Some(id) {
+                    Stroke::new(4_f32, Color32::GOLD)
+                } else {
+                    Stroke::new(w, col)
+                },
+            ),
         ));
     }
     draw.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -413,7 +544,11 @@ fn zeichne(ui: &mut Ui, m: &Netz, f: Option<&Fall>, fach: &mut Fach) {
     p.text(
         r.right_top(),
         Align2::RIGHT_TOP,
-        format!("FE-0{}  /  Gesamtmodell", fach.modell.n),
+        format!(
+            "FE-0{} · {}",
+            fach.modell.n,
+            if bereit { "Gesamtmodell" } else { "Entwurf" }
+        ),
         sem(12.),
         farbe,
     );
@@ -470,7 +605,7 @@ fn zeichne(ui: &mut Ui, m: &Netz, f: Option<&Fall>, fach: &mut Fach) {
     }
 }
 pub fn pruefe(p: &Plan) -> String {
-    format!("PLAN liefert {} Wände und {} Zeichenobjekte. Tragfunktion, Geschossbezug, Steifigkeiten, Verbindungen, Lager und Lasten sind vor einer Simulation an diesem Projekt zu klären. Der FEM-Lauf bleibt auf P27 begrenzt.",p.anzahl("Wand"),p.teile.len())
+    format!("Lokale Regel · Reine Linien, Maße und Kreise ohne Tragzuordnung als nichttragend einordnen. Manuelle Sperren bleiben erhalten. PLAN liefert {} Wände und {} Zeichenobjekte. Tragfunktion, Geschossbezug, Steifigkeiten, Verbindungen, Lager und Lasten sind vor einer Simulation an diesem Projekt zu klären. Der FEM-Lauf bleibt auf P27 begrenzt.",p.anzahl("Wand"),p.teile.len())
 }
 #[cfg(test)]
 mod tests {
@@ -484,4 +619,121 @@ mod tests {
         assert!(Fach { rechnen: true, ..g }.gueltig());
         assert!(!Fach { rechnen: true, ..f }.gueltig());
     }
+}
+
+impl Fach {
+    fn ergebnis(&mut self, ui: &mut Ui, m: &Netz, l: &Lauf, f: &Fall, wahl: &mut Option<String>) {
+        let id = wahl.as_deref().unwrap_or("UZ-04");
+        let mut knoten = std::collections::BTreeSet::new();
+        let mut staebe = vec![];
+        let mut flaechen = vec![];
+        for (i, (a, b, _, _, s)) in m.staebe.iter().enumerate() {
+            if s == id {
+                staebe.push(i);
+                knoten.extend([*a, *b]);
+            }
+        }
+        for (i, (q, _, s)) in m.schalen.iter().enumerate() {
+            if s == id {
+                flaechen.push(i);
+                knoten.extend(*q);
+            }
+        }
+        band(
+            ui,
+            &format!(
+                "{} · {} Knoten · {} Elemente aus dem Gebäudelauf",
+                id,
+                knoten.len(),
+                staebe.len() + flaechen.len()
+            ),
+        );
+        let mut huelle = (0., *knoten.first().unwrap_or(&0), 0);
+        for &i in &knoten {
+            for (j, fall) in l.faelle.iter().enumerate() {
+                let v = fall.u[i][2];
+                if v.abs() > f64::abs(huelle.0) {
+                    huelle = (v, i, j)
+                }
+            }
+        }
+        if ui
+            .button(format!(
+                "Größtes |uz| der Einzellasten · T{} · Knoten {} · {:+.4} mm",
+                huelle.2 + 1,
+                huelle.1,
+                huelle.0
+            ))
+            .clicked()
+        {
+            (self.last_a, self.last_b) = if huelle.2 == 0 { (100, 0) } else { (0, 100) };
+        }
+        ui.collapsing("Knoten und Elementkräfte",|ui|{
+ ui.label(txt("Global X / Y / Z · Verschiebungen in mm · ungeglättet"));
+ ScrollArea::vertical().id_salt("knoten").max_height(240.).show(ui,|ui|{
+ for i in knoten{ui.monospace(format!("K{i}  {:+.4?}",f.u[i]));}
+ if !staebe.is_empty(){ui.label(txt("Lokale Endkräfte A / B · x von A nach B, z Richtung global Z (bei Stützen X), y = z × x. N, Vy, Vz in kN · Mt, My, Mz in kNm"));}
+ for i in staebe{let (a,b,_,_,_)=m.staebe[i];let v=f.enden[i];ui.label(format!("Stab {i} · K{a} → K{b}"));for w in v.chunks(6){ui.monospace(format!("{w:+.3?}"));}}
+ for i in flaechen{ui.label(format!("Schale {i} · {:?} · innere Knotenkräfte {} in kN {:+.3?}",m.schalen[i].0,if id.starts_with("Decke"){"Z"}else{"Y"},f.schalen[i]));}
+ });
+ });
+        ui.collapsing("Lager und Gleichgewicht", |ui| {
+            ui.label(format!(
+                "Global X Y Z · kN, kNm · Restfehler ≤ {:.2e}",
+                f.fehler
+            ));
+            ui.label(format!("Last {:+.3?}", f.last));
+            ui.label(format!("Reaktion {:+.3?}", f.reaktion));
+            for (k, v) in m.lager.iter().zip(&f.lager) {
+                ui.monospace(format!("K{k} {v:+.3?}"));
+            }
+        });
+        ui.collapsing("Netzvergleich · gleiche Lager, Dicke und Faktoren",|ui|{
+ ui.label(txt("Zuerst die gewünschten Netzstufen einzeln prüfen und rechnen. Änderungen beziehen sich auf den vorherigen verfügbaren Lauf."));
+ let mut alt:Option<f64>=None;
+ for n in [2,4,6]{
+ let v=Variante{n,..self.modell};
+ let job=ui.ctx().data(|d|d.get_temp::<Job>(Id::new(("fem-p27",v))));
+ let wert=job.and_then(|j|j.0.lock().ok()?.clone()?.ok()).and_then(|l|l.kombinieren(self.last_a as f64/100.,self.last_b as f64/100.).ok());
+ if let Some(f)=wert{let u=f.spitze().1;let diff=alt.filter(|a|*a>0.).map(|a|format!("{:+.2} %",100.*(u/a-1.))).unwrap_or_default();
+ ui.label(format!("FE-0{n} · {} Knoten · max. |u| {u:.5} mm · {diff}",f.u.len()));alt=Some(u);
+ }else{ui.label(format!("FE-0{n} · kein abgeschlossener Lauf"));}
+ }
+ ui.label(txt("Das Gleichgewicht allein bestätigt keine Netzkonvergenz."));
+ });
+    }
+    pub fn austausch(&self, p: &Plan) -> Result<serde_json::Value, String> {
+        let a: serde_json::Value =
+            serde_json::from_str(include_str!("../beispiele/uebergabe.json"))
+                .map_err(|e| e.to_string())?;
+        if !self.vorgeschlagen {
+            return Err("Zuerst einen Systemvorschlag übernehmen.".into());
+        }
+        let mut out = self.bilanz.entwurf(p, a["request"].clone())?;
+        let daten = &mut out["result"]["payload"];
+        daten["variant"] = serde_json::json!({"mesh":self.modell.n,"support":self.lager(),"slabM":if self.modell.dick{0.22}else{0.18},"factorsPercent":[self.last_a,self.last_b],"combinationsPercent":self.kombinationen,"selfWeight":false,"proposed":self.vorgeschlagen});
+        if self.rechnen && self.passt(p) {
+            let m = self.modell.netz()?;
+            let l = fem::rechnen(&m, self.modell.gelenk)?;
+            let f = l.kombinieren(self.last_a as f64 / 100., self.last_b as f64 / 100.)?;
+            daten["memberResult"] = bauteil(p, &m, &f)?;
+        }
+        Ok(out)
+    }
+}
+fn bauteil(p: &Plan, m: &Netz, f: &Fall) -> Result<serde_json::Value, String> {
+    let t = &p.teile[p.index("UZ-04").ok_or("UZ-04 fehlt")?];
+    let mut punkte = vec![];
+    let mut elemente = vec![];
+    for (i, (a, b, _, _, id)) in m.staebe.iter().enumerate().filter(|(_, s)| s.4 == t.token) {
+        if punkte.is_empty() {
+            punkte.push(*a)
+        }
+        punkte.push(*b);
+        elemente.push(serde_json::json!({"id":i,"memberId":id,"nodes":[a,b],"localEndForcesKnKnm":f.enden[i]}));
+    }
+    let knoten:Vec<_>=punkte.iter().map(|&i|serde_json::json!({"id":i,"xyzM":m.punkte[i],"displacementM":f.u[i].map(|v|v/1000.)})).collect();
+    Ok(
+        serde_json::json!({"memberId":t.token,"projectId":p.bezug.projekt_id,"modelId":p.modell,"revisionId":p.bezug.revision,"snapshotHash":p.bezug.digest,"axisM":t.fach.linie,"sectionM":[t.dicke,t.hoehe],"fixtureOnly":true,"designApproved":false,"release":null,"nodes":knoten,"elements":elemente}),
+    )
 }

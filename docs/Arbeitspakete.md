@@ -2,7 +2,9 @@
 
 Die folgenden Pakete beschreiben den geplanten Ausbau. Ein Paket bleibt offen, bis sein Abnahmekriterium an der integrierten Anwendung geprüft wurde.
 
-## Zuerst umsetzen
+Der [Fachstand](Fachstand.md) trennt den ausführbaren Umfang von den offenen Abnahmepunkten.
+
+## Erstes Entwicklungsziel
 
 Einen typisierten Übergabevertrag für alle tragenden Bauteile ergänzen. Pro Bauteil Herkunft, Exzentrizitäten, Material, Verbindungen und ungeklärte Annahmen zeigen. Bei einer offenen Zuordnung die Berechnung sperren.
 

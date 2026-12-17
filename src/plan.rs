@@ -13,14 +13,15 @@ pub struct Bezug {
     pub digest: String,
     pub beispiel: bool,
 }
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Pt {
     pub x: f64,
     pub y: f64,
 }
-#[derive(Debug)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct Bauteil {
     pub token: String,
+    pub fach: crate::bilanz::Quelle,
     pub art: String,
     pub geschoss: usize,
     pub a: Pt,
@@ -39,6 +40,8 @@ impl Bauteil {
 }
 pub struct Plan {
     pub name: String,
+    pub modell: Option<String>,
+    pub pfad: Option<std::path::PathBuf>,
     pub bezug: Bezug,
     pub teile: Vec<Bauteil>,
     pub ebenen: Vec<String>,
@@ -46,6 +49,10 @@ pub struct Plan {
 }
 #[derive(Deserialize)]
 struct Header {
+    #[serde(rename = "lengthUnit")]
+    einheit: Option<String>,
+    #[serde(rename = "modelId")]
+    modell: Option<String>,
     book: Book,
     levels: Vec<Vec<u32>>,
 }
@@ -76,6 +83,8 @@ struct Datum {
 }
 #[derive(Deserialize)]
 struct Teil {
+    #[serde(default)]
+    structure: crate::bilanz::Quelle,
     item: Element,
 }
 #[derive(Deserialize)]
@@ -90,6 +99,13 @@ struct Element {
 }
 fn art(klasse: &str) -> (&str, &str) {
     match klasse {
+        "SLAB" => ("slab", "Decke"),
+        "COLUMN" => ("column", "Stütze"),
+        "BEAM" => ("beam", "Träger"),
+        "FOUNDATION" => ("foundation", "Gründung"),
+        "ROOF" => ("roof", "Dach"),
+        "OPENING" => ("opening", "Öffnung"),
+        "CORE" => ("core", "Kern"),
         "WALL" => ("wall", "Wand"),
         "DOOR" => ("door", "Tür"),
         "WINDOW" => ("window", "Fenster"),
@@ -116,7 +132,8 @@ impl Plan {
         ] {
             for o in s[k].as_array().expect("Baugruppe") {
                 let slab = k == "slabs";
-                let wert = |v: &serde_json::Value| v.as_f64().unwrap_or_default();
+                let wert =
+                    |v: &serde_json::Value| v.as_f64().expect("Pflichtmaß im eingebetteten P27");
                 let punkt = |p: &str| Pt {
                     x: wert(&o[p][0]),
                     y: wert(&o[p][1]),
@@ -132,6 +149,22 @@ impl Plan {
                     usize::from(z > 4.)
                 };
                 teile.push(Bauteil {
+                    fach: crate::bilanz::Quelle {
+                        linie: if slab {
+                            None
+                        } else {
+                            Some(
+                                serde_json::from_value(serde_json::json!([o["a"], o["b"]]))
+                                    .unwrap(),
+                            )
+                        },
+                        bereich: if slab {
+                            Some([wert(&o["bottomM"]), z])
+                        } else {
+                            None
+                        },
+                        ..Default::default()
+                    },
                     token: o["id"].as_str().unwrap().into(),
                     art: art.into(),
                     geschoss,
@@ -140,14 +173,26 @@ impl Plan {
                     dicke: if slab {
                         wert(&o["topM"]) - wert(&o["bottomM"])
                     } else {
-                        wert(&o["bM"]).max(wert(&o["thicknessM"]))
+                        if k == "walls" {
+                            wert(&o["thicknessM"])
+                        } else {
+                            wert(&o["bM"])
+                        }
                     },
-                    hoehe: wert(&o["hM"]).max(wert(&o["topM"]) * f64::from(k == "walls")),
+                    hoehe: if k == "walls" {
+                        wert(&o["topM"]) - z
+                    } else if slab {
+                        0.
+                    } else {
+                        wert(&o["hM"])
+                    },
                     bezug: None,
                 });
             }
         }
         Self {
+            modell: d["base"]["modelId"].as_str().map(String::from),
+            pfad: None,
             name: "Campus Lindenhof".into(),
             bezug: Bezug {
                 projekt_id: d["base"]["projectId"].as_str().unwrap().into(),
@@ -164,6 +209,11 @@ impl Plan {
         let (bild, rev) = kplan::load(path, stop)?;
         let h: Header = serde_json::from_slice(&bild.project)
             .map_err(|e| format!("Projektkopf unbekannt. {e}"))?;
+        let faktor = match h.einheit.as_deref().unwrap_or("m") {
+            "m" => 1.,
+            "mm" => 0.001,
+            _ => return Err("Unbekannte PLAN-Längeneinheit.".into()),
+        };
         let n = h.levels.len();
         if !(1..=512).contains(&n) || h.book.meta.uid.trim().is_empty() {
             return Err("Projekt- oder Geschosskennung fehlt.".into());
@@ -202,12 +252,22 @@ impl Plan {
             if stop.load(Ordering::Relaxed) {
                 return Err("Öffnen abgebrochen.".into());
             }
-            let e = serde_json::from_slice::<Teil>(&row.payload)
-                .map_err(|err| format!("Objekt {token} ist unlesbar. {err}"))?
-                .item;
+            let teil = serde_json::from_slice::<Teil>(&row.payload)
+                .map_err(|err| format!("Objekt {token} ist unlesbar. {err}"))?;
+            let mut e = teil.item;
+            for v in [
+                &mut e.a.x,
+                &mut e.a.y,
+                &mut e.b.x,
+                &mut e.b.y,
+                &mut e.height,
+                &mut e.thick,
+            ] {
+                *v *= faktor;
+            }
             let (kind, typ) = art(&row.class);
-            if kind.is_empty()
-                || kind != e.kind
+            if (!kind.is_empty() && kind != e.kind)
+                || (kind.is_empty() && !row.class.eq_ignore_ascii_case(&e.kind))
                 || row.local != e.id
                 || !ids.remove(&(row.floor as usize, row.local))
                 || [e.a.x, e.a.y, e.b.x, e.b.y, e.height, e.thick]
@@ -230,7 +290,12 @@ impl Plan {
             }
             teile.push(Bauteil {
                 token: token.clone(),
-                art: typ.into(),
+                fach: teil.structure.meter(faktor),
+                art: if kind.is_empty() {
+                    format!("Unbekannt · {}", row.class)
+                } else {
+                    typ.into()
+                },
                 geschoss: row.floor as usize,
                 a: e.a,
                 b: e.b,
@@ -244,6 +309,8 @@ impl Plan {
         }
         let meta = h.book.meta;
         Ok(Self {
+            modell: h.modell,
+            pfad: Some(path.into()),
             name: meta.project,
             bezug: Bezug {
                 projekt_id: meta.uid,
@@ -255,6 +322,15 @@ impl Plan {
             aktiv,
             teile,
         })
+    }
+    pub fn aktuell(&self) -> Result<(), String> {
+        if let Some(path) = &self.pfad {
+            let (_, rev) = kplan::load(path, &AtomicBool::new(false))?;
+            if rev.digest != self.bezug.digest {
+                return Err("PLAN-Stand geändert. Bitte neu öffnen und Änderungen prüfen.".into());
+            }
+        }
+        Ok(())
     }
     pub fn anzahl(&self, typ: &str) -> usize {
         self.teile.iter().filter(|v| v.art == typ).count()

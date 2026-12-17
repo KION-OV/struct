@@ -34,12 +34,13 @@ fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
     if s.markierung.as_ref().is_some_and(|k| p.index(k).is_none()) {
         return Err("Die Objektkennung fehlt im geladenen Modell.".into());
     }
-    if !s.fach.gueltig() {
+    if !s.fach.gueltig() || !s.fach.passt(p) {
         return Err("Fachwerte liegen außerhalb des unterstützten Bereichs.".into());
     }
     Ok(())
 }
 pub fn lesen(path: &Path, p: &Plan) -> Result<Stand, String> {
+    p.aktuell()?;
     let f = fs::File::open(path).map_err(|e| e.to_string())?;
     if !f.metadata().map_err(|e| e.to_string())?.is_file() {
         return Err("Bitte eine reguläre Datei wählen.".into());
@@ -71,6 +72,7 @@ pub fn speichern(path: &Path, p: &Plan, s: &Stand) -> Result<(), String> {
     {
         return Err("Bitte einen neuen Dateinamen mit der Endung .json verwenden.".into());
     }
+    p.aktuell()?;
     pruefen(p, s)?;
     let data = Datei {
         format: "kionov.fach/1".into(),
@@ -116,7 +118,12 @@ mod tests {
         };
         s.fach = s.fach.vorschlag();
         speichern(&file, &p, &s).unwrap();
-        assert_eq!(lesen(&file, &p).unwrap(), s);
+        let geladen = lesen(&file, &p).unwrap();
+        assert_eq!(geladen, s);
+        let antwort = geladen.fach.austausch(&p).unwrap();
+        assert_eq!(antwort["result"]["type"], "structure.proposal");
+        assert_eq!(antwort["result"]["automaticApproval"], false);
+        assert!(antwort["result"]["payload"]["memberResult"].is_null());
         assert!(speichern(&file, &p, &Stand::default()).is_err());
         let mut bad = s.clone();
         bad.markierung = Some("fehlt".into());

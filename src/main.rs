@@ -3,11 +3,13 @@ mod ansicht;
 mod anzeige;
 mod app;
 mod auswertung;
+mod bilanz;
 mod design;
 mod entwurf;
 mod fach;
 mod fem;
 mod kplan;
+mod last;
 mod plan;
 mod profil;
 
@@ -16,6 +18,7 @@ use std::{path::PathBuf, sync::atomic::AtomicBool};
 fn main() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut pfad = None;
+    let mut ausgabe = None;
     let mut pruefen = false;
     let mut grat = false;
     let mut netz = None;
@@ -23,6 +26,9 @@ fn main() -> Result<(), String> {
     let mut size = [1440., 900.];
     while let Some(a) = args.next() {
         match a.to_str() {
+            Some("--vorschlag") => {
+                ausgabe = Some(PathBuf::from(args.next().ok_or("Fachentwurf fehlt")?))
+            }
             Some("--check") => pruefen = true,
             Some("--grat") => grat = true,
             Some("--fem") => {
@@ -51,7 +57,7 @@ fn main() -> Result<(), String> {
                 size = [w as f32, h as f32]
             }
             Some("--help" | "-h") => {
-                println!("{} [Projekt.kplan] [--check] [--fem 2|4|6] [--grat] [--size 1440x900] [--capture Ausgabe.png]",profil::NAME);
+                println!("{} [Projekt.kplan] [--check] [--vorschlag Entwurf.json] [--fem 2|4|6] [--grat] [--size 1440x900] [--capture Ausgabe.png]",profil::NAME);
                 return Ok(());
             }
             _ if pfad.is_none()
@@ -63,6 +69,15 @@ fn main() -> Result<(), String> {
             }
             _ => return Err("Unbekannter Parameter. --help zeigt die Optionen.".into()),
         }
+    }
+    if let Some(path) = ausgabe {
+        if pfad.is_some() || netz.is_some() || pruefen || bild.is_some() {
+            return Err("Vorschlag nur für einen lokalen P27-Entwurf.".into());
+        }
+        let p = plan::Plan::beispiel();
+        let s = entwurf::lesen(&path, &p)?;
+        println!("{}", s.fach.austausch(&p)?);
+        return Ok(());
     }
     if let Some(n) = netz {
         if pfad.is_some() || pruefen {
@@ -85,7 +100,7 @@ fn main() -> Result<(), String> {
         }
         println!(
             "{}",
-            serde_json::json!({"module":profil::ID,"plan":quelle.bezug,"levels":quelle.ebenen.len(),"objects":quelle.teile.len(),
+            serde_json::json!({"balance":d.bilanz.daten(&quelle),"module":profil::ID,"plan":quelle.bezug,"levels":quelle.ebenen.len(),"objects":quelle.teile.len(),
             "summary":(!quelle.bezug.beispiel).then(||serde_json::json!({"columns":auswertung::SPALTEN,"levels":auswertung::gruppieren(&quelle)})),"hint":fach::pruefe(&quelle),"preview":quelle.bezug.beispiel.then(||d.empfehlung())})
         );
         return Ok(());
