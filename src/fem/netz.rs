@@ -51,17 +51,23 @@ struct Haus {
 }
 pub type Achse = (usize, usize, f64, f64, String);
 pub type Feld = ([usize; 4], f64, String);
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Netz {
     pub punkte: Vec<Punkt>,
     pub staebe: Vec<Achse>,
     pub schalen: Vec<Feld>,
     pub lager: BTreeSet<usize>,
     pub lasten: Vec<(usize, usize, f64, usize)>,
+    pub faelle: Vec<String>,
+    pub linien: HashMap<String, Vec<Punkt>>,
+    pub material: HashMap<String, [f64; 2]>,
+    pub frei: HashMap<usize, [bool; 2]>,
+    pub fix: HashMap<usize, [bool; 6]>,
+    pub federn: HashMap<usize, [f64; 6]>,
     index: HashMap<[i64; 3], usize>,
 }
 impl Netz {
-    fn knoten(&mut self, p: Punkt) -> usize {
+    pub fn knoten(&mut self, p: Punkt) -> usize {
         let key = p.map(|x| (x * 1e9).round() as i64);
         *self.index.entry(key).or_insert_with(|| {
             self.punkte.push(key.map(|x| x as f64 / 1e9));

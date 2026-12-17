@@ -2,6 +2,8 @@
 mod ansicht;
 mod anzeige;
 mod app;
+mod arbeit;
+mod astra;
 mod auswertung;
 mod bilanz;
 mod design;
@@ -11,14 +13,18 @@ mod fem;
 mod kplan;
 mod last;
 mod plan;
+mod planauftrag;
 mod profil;
+mod system;
 
 use eframe::egui;
 use std::{path::PathBuf, sync::atomic::AtomicBool};
 fn main() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let mut pfad = None;
+    let mut beispiel = false;
     let mut ausgabe = None;
+    let mut entwurf = None;
     let mut pruefen = false;
     let mut grat = false;
     let mut netz = None;
@@ -26,9 +32,13 @@ fn main() -> Result<(), String> {
     let mut size = [1440., 900.];
     while let Some(a) = args.next() {
         match a.to_str() {
+            Some("--rechnen") => {
+                entwurf = Some(PathBuf::from(args.next().ok_or("Fachentwurf fehlt")?))
+            }
             Some("--vorschlag") => {
                 ausgabe = Some(PathBuf::from(args.next().ok_or("Fachentwurf fehlt")?))
             }
+            Some("--beispiel") => beispiel = true,
             Some("--check") => pruefen = true,
             Some("--grat") => grat = true,
             Some("--fem") => {
@@ -57,7 +67,7 @@ fn main() -> Result<(), String> {
                 size = [w as f32, h as f32]
             }
             Some("--help" | "-h") => {
-                println!("{} [Projekt.kplan] [--check] [--vorschlag Entwurf.json] [--fem 2|4|6] [--grat] [--size 1440x900] [--capture Ausgabe.png]",profil::NAME);
+                println!("{} [Projekt.kplan] [--beispiel] [--check] [--rechnen Entwurf.json] [--vorschlag Entwurf.json] [--fem 2|4|6] [--grat] [--size 1440x900] [--capture Ausgabe.png]",profil::NAME);
                 return Ok(());
             }
             _ if pfad.is_none()
@@ -69,6 +79,22 @@ fn main() -> Result<(), String> {
             }
             _ => return Err("Unbekannter Parameter. --help zeigt die Optionen.".into()),
         }
+    }
+    if let Some(path) = entwurf {
+        if netz.is_some() || ausgabe.is_some() || pruefen || bild.is_some() || beispiel {
+            return Err(
+                "--rechnen erwartet einen geprüften Fachentwurf und ggf. seine PLAN-Datei.".into(),
+            );
+        }
+        let p = if let Some(datei) = pfad {
+            plan::Plan::oeffnen(&datei, &AtomicBool::new(false))?
+        } else {
+            entwurf::lokal(&path)
+                .ok_or("Bitte zugehörige .kplan mitgeben oder ein lokales Tragwerk öffnen")?
+        };
+        let s = entwurf::lesen(&path, &p)?;
+        println!("{}", arbeit::erneut(&p, &s)?);
+        return Ok(());
     }
     if let Some(path) = ausgabe {
         if pfad.is_some() || netz.is_some() || pruefen || bild.is_some() {
@@ -90,8 +116,10 @@ fn main() -> Result<(), String> {
     }
     let quelle = if let Some(datei) = pfad {
         plan::Plan::oeffnen(&datei, &AtomicBool::new(false))?
-    } else {
+    } else if beispiel || pruefen || netz.is_some() {
         plan::Plan::beispiel()
+    } else {
+        plan::Plan::neu()
     };
     if pruefen {
         let d = fach::Fach::default();

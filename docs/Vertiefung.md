@@ -6,6 +6,8 @@
 
 Die Rechenprobe ist auf das fest vorgegebene synthetische Gebäude P27 beschränkt. Sie demonstriert die Kopplung aller Geschosse in einem linearen System. Die Ergebnisse eignen sich zur Softwareprüfung. Sie dürfen weder für eine Bemessung noch als Nachweis eines realen Gebäudes verwendet werden.
 
+Für eigene Modelle gilt der [Fachstand](Fachstand.md). Dieser Abschnitt beschreibt nur den reproduzierbaren P27-Vergleich.
+
 ## Vom PLAN-Stand zum System
 
 1. [netz.rs](../src/fem/netz.rs) prüft den eingebetteten [Modellstand](../beispiele/PLAN-P27.json) und den [Auftrag](../beispiele/uebergabe.json). Die Referenzen müssen zusammenpassen. Eine Teilauswahl oder eine fehlende Wand stoppt den Versuch.
@@ -37,8 +39,6 @@ Der CLI-Vergleich verwendet 18 cm Decken, eingespannte Lager und die beiden synt
 
 Die Referenzdateien stammen aus der getrennten Python-Rechenprobe des KIONOV-Produktkatalogs. [Die Tests](../src/fem/mod.rs) vergleichen Knoten, Elemente, Lager, Verschiebungen, die Summe der Lasten und Reaktionen, jede Lagerreaktion und die lokalen Stabendmomente von UZ-04. Die absolute Toleranz beträgt 10⁻⁶ mm für die Verschiebungskomponenten und 10⁻⁵ kNm für die Stabendmomente. Die veränderten Maxima bei Netzverfeinerung bleiben sichtbar. Die Übereinstimmung mit den Testdateien ist eine Regressionsprüfung der Implementierung. Eine physikalische oder normative Validierung ist damit nicht erfolgt.
 
-## Ausbauschritte
+## Eigene Projekte
 
-Die derzeitige .kplan-Leseschicht liefert Zeichenobjekte. Vor dem Einsatz an eigenen Gebäuden werden unter anderem belastbare Fachobjekte, Werkstoffe, Querschnitte, Exzentrizitäten, Anschlüsse, Gründungsannahmen, Bauteilöffnungen und freigegebene Lasten benötigt. Im späteren System muss jede Ableitung auf ihre Quelle verweisen. Die vollständige Abdeckung und eine explizite fachliche Bestätigung sind vor jedem produktiven Lauf zu prüfen.
-
-Für einen späteren Fachkern stehen unabhängige Vergleichsfälle, Konvergenzkriterien, bauartspezifische Nachweise, Kombinationen, nichtlineare Effekte, Robustheitsprüfungen und eine fachliche Abnahme aus. Die Option `--fem` lehnt den gemeinsamen Aufruf mit einem fremden Projektpfad ab.
+Die Option `--fem` bleibt ein isolierter Regressionseinstieg. Eigenständige Modelle und PLAN-Entwürfe nutzen die Fachoberfläche oder nach Prüfung `--rechnen`. Die Vergleichswerte oben gelten nur für das eingebettete Modell.

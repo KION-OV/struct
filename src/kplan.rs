@@ -248,6 +248,28 @@ mod tests {
     use rusqlite::params;
     use std::{fs, sync::atomic::AtomicBool};
     #[test]
+    #[ignore = "Wird mit isoliertem Benutzerverzeichnis durch echtes_format_nur_lesen gestartet"]
+    fn register_kind() {
+        let Some(path) = std::env::var_os("STRUCT_TEST_DATEI") else {
+            return;
+        };
+        let p = Plan::oeffnen(Path::new(&path), &AtomicBool::new(false)).unwrap();
+        let req = crate::arbeit::auftrag(&p);
+        if std::env::var("STRUCT_TEST_STATUS").unwrap() == "aktiv" {
+            let r = req.unwrap();
+            let x = crate::planauftrag::rueckgabe(
+                &r,
+                &p.bezug.digest,
+                serde_json::json!({"reviewed":true}),
+            )
+            .unwrap();
+            assert_eq!(x["result"]["undoRef"], "probe-1");
+            assert_eq!(x["result"]["automaticApproval"], false);
+        } else {
+            assert!(req.is_err());
+        }
+    }
+    #[test]
     fn echtes_format_nur_lesen() {
         // Minimale Formatprobe. Keine Kopie einer Kundendatei.
         let root = std::env::temp_dir().join(format!(
@@ -297,6 +319,42 @@ mod tests {
         let stop = AtomicBool::new(false);
         let doc = Plan::oeffnen(&file, &stop).unwrap();
         assert_eq!(doc.name, "Leseprobe");
+        // Isoliertes Testregister im Kindprozess. Das Nutzerregister bleibt unberührt.
+        let verzeichnis = root.join(".kionov").join("plan");
+        fs::create_dir_all(&verzeichnis).unwrap();
+        let register = verzeichnis.join("auftraege-v1.sqlite");
+        let probe = Connection::open(&register).unwrap();
+        probe.execute_batch("CREATE TABLE grants (app TEXT, project TEXT, revision TEXT, digest TEXT, model TEXT, op TEXT, focus TEXT, state TEXT)").unwrap();
+        probe
+            .execute(
+                "INSERT INTO grants VALUES('struct','LOCAL-1',?1,?2,'Haus','probe-1',?3,'active')",
+                params![doc.bezug.revision, doc.bezug.digest, r#"["item/1"]"#],
+            )
+            .unwrap();
+        let pruefe = |zustand: &str| {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "kplan::tests::register_kind", "--ignored"])
+                .env("LOCALAPPDATA", &root)
+                .env("HOME", &root)
+                .env("STRUCT_TEST_DATEI", &file)
+                .env("STRUCT_TEST_STATUS", zustand)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+        };
+        pruefe("aktiv");
+        probe
+            .execute_batch("UPDATE grants SET state='withdrawn'")
+            .unwrap();
+        pruefe("zurück");
+        drop(probe);
+        fs::remove_file(register).unwrap();
+        fs::remove_dir(&verzeichnis).unwrap();
+        fs::remove_dir(root.join(".kionov")).unwrap();
         assert_eq!(doc.teile[0].laenge(), 4.5);
         assert_eq!(doc.bezug.revision, "D · Stand 1");
         assert!(!doc.bezug.beispiel);

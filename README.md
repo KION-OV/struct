@@ -2,7 +2,7 @@
 
 **Tragwerksplanung und FEM** · Entwicklungsstand 0.1.0
 
-Gesamtsystem aus 107 Stabachsen und vier Flächen bilden, Lager und Deckendicke ändern, beide Testlasten gemeinsam lösen und das Ergebnis drehen.
+Erstelle ein Tragwerk oder öffne eine PLAN-Datei. Prüfe Stäbe, Rechteckschalen, Lager und Lasten gemeinsam, rechne das Gebäude und untersuche einzelne Bauteile im globalen Ergebnis. Der [Fachstand](docs/Fachstand.md) erklärt die Eingaben, Einheiten und Rechengrenzen.
 
 [Arbeitsablauf](#ausprobieren) · [Produktziel](docs/Produkt.md) · [Websitetext](docs/Website.md) · [Arbeitspakete](docs/Arbeitspakete.md) · [Design](docs/Design.md) · [PLAN und Astra](docs/Anbindung.md)
 
@@ -18,17 +18,19 @@ cd struct
 cargo run --locked
 ```
 
-Der erste Build kann Pakete von crates.io laden. Mit vorhandenem Cargo-Cache lässt sich `--offline` ergänzen. Das Programm startet direkt mit Beispieldaten. Ein weiterer Checkout, ein Server und ein API-Schlüssel sind für diesen Stand entbehrlich.
+Der erste Build kann Pakete von crates.io laden. Mit vorhandenem Cargo-Cache lässt sich `--offline` ergänzen. Das Programm startet mit einem leeren Tragwerk. Ein weiterer Checkout, ein Server und ein API-Schlüssel sind für diesen Stand entbehrlich.
 
-## Ausprobieren
+## Ein eigenes Projekt rechnen
+
+Gib Projektname und Fachrevision ein. Unter **Bauteile** legst du Achsen und Flächen an. Ergänze Material, Anschlüsse, **Lager** sowie **Lasten**. Wähle **Netz und Lauf**, prüfe das vollständige System, trage die Prüfperson ein und bestätige den Rechenstand. Nach der gemeinsamen Rechnung kannst du unter **Ergebnis** Elemente auswählen und einen Bericht speichern. Strg+S sichert den bearbeitbaren Entwurf. Ein bestätigter Stand lässt sich mit `cargo run --locked -- --rechnen Entwurf.json` wiederholen. Für PLAN-Entwürfe ergänze den Pfad zur Quelldatei.
+
+Astra verwendet lokale Regeln und auf ausdrücklichen Aufruf einen selbst betriebenen lokalen KI-Server. Prüfe die Vorschau, korrigiere und übernimm sie oder verwirf sie. Die Anwendung erzeugt keine automatische Bemessungsfreigabe.
+
+## Regression P27
+
+Über **Öffnen → Campus Lindenhof** oder `--beispiel` erreichst du das getrennte Testgebäude.
 
 Öffne den Systemvorschlag. Wähle FE-04, 18 cm und eingespannte Lager. Übernimm den Vorschlag, prüfe beide Wandscheiben und die Fußlager einzeln und starte „Gesamtes Modell berechnen“. Der Vergleichsfall mit 100 % T1 und 100 % T2 hat 552 Knoten und 2.952 Gleichungen. Die maximale Verschiebung liegt bei rund 0,3495 mm. Ändere T2 oder die Anzeigevergrößerung und vergleiche die Wirkung.
-
-**Entwicklungsgrenze**
-
-Für die FEM ist nur der synthetische Prüfbau P27 zugelassen. Die automatische Tragwerksableitung aus beliebigen Projekten und die Bemessung stehen aus.
-
-Astra verwendet hier lokale Regeln. Vorschläge lassen sich prüfen, übernehmen und zurücknehmen. Ein KI-Dienst ist noch nicht angebunden. Der [Produktentwurf](docs/Produkt.md) beschreibt den geplanten Ausbau.
 
 ## Gesamtsystem berechnen
 
@@ -45,7 +47,7 @@ Ziehe eine .kplan-Datei im Format 2 ins Fenster oder öffne sie über **Strg+O**
 - **Strg+Z** und **Strg+Y** nehmen Änderungen zurück oder wiederholen sie. Im Textfeld gilt die lokale Textbearbeitung.
 - **F1** öffnet die Hilfe. Bei schmalem Fenster liegen Auswahl und Astra unter **Details**.
 
-Beispieldaten und reale Projekte bleiben getrennt. Der Import erschließt die gespeicherten Zeichenobjekte. Er liefert noch keine vollständige semantische Übergabe zwischen den Programmen.
+Beispieldaten und reale Projekte bleiben getrennt. Der Import erschließt die gespeicherten Zeichenobjekte. Fehlende Fachwerte ergänzt du im Entwurf. Über „PLAN-Auftrag verknüpfen“ wählst du einen zuvor in PLAN erteilten lokalen Auftrag. Nach der Ergebnisprüfung kannst du den Entwurf zur Übernahme in PLAN speichern.
 
 ## Entwickeln und prüfen
 
@@ -63,7 +65,7 @@ cargo run --locked -- --grat
 
 **Objektbilanz und Ergebnis**
 
-Öffne unter „System und FEM“ die Objektbilanz. Prüfe Quelle, Tragfunktion, Versatz, Material, Lastquellen und Verbindungen. „Nächster Befund“ führt zum nächsten offenen Punkt. Änderungen bleiben im lokalen Entwurf. Eine abweichende Zuordnung sperrt den P27-Lauf. Die realen PLAN-Stände bleiben auf die Modellprüfung beschränkt.
+Öffne unter „System und FEM“ die Objektbilanz. Prüfe Quelle, Tragfunktion, Versatz, Material, Lastquellen und Verbindungen. „Nächster Befund“ führt zum nächsten offenen Punkt. Änderungen bleiben im lokalen Entwurf. Offene Zuordnungen sperren den Lauf. Für P27 gelten zusätzlich die festen Referenzannahmen.
 
 Im Ergebnis wählst du Stäbe und Flächen per Klick oder über die Objektbilanz aus. Unter „Knoten und Elementkräfte“ stehen die Werte desselben Gebäudelaufs. „Netzvergleich“ vergleicht bereits berechnete Stufen. Das [Arbeitsprotokoll](docs/Fachstand.md) beschreibt den Prüfablauf und die Grenzen der neun Pakete.
 

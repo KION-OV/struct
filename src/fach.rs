@@ -110,6 +110,22 @@ fn berechnung(ctx: &Context, v: Variante, m: Arc<Netz>) -> Fertig {
     result
 }
 impl Fach {
+    pub fn anzeige(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Anzeige");
+            ui.add(
+                DragValue::new(&mut self.vergroesserung)
+                    .range(0..=4000)
+                    .suffix("×"),
+            );
+            ui.checkbox(&mut self.netzlinien, "Netz");
+            ui.add(
+                DragValue::new(&mut self.winkel)
+                    .range(-180..=180)
+                    .suffix("°"),
+            );
+        });
+    }
     pub fn passt(&self, p: &Plan) -> bool {
         self.bilanz.valide(p)
             && (!self.rechnen || self.modell.netz().is_ok_and(|m| self.bilanz.bereit(p, &m)))
@@ -369,7 +385,7 @@ fn skala(k: f32) -> Color32 {
     let c = |j: usize| (farben[i][j] + (farben[i + 1][j] - farben[i][j]) * (t - i as f32)) as u8;
     Color32::from_rgb(c(0), c(1), c(2))
 }
-fn zeichne(
+pub fn zeichne(
     ui: &mut Ui,
     m: &Netz,
     f: Option<&Fall>,
@@ -429,19 +445,21 @@ fn zeichne(
     let punkt = |i: usize| screen(punkte[i]);
     let peak = f.map(|q| q.spitze()).unwrap_or((0, 1.));
     let color = |i: usize| f.map_or(0., |o| (fem::norm(o.u[i]) / peak.1.max(1e-14)) as f32);
-    for a in -1..=6 {
-        let x = 6. * a as f64;
-        p.line_segment(
-            [screen(proj([x, -2., 0.])), screen(proj([x, 10., 0.]))],
-            Stroke::new(0.7_f32, Color32::from_rgb(43, 68, 87)),
-        );
-    }
-    for a in -1..=3 {
-        let y = 4. * a as f64;
-        p.line_segment(
-            [screen(proj([-4., y, 0.])), screen(proj([34., y, 0.]))],
-            Stroke::new(0.7_f32, Color32::from_rgb(43, 68, 87)),
-        );
+    if m.faelle.is_empty() {
+        for a in -1..=6 {
+            let x = 6. * a as f64;
+            p.line_segment(
+                [screen(proj([x, -2., 0.])), screen(proj([x, 10., 0.]))],
+                Stroke::new(0.7_f32, Color32::from_rgb(43, 68, 87)),
+            );
+        }
+        for a in -1..=3 {
+            let y = 4. * a as f64;
+            p.line_segment(
+                [screen(proj([-4., y, 0.])), screen(proj([34., y, 0.]))],
+                Stroke::new(0.7_f32, Color32::from_rgb(43, 68, 87)),
+            );
+        }
     }
     if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.clicked()) {
         let mut dist = 7.;
@@ -535,6 +553,8 @@ fn zeichne(
     }
     let titel = if f.is_some() {
         "Verschiebung |u| · mm"
+    } else if !m.faelle.is_empty() {
+        "Tragmodell · Entwurf"
     } else if fach.vorgeschlagen {
         "Systemvorschlag · P27"
     } else {
@@ -544,11 +564,15 @@ fn zeichne(
     p.text(
         r.right_top(),
         Align2::RIGHT_TOP,
-        format!(
-            "FE-0{} · {}",
-            fach.modell.n,
-            if bereit { "Gesamtmodell" } else { "Entwurf" }
-        ),
+        if !m.faelle.is_empty() {
+            format!("{} Knoten", m.punkte.len())
+        } else {
+            format!(
+                "FE-0{} · {}",
+                fach.modell.n,
+                if bereit { "Gesamtmodell" } else { "Entwurf" }
+            )
+        },
         sem(12.),
         farbe,
     );
@@ -605,7 +629,7 @@ fn zeichne(
     }
 }
 pub fn pruefe(p: &Plan) -> String {
-    format!("Lokale Regel · Reine Linien, Maße und Kreise ohne Tragzuordnung als nichttragend einordnen. Manuelle Sperren bleiben erhalten. PLAN liefert {} Wände und {} Zeichenobjekte. Tragfunktion, Geschossbezug, Steifigkeiten, Verbindungen, Lager und Lasten sind vor einer Simulation an diesem Projekt zu klären. Der FEM-Lauf bleibt auf P27 begrenzt.",p.anzahl("Wand"),p.teile.len())
+    format!("Lokale Regel · Reine Linien, Maße und Kreise ohne Tragzuordnung als nichttragend einordnen. Manuelle Sperren bleiben erhalten. PLAN liefert {} Wände und {} Zeichenobjekte. Tragfunktion, Geschossbezug, Steifigkeiten, Verbindungen, Lager und Lasten sind vor einer Simulation an diesem Projekt zu klären. Die Rechnung erfordert ein geprüftes Fachmodell.",p.anzahl("Wand"),p.teile.len())
 }
 #[cfg(test)]
 mod tests {

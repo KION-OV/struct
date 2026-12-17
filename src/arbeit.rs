@@ -1,0 +1,939 @@
+use crate::{
+    anzeige::*,
+    bilanz::Rolle,
+    design::*,
+    entwurf::Stand,
+    fem::{self, Lauf, Netz, Punkt},
+    plan::Plan,
+    system::*,
+};
+use eframe::egui::*;
+use serde_json::{json, Value};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc::{channel, Receiver},
+    Arc,
+};
+
+struct Ergebnis {
+    m: Netz,
+    l: Lauf,
+}
+#[derive(Default)]
+pub struct Platz {
+    pub ebene: usize,
+    pub meldung: String,
+    auswahl: usize,
+    fall: usize,
+    netz: Option<(String, Arc<Netz>)>,
+    lauf: Option<(String, Receiver<R<Ergebnis>>, Arc<AtomicBool>)>,
+    fertig: Option<(String, Ergebnis)>,
+    vorschlag: Option<(String, System)>,
+    ki: Option<(String, Receiver<R<System>>)>,
+    frage: String,
+    modell: String,
+    port: u16,
+    seite: usize,
+    pfad: String,
+    geprueft: bool,
+    studien: Vec<(String, usize, Vec<f64>)>,
+    blick: crate::fach::Fach,
+}
+impl Drop for Platz {
+    fn drop(&mut self) {
+        if let Some((_, _, stop)) = &self.lauf {
+            stop.store(true, Ordering::Relaxed)
+        }
+    }
+}
+fn punkt(ui: &mut Ui, name: &str, q: &mut Punkt) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(name);
+        for (d, x) in ["X ", "Y ", "Z "].into_iter().zip(q) {
+            ui.add(DragValue::new(x).prefix(d).speed(0.01).max_decimals(6));
+        }
+    });
+}
+fn option(ui: &mut Ui, name: &str, x: &mut Option<f64>) {
+    let mut ok = x.is_some();
+    if ui.checkbox(&mut ok, name).changed() {
+        *x = ok.then_some(0.)
+    }
+    if let Some(v) = x {
+        ui.add(DragValue::new(v).speed(0.01));
+    }
+}
+fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Kennung");
+        ui.add_enabled(!quelle, TextEdit::singleline(&mut t.id).desired_width(120.));
+        ui.label("Geschoss");
+        ui.add(TextEdit::singleline(&mut t.geschoss).desired_width(90.));
+        ui.checkbox(&mut t.gesperrt, "Vor Astra schützen");
+    });
+    ui.horizontal_wrapped(|ui| {
+        for r in [
+            Rolle::Offen,
+            Rolle::Tragend,
+            Rolle::Nichttragend,
+            Rolle::Ersetzt,
+        ] {
+            ui.selectable_value(&mut t.rolle, r, format!("{r:?}"));
+        }
+    });
+    if t.rolle == Rolle::Ersetzt {
+        ui.label("Tragende Ersatz-ID");
+        ui.text_edit_singleline(&mut t.ersatz);
+    }
+    if t.rolle == Rolle::Tragend {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut t.flaeche, false, "Stabachse");
+            ui.selectable_value(&mut t.flaeche, true, "Rechteckige Mittelfläche");
+            let mut aktiv = t.punkte.is_some();
+            if ui.checkbox(&mut aktiv, "Geometrie in m").changed() {
+                t.punkte = aktiv.then_some([[0.; 3]; 2]);
+            }
+        });
+        if let Some([a, b]) = &mut t.punkte {
+            if t.flaeche {
+                ui.label(txt("Gegenüberliegende Ecken · XY, XZ oder YZ"));
+            }
+            punkt(ui, "A", a);
+            punkt(ui, "B", b);
+        }
+        if t.flaeche {
+            let mut weg = None;
+            for (i, [a, b]) in t.loecher.iter_mut().enumerate() {
+                ui.push_id(i, |ui| {
+                    punkt(ui, "Öffnung A", a);
+                    punkt(ui, "Öffnung B", b);
+                    if ui.button("Öffnung entfernen").clicked() {
+                        weg = Some(i)
+                    }
+                });
+            }
+            if let Some(i) = weg {
+                t.loecher.remove(i);
+            }
+            if ui.button("Öffnung ergänzen").clicked() {
+                t.loecher.push([[0.; 3]; 2]);
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(if t.flaeche { "Dicke" } else { "Breite" });
+            ui.add(DragValue::new(&mut t.b).speed(0.001).suffix(" m"));
+            if !t.flaeche {
+                ui.label("Höhe");
+                ui.add(DragValue::new(&mut t.h).speed(0.001).suffix(" m"));
+            }
+            let mut v = t.versatz.is_some();
+            if ui.checkbox(&mut v, "Exzentrizität festlegen").changed() {
+                t.versatz = v.then_some([0.; 3]);
+            }
+        });
+        if let Some(v) = &mut t.versatz {
+            punkt(ui, "Verschiebung der Achse oder Fläche · m", v);
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Baustoff");
+            ui.add(TextEdit::singleline(&mut t.material).desired_width(110.));
+            ui.label("E");
+            ui.add(DragValue::new(&mut t.e_gpa).speed(0.1).suffix(" GPa"));
+            option(ui, "ν", &mut t.nu);
+            option(ui, "Wichte · kN/m³", &mut t.wichte);
+        });
+        ui.horizontal_wrapped(|ui| {
+            let mut v = t.gelenke.is_some();
+            if ui.checkbox(&mut v, "Gemeinsame Knoten").changed() {
+                t.gelenke = v.then_some([false; 2]);
+            }
+            if let Some([a, b]) = &mut t.gelenke {
+                if !t.flaeche {
+                    ui.checkbox(a, "Biegegelenk A");
+                    ui.checkbox(b, "Biegegelenk B");
+                }
+            }
+        });
+    }
+    ui.label(txt("Begründung und Annahmen"));
+    ui.add(
+        TextEdit::multiline(&mut t.grund)
+            .desired_rows(2)
+            .desired_width(f32::INFINITY),
+    );
+    ui.label(txt("Offene Punkte · erst nach Klärung entfernen"));
+    ui.add(TextEdit::singleline(&mut t.offen).desired_width(f32::INFINITY));
+}
+fn lasten(ui: &mut Ui, s: &mut System) {
+    let mut weg = None;
+    for (i, l) in s.lasten.iter_mut().enumerate() {
+        ui.push_id(("last",i),|ui|{
+ ui.separator();ui.horizontal_wrapped(|ui|{
+ ui.label("Fall");ui.add(TextEdit::singleline(&mut l.fall).desired_width(88.));
+ ComboBox::from_id_salt("ziel").selected_text(if l.id.is_empty(){"Bauteil"}else{&l.id}).show_ui(ui,|ui|{for t in s.teile.iter().filter(|t|t.rolle==Rolle::Tragend){ui.selectable_value(&mut l.id,t.id.clone(),&t.id);}});
+ ui.checkbox(&mut l.eigengewicht,"Eigengewicht");
+ if ui.button("Entfernen").clicked(){weg=Some(i)}
+ });
+ ui.horizontal_wrapped(|ui|{ui.label("Quell-ID (optional)");ui.text_edit_singleline(&mut l.quelle);});
+ if !l.eigengewicht{
+ ui.checkbox(&mut l.manuelles_gewicht,"Manuell angesetztes Eigengewicht");
+ ui.horizontal_wrapped(|ui|{
+ let mut v=l.punkt.is_some();if ui.checkbox(&mut v,"Einzellast").changed(){l.punkt=v.then_some([0.;3]);}
+ ui.checkbox(&mut l.lokal,"Lokale Achsen");
+ });
+ if let Some(q)=&mut l.punkt{punkt(ui,"Angriff · global in m",q);}
+ punkt(ui,if l.punkt.is_some(){"kN"}else if s.teile.iter().any(|t|t.id==l.id&&t.flaeche){"kN/m²"}else{"kN/m"},&mut l.v);
+ }else{ui.label(txt("Global −Z aus Wichte und Nettovolumen. Für Eigengewicht eine eigene Lastzeile verwenden."));}
+ });
+    }
+    if let Some(i) = weg {
+        s.lasten.remove(i);
+    }
+    if ui.button("Last hinzufügen").clicked() {
+        s.lasten.push(Last::default());
+    }
+    let faelle = s.faelle();
+    let mut weg = None;
+    for (i, c) in s.kombinationen.iter_mut().enumerate() {
+        ui.push_id(("kombi", i), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Kombination");
+                ui.text_edit_singleline(&mut c.name);
+                if ui.button("Entfernen").clicked() {
+                    weg = Some(i)
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for k in &faelle {
+                    ui.label(k);
+                    let mut f = c.faktoren.get(k).copied().unwrap_or_default();
+                    if ui.add(DragValue::new(&mut f).speed(0.05)).changed() {
+                        c.faktoren.insert(k.clone(), f);
+                    }
+                }
+            });
+            if c.faktoren.keys().any(|k| !faelle.contains(k))
+                && ui.button("Verwaiste Faktoren entfernen").clicked()
+            {
+                c.faktoren.retain(|k, _| faelle.contains(k));
+            }
+        });
+    }
+    if let Some(i) = weg {
+        s.kombinationen.remove(i);
+    }
+    if ui.button("Kombination hinzufügen").clicked() {
+        s.kombinationen.push(Default::default());
+    }
+}
+fn lager(ui: &mut Ui, s: &mut System) {
+    ui.label(txt(
+        "Fixierung oder Feder je Freiheitsgrad · kN/m und kNm/rad. 0 bedeutet frei.",
+    ));
+    let mut weg = None;
+    for (i, l) in s.lager.iter_mut().enumerate() {
+        ui.push_id(i, |ui| {
+            punkt(ui, "Lagerpunkt · m", &mut l.ort);
+            ui.horizontal_wrapped(|ui| {
+                for (j, d) in ["X", "Y", "Z", "Rx", "Ry", "Rz"].iter().enumerate() {
+                    ui.checkbox(&mut l.fix[j], *d);
+                    ui.add(DragValue::new(&mut l.feder[j]).speed(10.));
+                }
+            });
+            if ui.button("Lager entfernen").clicked() {
+                weg = Some(i)
+            }
+            ui.separator();
+        });
+    }
+    if let Some(i) = weg {
+        s.lager.remove(i);
+    }
+    if ui.button("Lager hinzufügen").clicked() {
+        s.lager.push(Default::default());
+    }
+}
+pub fn auftrag(p: &Plan) -> R<Value> {
+    p.aktuell()?;
+    if p.pfad.is_none() {
+        return Err("Zuerst die zugehörige PLAN-Datei öffnen".into());
+    }
+    let b = &p.bezug;
+    let a = crate::planauftrag::auftrag("struct", &b.projekt_id, &b.revision, &b.digest)?;
+    let mut ids = std::collections::BTreeSet::new();
+    for id in a["focus"].as_array().ok_or("Fokus fehlt")? {
+        let k = id.as_str().ok_or("Ungültige Objektkennung")?;
+        if p.index(k).is_none() || !ids.insert(k) {
+            return Err(format!("PLAN-Fokus {k} fehlt oder ist doppelt"));
+        }
+    }
+    if p.modell.as_ref().is_some_and(|id| a["modelId"] != *id) {
+        return Err("Modellkennung stimmt nicht überein".into());
+    }
+    Ok(a)
+}
+fn schreiben(pfad: &str, daten: &Value) -> R<()> {
+    use std::io::Write;
+    let path = std::path::Path::new(pfad.trim());
+    if path.extension().and_then(|v| v.to_str()) != Some("json") {
+        return Err("Neuer Dateiname mit .json erforderlich".into());
+    }
+    let bytes = serde_json::to_vec_pretty(daten).map_err(|e| e.to_string())?;
+    let mut f = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    f.write_all(&bytes)
+        .and_then(|_| f.sync_all())
+        .map_err(|e| e.to_string())?;
+    if std::fs::read(path).map_err(|e| e.to_string())? != bytes {
+        return Err("Wiederlesen fehlgeschlagen".into());
+    }
+    Ok(())
+}
+
+impl Platz {
+    pub fn migration(&mut self, alt: &System, p: &Plan, s: System) {
+        self.vorschlag = Some((alt.stand(p), s));
+        self.meldung =
+            "Neue Revision · Fortschreibung von Lasten, Lagern und Zuordnungen in Astra prüfen."
+                .into();
+    }
+    pub fn bauteile(&mut self) {
+        self.seite = 0;
+    }
+    pub fn astra(&mut self, ui: &mut Ui, p: &Plan, stand: &mut Stand) {
+        let key = stand.system.stand(p);
+        if self.vorschlag.as_ref().is_some_and(|(k, _)| *k != key) {
+            self.vorschlag = None;
+        }
+        ui.label(txt("Lokale Regeln schlagen Tragrollen, zentrierte Achsen, gemeinsame Knoten und mögliche Fußlager vor. Gesperrte Teile bleiben erhalten."));
+        if ui.button("System vorbereiten").clicked() {
+            let mut s = stand.system.clone();
+            s.regeln(p);
+            self.vorschlag = Some((key.clone(), s));
+        }
+        ui.collapsing("KI auf diesem Rechner",|ui|{
+ ui.label(txt("Nur für einen lokal betriebenen Inferenzserver ohne Weiterleitung. Sendet nach Klick ungesperrte Objekt-ID, Lage, Hinweise und Lager an 127.0.0.1."));
+ ui.horizontal_wrapped(|ui|{ui.label("Port");ui.add(DragValue::new(&mut self.port));});
+ ui.add(TextEdit::singleline(&mut self.modell).hint_text("Lokales Modell"));
+ ui.add(TextEdit::multiline(&mut self.frage).desired_rows(2).hint_text("Auftrag an Astra"));
+ if self.ki.is_none()&&ui.button("Lokal Vorschlag anfordern").clicked(){
+ if let Err(e)=p.aktuell(){self.meldung=e;return}
+ let mut s=stand.system.clone();s.regeln(p);let (tx,rx)=channel();let (f,m,port)=(self.frage.clone(),self.modell.clone(),self.port);
+ let ctx=ui.ctx().clone();std::thread::spawn(move||{let _=tx.send(crate::astra::lokal(s,f,m,port));ctx.request_repaint();});
+ self.ki=Some((key.clone(),rx));
+ }
+ });
+        if let Some((k, rx)) = &self.ki {
+            match rx.try_recv() {
+                Ok(r) => {
+                    match r {
+                        Ok(s) if *k == key => self.vorschlag = Some((key.clone(), s)),
+                        Ok(_) => self.meldung = "Stand geändert. KI-Vorschlag verworfen.".into(),
+                        Err(e) => self.meldung = e,
+                    }
+                    self.ki = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.ki = None;
+                    self.meldung = "KI-Verbindung abgebrochen".into();
+                }
+                Err(_) => {
+                    ui.spinner();
+                    if ui.button("Antwort verwerfen").clicked() {
+                        self.ki = None;
+                    }
+                }
+            }
+        }
+        let mut fertig = false;
+        if let Some((_, s)) = &mut self.vorschlag {
+            band(ui, "Vorschau · vor Übernahme korrigieren");
+            for (i, t) in s.teile.iter_mut().enumerate() {
+                if stand.system.teile.get(i) != Some(t) {
+                    ui.push_id(i, |ui| {
+                        ui.label(format!("{} · {:?} · {}", t.id, t.rolle, t.grund));
+                        ui.collapsing("Korrigieren", |ui| bauteil(ui, t, true));
+                    });
+                }
+            }
+            ui.label(format!("{} Lager · {}", s.lager.len(), s.annahmen));
+            ui.collapsing("Lasten prüfen", |ui| lasten(ui, s));
+            ui.collapsing("Lager prüfen", |ui| lager(ui, s));
+            if primary(ui, "Vorschlag übernehmen").clicked() {
+                match p.aktuell() {
+                    Ok(()) => {
+                        stand.system = s.clone();
+                        stand.vorschlag=Some("Systemvorschlag im lokalen Entwurf übernommen. Annahmen vor der Rechnung prüfen.".into());
+                        fertig = true;
+                    }
+                    Err(e) => self.meldung = e,
+                }
+            }
+            if ui.button("Verwerfen").clicked() {
+                fertig = true
+            }
+        }
+        if fertig {
+            self.vorschlag = None;
+        }
+        if !self.meldung.is_empty() {
+            ui.label(&self.meldung);
+        }
+    }
+    pub fn zeigen(&mut self, ui: &mut Ui, p: &Plan, stand: &mut Stand, wahl: &mut Option<String>) {
+        let s = &mut stand.system;
+        let vor = s.stand(p);
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Projekt");
+            ui.add(TextEdit::singleline(&mut s.name).desired_width(160.));
+            ui.label("Revision");
+            ui.add(TextEdit::singleline(&mut s.revision).desired_width(98.));
+            if p.pfad.is_some() && ui.button("PLAN-Auftrag verknüpfen").clicked() {
+                match auftrag(p) {
+                    Ok(a) => {
+                        *wahl = a["focus"][0].as_str().map(String::from);
+                        if stand.auftrag.as_ref() != Some(&a) {
+                            s.bestaetigt.clear();
+                            self.geprueft = false;
+                            self.fertig = None;
+                        }
+                        stand.auftrag = Some(a);
+                        self.meldung = "Auftrag gebunden. Keine Freigabe.".into();
+                    }
+                    Err(e) => self.meldung = e,
+                }
+            }
+        });
+        if let Some(a) = &stand.auftrag {
+            ui.label(txt(format!(
+                "{} · Modell {} · Fokus {}",
+                a["operationId"], a["modelId"], a["focus"]
+            )));
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in ["Bauteile", "Lager", "Lasten", "Netz und Lauf", "Ergebnis"]
+                .iter()
+                .enumerate()
+            {
+                ui.selectable_value(&mut self.seite, i, *name);
+            }
+        });
+        ui.separator();
+        if self.seite == 0 {
+            if p.pfad.is_some() {
+                ui.collapsing("Geschosshöhen für Astra · PLAN-Wände",|ui|{
+ ui.label(txt("Unterkanten im gemeinsamen XYZ-System eintragen. Danach rechts das System vorbereiten und Öffnungen prüfen."));
+ for name in &p.ebenen{ui.horizontal_wrapped(|ui|{
+ let mut z=s.hoehen.get(name).copied();option(ui,&format!("{} · m",name),&mut z);if let Some(h)=z{s.hoehen.insert(name.clone(),h);}else{s.hoehen.remove(name);}
+ });}
+ });
+            }
+            if s.teile.is_empty() {
+                ui.label(txt("Lege mit „Neu“ eine Stabachse oder Mittelfläche an. Mit „Öffnen“ kannst du auch eine PLAN-Datei oder einen Fachentwurf laden."));
+            }
+            let mut n = [0usize; 4];
+            for t in &s.teile {
+                n[t.rolle as usize] += 1
+            }
+            werte(
+                ui,
+                &[
+                    ("Tragend", n[0].to_string()),
+                    ("Nichttragend", n[1].to_string()),
+                    ("Offen", n[2].to_string()),
+                    ("Ersetzt", n[3].to_string()),
+                ],
+            );
+            if let Some(i) = s.teile.iter().position(|t| Some(&t.id) == wahl.as_ref()) {
+                self.auswahl = i;
+            }
+            self.auswahl = self.auswahl.min(s.teile.len().saturating_sub(1));
+            ui.horizontal_wrapped(|ui| {
+                ComboBox::from_id_salt("sys-id")
+                    .selected_text(
+                        s.teile
+                            .get(self.auswahl)
+                            .map(|t| t.id.as_str())
+                            .unwrap_or("Bauteil"),
+                    )
+                    .show_ui(ui, |ui| {
+                        for (i, t) in s.teile.iter().enumerate() {
+                            ui.selectable_value(
+                                &mut self.auswahl,
+                                i,
+                                format!("{} · {} · {:?}", t.id, t.geschoss, t.rolle),
+                            );
+                        }
+                    });
+                if ui.button("Nächster offener Punkt").clicked() {
+                    if let Some(i) = (1..=s.teile.len())
+                        .map(|i| (i + self.auswahl) % s.teile.len())
+                        .find(|&i| s.teile[i].rolle == Rolle::Offen || !s.teile[i].offen.is_empty())
+                    {
+                        self.auswahl = i;
+                    }
+                }
+                for name in ["Neu", "Kopie"] {
+                    if ui.button(name).clicked() {
+                        let mut t = if name == "Kopie" {
+                            s.teile.get(self.auswahl).cloned().unwrap_or_default()
+                        } else {
+                            Körper::default()
+                        };
+                        self.auswahl = s.teile.len();
+                        t.id = (1..)
+                            .map(|i| format!("L-{i}"))
+                            .find(|id| !s.teile.iter().any(|k| k.id == *id))
+                            .unwrap();
+                        s.teile.push(t);
+                    }
+                }
+            });
+            let mut uebertragen = false;
+            if let Some(t) = s.teile.get_mut(self.auswahl) {
+                let quelle = p.index(&t.id);
+                if let Some(i) = quelle {
+                    let q = &p.teile[i];
+                    ui.label(txt(format!(
+                        "PLAN · {} · {} · {} · XY ({}, {}) → ({}, {}) m",
+                        p.bezug.revision, q.art, p.ebenen[q.geschoss], q.a.x, q.a.y, q.b.x, q.b.y
+                    )));
+                }
+                let vorher = t.clone();
+                ui.push_id(self.auswahl, |ui| bauteil(ui, t, quelle.is_some()));
+                if *t != vorher && t.gesperrt == vorher.gesperrt && t.rolle != Rolle::Offen {
+                    t.gesperrt = true;
+                }
+                if let Some(i) = quelle {
+                    if ui
+                        .button("Lokale Idealisierung auf PLAN zurücksetzen")
+                        .clicked()
+                    {
+                        *t = System::quelle(p).teile[i].clone();
+                    }
+                }
+                if let Some([a, b]) = t.punkte {
+                    if !t.flaeche {
+                        ui.label(txt(format!(
+                            "Achslänge {:.4} m",
+                            fem::norm(std::array::from_fn(|j| a[j] - b[j]))
+                        )));
+                    }
+                }
+
+                if t.rolle == Rolle::Tragend
+                    && !t.material.is_empty()
+                    && t.e_gpa > 0.
+                    && t.nu.is_some()
+                {
+                    uebertragen = ui
+                        .button(
+                            "Material auf alle ungesperrten Tragteile ohne Werkstoff übertragen",
+                        )
+                        .clicked();
+                }
+                *wahl = Some(t.id.clone());
+                if quelle.is_none() && ui.button("Lokales Bauteil entfernen").clicked() {
+                    s.teile.remove(self.auswahl);
+                    *wahl = None;
+                }
+            }
+            if uebertragen {
+                if let Some(q) = s.teile.get(self.auswahl).cloned() {
+                    for t in &mut s.teile {
+                        if t.rolle == Rolle::Tragend && !t.gesperrt && t.material.is_empty() {
+                            t.material = q.material.clone();
+                            t.e_gpa = q.e_gpa;
+                            t.nu = q.nu;
+                            t.wichte = q.wichte;
+                        }
+                    }
+                }
+            }
+        } else if self.seite == 1 {
+            lager(ui, s)
+        } else if self.seite == 2 {
+            lasten(ui, s)
+        } else if self.seite == 3 {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Teilung je Rasterintervall");
+                ui.add(DragValue::new(&mut s.teilung).range(1..=24));
+            });
+            ui.label("Annahmen und Rechenbasis");
+            ui.add(
+                TextEdit::multiline(&mut s.annahmen)
+                    .desired_rows(2)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.label("Fachliche Prüfung durch");
+            ui.text_edit_singleline(&mut s.pruefer);
+            if ui.button("Gesamtes Netz prüfen").clicked() {
+                self.meldung.clear();
+                match p.aktuell().and_then(|_| s.netz(p)) {
+                    Ok(m) => self.netz = Some((s.stand(p), Arc::new(m))),
+                    Err(e) => {
+                        self.netz = None;
+                        self.meldung = e
+                    }
+                }
+            }
+        }
+        let key = s.stand(p);
+        if key != vor {
+            stand.vorschlag = None;
+            s.bestaetigt.clear();
+            self.geprueft = false;
+            self.meldung.clear();
+        }
+        if self.fertig.as_ref().is_some_and(|(k, _)| *k != key) {
+            self.geprueft = false;
+        }
+        if let Some((k, rx, stop)) = &self.lauf {
+            if *k != key {
+                stop.store(true, Ordering::Relaxed);
+                self.lauf = None;
+                self.meldung = "Änderung · alter Lauf verworfen".into();
+            } else {
+                match rx.try_recv() {
+                    Ok(Ok(e)) => {
+                        if let Err(err) = p.aktuell() {
+                            self.meldung = err
+                        } else {
+                            let mut basis = s.clone();
+                            basis.teilung = 0;
+                            basis.bestaetigt.clear();
+                            self.studien.push((
+                                hash(&basis),
+                                s.teilung,
+                                e.l.faelle.iter().map(|f| f.spitze().1).collect(),
+                            ));
+                            self.fertig = Some((key.clone(), e));
+                            self.meldung = "Gebäudelauf abgeschlossen. Ergebnisse prüfen.".into();
+                            self.seite = 4;
+                        }
+                        self.lauf = None;
+                    }
+                    Ok(Err(e)) => {
+                        self.meldung = e;
+                        self.lauf = None
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        self.lauf = None;
+                        self.meldung = "Rechenprozess abgebrochen".into()
+                    }
+                    Err(_) => {
+                        ui.spinner();
+                        if ui.button("Gesamtlauf abbrechen").clicked() {
+                            stop.store(true, Ordering::Relaxed);
+                            self.lauf = None;
+                            self.meldung = "Lauf verworfen".into();
+                        }
+                    }
+                }
+            }
+        }
+        if self.seite == 3 {
+            if let Some((_, m)) = self.netz.as_ref().filter(|(k, _)| *k == key) {
+                ui.label(format!(
+                    "{} Knoten · {} Stäbe · {} Schalen · {} Fälle",
+                    m.punkte.len(),
+                    m.staebe.len(),
+                    m.schalen.len(),
+                    m.faelle.len()
+                ));
+                crate::fach::zeichne(ui, m, None, &mut self.blick, wahl, false);
+                if s.pruefer.trim().is_empty() {
+                    ui.label("Prüfperson eintragen und Modell kontrollieren.");
+                } else if s.bestaetigt != key {
+                    if ui
+                        .button("Zuordnung, Lasten, Verbindungen und Netz bestätigen")
+                        .clicked()
+                    {
+                        s.bestaetigt = key.clone();
+                    }
+                } else if self.lauf.is_none() && primary(ui, "Gesamtes Gebäude berechnen").clicked()
+                {
+                    if let Err(e) = p.aktuell() {
+                        self.meldung = e;
+                        return;
+                    }
+                    let (tx, rx) = channel();
+                    let flag = Arc::new(AtomicBool::new(false));
+                    self.lauf = Some((key.clone(), rx, flag.clone()));
+                    self.fertig = None;
+                    self.geprueft = false;
+                    let m = m.clone();
+                    let ctx = ui.ctx().clone();
+                    std::thread::spawn(move || {
+                        let r = fem::mit_abbruch(&m, false, &flag).map(|l| Ergebnis {
+                            m: Arc::try_unwrap(m).unwrap_or_else(|x| (*x).clone()),
+                            l,
+                        });
+                        let _ = tx.send(r);
+                        ctx.request_repaint();
+                    });
+                }
+            }
+        }
+        if self.seite == 4 {
+            if let Some((_, e)) = self
+                .fertig
+                .as_ref()
+                .filter(|(k, _)| *k == key && s.bestaetigt == key)
+            {
+                self.fall = self.fall.min(e.m.faelle.len() - 1);
+                ui.horizontal_wrapped(|ui| {
+                    for (i, name) in e.m.faelle.iter().enumerate() {
+                        ui.selectable_value(&mut self.fall, i, name);
+                    }
+                });
+                let f = &e.l.faelle[self.fall];
+                crate::fach::zeichne(ui, &e.m, Some(f), &mut self.blick, wahl, true);
+                self.blick.anzeige(ui);
+                ComboBox::from_id_salt("ergebnis-id")
+                    .selected_text(wahl.as_deref().unwrap_or("Bauteil auswählen"))
+                    .show_ui(ui, |ui| {
+                        for t in s.teile.iter().filter(|t| t.rolle == Rolle::Tragend) {
+                            ui.selectable_value(wahl, Some(t.id.clone()), &t.id);
+                        }
+                    });
+                let id = wahl.as_deref().unwrap_or_default();
+                let mut knoten = std::collections::BTreeSet::new();
+                for (a, b, _, _, k) in &e.m.staebe {
+                    if k == id {
+                        knoten.extend([*a, *b]);
+                    }
+                }
+                for (q, _, k) in &e.m.schalen {
+                    if k == id {
+                        knoten.extend(*q);
+                    }
+                }
+                let (max, u) = f.spitze();
+                ui.label(format!(
+                    "{} Gleichungen · Maximum {u:.5} mm an K{max} · Restfehler {:.2e}",
+                    e.l.anzahl, f.fehler
+                ));
+                if !knoten.is_empty() {
+                    band(
+                        ui,
+                        &format!("{} · {} Knoten im Gebäudelauf", id, knoten.len()),
+                    );
+                    if let Some((v, i, j)) = e
+                        .l
+                        .faelle
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(j, f)| knoten.iter().map(move |&i| (fem::norm(f.u[i]), i, j)))
+                        .max_by(|a, b| a.0.total_cmp(&b.0))
+                    {
+                        if ui
+                            .button(format!(
+                                "Hüllwert |u| {v:.4} mm · K{i} · zu {}",
+                                e.m.faelle[j]
+                            ))
+                            .clicked()
+                        {
+                            self.fall = j;
+                        }
+                    }
+                    ui.collapsing("Schnittgrößen · maßgebende Fälle", |ui| {
+                        for flaeche in [false, true] {
+                            let namen: &[&str] = if flaeche {
+                                &["Nx", "Ny", "Nxy", "Mx", "My", "Mxy", "Qx", "Qy"]
+                            } else {
+                                &["N", "Vy", "Vz", "Mt", "My", "Mz"]
+                            };
+                            for (j, name) in namen.iter().enumerate() {
+                                let mut wert: Option<(f64, usize, usize, String)> = None;
+                                let mut pruefe = |x: f64, k, i, ort: &str| {
+                                    if wert.as_ref().is_none_or(|(a, _, _, _)| x.abs() > a.abs()) {
+                                        wert = Some((x, k, i, ort.into()))
+                                    }
+                                };
+                                for (k, f) in e.l.faelle.iter().enumerate() {
+                                    if flaeche {
+                                        for (i, (_, _, ziel)) in e.m.schalen.iter().enumerate() {
+                                            if ziel == id {
+                                                pruefe(f.mitte[i][j], k, i, "Mitte")
+                                            }
+                                        }
+                                    } else {
+                                        for (i, (_, _, _, _, ziel)) in e.m.staebe.iter().enumerate()
+                                        {
+                                            if ziel == id {
+                                                pruefe(-f.enden[i][j], k, i, "A");
+                                                pruefe(f.enden[i][6 + j], k, i, "B");
+                                            }
+                                        }
+                                    }
+                                }
+                                if let Some((v, k, i, ort)) = wert {
+                                    let einheit = match (flaeche, j) {
+                                        (true, 3..=5) => "kNm/m",
+                                        (true, _) => "kN/m",
+                                        (false, 0..=2) => "kN",
+                                        _ => "kNm",
+                                    };
+                                    if ui
+                                        .button(format!(
+                                            "{name} {v:+.4} {einheit} · Element {i} {ort} · {}",
+                                            e.m.faelle[k]
+                                        ))
+                                        .clicked()
+                                    {
+                                        self.fall = k;
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    ui.collapsing("Verschiebung XYZ in mm und Elementkräfte", |ui| {
+                        for k in knoten {
+                            ui.monospace(format!("K{k} {:+.5?}", f.u[k]));
+                        }
+                        for (i, (a, b, _, _, k)) in e.m.staebe.iter().enumerate() {
+                            if k == id {
+                                ui.label(format!(
+                                    "K{a} → K{b} · lokale Endkräfte N Vy Vz Mt My Mz · kN und kNm"
+                                ));
+                                for v in f.enden[i].chunks(6) {
+                                    ui.monospace(format!("{v:+.4?}"));
+                                }
+                            }
+                        }
+                        for (i, (q, _, k)) in e.m.schalen.iter().enumerate() {
+                            if k == id {
+                                ui.label(format!(
+                                    "{q:?} · innere Knotenkräfte {} in kN {:+.4?}",
+                                    normal(&e.m, *q),
+                                    f.schalen[i]
+                                ));
+ let v=f.mitte[i];
+ ui.label(format!("Mitte · N (x,y,xy) {:+.3?} kN/m · M (x,y,xy) {:+.3?} kNm/m · Q (x,y) {:+.3?} kN/m",&v[..3],&v[3..6],&v[6..]));
+                            }
+                        }
+                    });
+                }
+                ui.collapsing(
+                    "Gleichgewicht und Lagerreaktionen · XYZ · kN und kNm",
+                    |ui| {
+                        ui.label(format!("Last {:+.4?}", f.last));
+                        ui.label(format!("Reaktion {:+.4?}", f.reaktion));
+                        for (i, v) in e.m.lager.iter().zip(&f.lager) {
+                            ui.label(format!("K{i} {v:+.4?}"));
+                        }
+                    },
+                );
+                ui.collapsing("Netzvergleich · maximaler Knotenbetrag", |ui| {
+                    let mut basis = s.clone();
+                    basis.teilung = 0;
+                    basis.bestaetigt.clear();
+                    let id = hash(&basis);
+                    let mut vorher = None;
+                    for (_, n, v) in self.studien.iter().filter(|(k, _, _)| *k == id) {
+                        let u = v[self.fall];
+                        let diff = vorher
+                            .filter(|a: &f64| *a > 0.)
+                            .map(|a| format!("{:+.2} %", 100. * (u / a - 1.)))
+                            .unwrap_or_default();
+                        ui.label(format!("Teilung {n} · {u:.5} mm · {diff}"));
+                        vorher = Some(u);
+                    }
+                });
+                ui.checkbox(
+                    &mut self.geprueft,
+                    "Ergebnisse fachlich geprüft · keine Bemessungsfreigabe",
+                );
+                ui.add(
+                    TextEdit::singleline(&mut self.pfad)
+                        .hint_text("Neuer Dateipfad mit .json")
+                        .desired_width(f32::INFINITY),
+                );
+                for plan in [false, true] {
+                    if ui
+                        .add_enabled(
+                            !plan || self.geprueft && stand.auftrag.is_some(),
+                            Button::new(if plan {
+                                "Entwurf für PLAN speichern"
+                            } else {
+                                "Rechenbericht speichern"
+                            }),
+                        )
+                        .clicked()
+                    {
+                        let data = bericht(s, p, e, stand.auftrag.as_ref(), self.geprueft);
+                        self.meldung = export(p, stand.auftrag.as_ref(), plan, data)
+                            .and_then(|v| schreiben(&self.pfad, &v))
+                            .map_or_else(|e| e, |_| "Datei gespeichert und wieder gelesen.".into());
+                    }
+                }
+            } else {
+                ui.label("Kein aktuelles Ergebnis. Unter „Netz und Lauf“ prüfen und rechnen.");
+            }
+        }
+        ui.label(txt(
+            "Linear-elastische Berechnung · keine Bemessungsfreigabe",
+        ));
+        if !self.meldung.is_empty() {
+            ui.label(&self.meldung);
+        }
+    }
+}
+fn normal(m: &Netz, q: [usize; 4]) -> &'static str {
+    let a = m.punkte[q[0]];
+    if a[2] == m.punkte[q[3]][2] {
+        "Z"
+    } else if a[0] == m.punkte[q[1]][0] {
+        "X"
+    } else {
+        "Y"
+    }
+}
+fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool) -> Value {
+    let run = s.stand(p);
+    let mut referenzen = std::collections::BTreeMap::<String, Vec<usize>>::new();
+    for (i, b) in e.m.staebe.iter().enumerate() {
+        referenzen.entry(b.4.clone()).or_default().push(i);
+    }
+    let members:Vec<_>=s.teile.iter().filter_map(|t|{
+ let bars=referenzen.get(&t.id)?;
+ Some(json!({"memberId":t.id,"projectId":p.bezug.projekt_id,"modelId":a.map(|r|&r["modelId"]),"revisionId":p.bezug.revision,"snapshotHash":a.map(|r|&r["snapshotHash"]),"axisM":t.punkte,"offsetM":t.versatz,"sectionM":[t.b,t.h],"elementIndices":bars,"run":run,"release":null,"designApproved":false}))
+ }).collect();
+    json!({"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}})
+}
+fn export(p: &Plan, a: Option<&Value>, an_plan: bool, data: Value) -> R<Value> {
+    p.aktuell()?;
+    if !an_plan {
+        return Ok(data);
+    }
+    let a = a.ok_or("Kein verknüpfter Auftrag")?;
+    if &auftrag(p)? != a {
+        return Err("Auftrag hat sich geändert".into());
+    }
+    if data["reviewed"] != true {
+        return Err("Ergebnisprüfung fehlt".into());
+    }
+    crate::planauftrag::rueckgabe(a, &p.bezug.digest, data)
+}
+
+pub fn erneut(p: &Plan, stand: &Stand) -> R<Value> {
+    p.aktuell()?;
+    let s = &stand.system;
+    if p.bezug.beispiel || s.pruefer.trim().is_empty() || s.bestaetigt != s.stand(p) {
+        return Err("Entwurf zuerst im Facharbeitsplatz prüfen und bestätigen.".into());
+    }
+    let m = s.netz(p)?;
+    let l = fem::rechnen(&m, false)?;
+    p.aktuell()?;
+    Ok(bericht(
+        s,
+        p,
+        &Ergebnis { m, l },
+        stand.auftrag.as_ref(),
+        false,
+    ))
+}

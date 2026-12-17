@@ -96,6 +96,7 @@ struct Element {
     thick: f64,
     height: f64,
     host: u32,
+    sill: Option<f64>,
 }
 fn art(klasse: &str) -> (&str, &str) {
     match klasse {
@@ -119,6 +120,38 @@ fn art(klasse: &str) -> (&str, &str) {
 }
 pub const BEISPIEL: &str = include_str!("../beispiele/PLAN-P27.json");
 impl Plan {
+    pub fn lokal(&self) -> bool {
+        !self.bezug.beispiel
+            && self.pfad.is_none()
+            && self.bezug.projekt_id.starts_with("struct-local-")
+    }
+    pub fn neu() -> Self {
+        let id = format!(
+            "struct-local-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        Self::lokaler_stand(Bezug {
+            digest: crate::system::hash(&id),
+            projekt_id: id,
+            revision: "Lokal".into(),
+            beispiel: false,
+        })
+    }
+    pub fn lokaler_stand(bezug: Bezug) -> Self {
+        Self {
+            name: "Eigenes Tragwerk".into(),
+            modell: None,
+            pfad: None,
+            bezug,
+            teile: vec![],
+            ebenen: vec!["Lokal".into()],
+            aktiv: 0,
+        }
+    }
+
     pub fn beispiel() -> Self {
         let d: serde_json::Value = serde_json::from_str(BEISPIEL).expect("PLAN-Beispiel");
         let s = &d["base"]["structure"];
@@ -288,9 +321,13 @@ impl Plan {
                     return Err(format!("Widersprüchliche Wand für {token}."));
                 }
             }
+            let mut fach = teil.structure.meter(faktor);
+            if let Some(h) = e.sill {
+                fach.bruestung_m = Some(h * faktor);
+            }
             teile.push(Bauteil {
                 token: token.clone(),
-                fach: teil.structure.meter(faktor),
+                fach,
                 art: if kind.is_empty() {
                     format!("Unbekannt · {}", row.class)
                 } else {

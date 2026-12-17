@@ -9,7 +9,7 @@ pub const QUELLE: &str = "Gesamtsystem · Modellversuch";
 pub const AUFTRAG: &str = "Welches statische System passt zum Gebäude?";
 pub const AKTION: &str = "System vorschlagen";
 pub const GRENZE: &str =
-    "Testgeometrie P27. Keine Bemessung, keine automatische Ableitung beliebiger Gebäude.";
+    "Lineare FEM für Stäbe und achsparallele Rechteckschalen. Keine Bemessungsfreigabe.";
 pub const ID: &str = "struct";
 pub const NAME: &str = "KIONOV.struct";
 pub const ZUSATZ: &str = ".struct";

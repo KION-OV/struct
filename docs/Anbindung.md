@@ -33,12 +33,8 @@ Astra schlägt das statische System vor. STRUCT führt Idealisierung, Lagerung, 
 
 Geprüfte Ergebnisreferenzen, erforderliche Querschnittsänderungen als Vorschlag und Prüfmarken mit Zuordnung zur PLAN-Geometrie.
 
-## Astra anbinden
+## Integrierter Ablauf
 
-1. Für den gewählten Bereich nur zulässige Daten aus dem bestätigten Quellstand lesen. Den Umfang und fehlende Werte sichtbar machen.
-2. Einen typisierten Auftrag mit Projekt, Revision, Prüfwert und eindeutiger Vorgangskennung erstellen. Den Auftrag fachlich validieren, bevor ein Werkzeug läuft.
-3. Das Werkzeug erzeugt einen Entwurf mit Quellen und Annahmen. Änderungen am Quellstand während des Laufs führen zu einem sichtbaren Konflikt.
-4. Betroffene Objekte markieren, die vorgeschlagene Änderung erklären und Korrekturen zulassen. Übernehmen und Rücknahme protokollieren.
-5. Nur eine berechtigte Person entscheidet über die Weitergabe. Das Ergebnis muss erneut gegen den Ausgangsstand geprüft werden. Einen identischen Auftrag höchstens einmal anwenden.
+Der [gemeinsame Adapter](../src/planauftrag.rs) liest nur nach expliziter Verknüpfung oder vor einer angeforderten Rückgabe das persönliche Register. Wer eine Datei ohne PLAN-Auftrag öffnet, kann lokal arbeiten. Für die Rückgabe muss die Quelle unverändert sein. Ein fehlender oder zurückgezogener Auftrag sperrt die Ausgabe für PLAN. Der Fachbericht bleibt lokal speicherbar.
 
-Der aktuelle Astra-Bereich verwendet lokale Regeln aus [fach.rs](../src/fach.rs). Modellzugriff, KI-Dienst, Werkzeugberechtigungen und sicherer Rückkanal sind getrennte Entwicklungsaufgaben.
+Der [Fachstand](Fachstand.md) beschreibt die editierbare Vorschau aus lokalen Regeln, die optionale lokale Modellanbindung, Rechenprüfung und JSON-Ausgabe. Das Modul schreibt weder in PLAN noch in das Auftragsregister. Für die tatsächliche Übernahme, Konfliktbehandlung und Rücknahme einer übernommenen Operation ist PLAN zuständig.

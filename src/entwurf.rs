@@ -10,10 +10,14 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
-const LIMIT: u64 = 512 * 1024;
+const LIMIT: u64 = 16 * 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Stand {
+    #[serde(default)]
+    pub system: crate::system::System,
+    #[serde(default)]
+    pub auftrag: Option<serde_json::Value>,
     pub fach: Fach,
     pub notiz: String,
     pub markierung: Option<String>,
@@ -27,11 +31,33 @@ struct Datei {
     quelle: Bezug,
     entwurf: Stand,
 }
+impl Stand {
+    pub fn neu(p: &Plan) -> Self {
+        let mut s = Self::default();
+        if !p.bezug.beispiel {
+            s.system = crate::system::System::quelle(p);
+            if p.lokal() {
+                s.system.name.clear();
+                s.system.revision.clear();
+            }
+        }
+        s
+    }
+}
+pub fn lokal(path: &Path) -> Option<Plan> {
+    let f = fs::File::open(path).ok()?;
+    let d: Datei = serde_json::from_reader(f.take(LIMIT + 1)).ok()?;
+    let p = Plan::lokaler_stand(d.quelle);
+    (p.lokal() && p.bezug.digest == crate::system::hash(&p.bezug.projekt_id)).then_some(p)
+}
 fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
     if s.notiz.len() > 60_000 || s.vorschlag.as_ref().is_some_and(|s| s.len() > 60_000) {
         return Err("Der Text umfasst mehr als 60.000 Bytes.".into());
     }
-    if s.markierung.as_ref().is_some_and(|k| p.index(k).is_none()) {
+    if s.markierung
+        .as_ref()
+        .is_some_and(|k| p.index(k).is_none() && !s.system.teile.iter().any(|t| t.id == *k))
+    {
         return Err("Die Objektkennung fehlt im geladenen Modell.".into());
     }
     if !s.fach.gueltig() || !s.fach.passt(p) {
@@ -50,7 +76,7 @@ pub fn lesen(path: &Path, p: &Plan) -> Result<Stand, String> {
         .read_to_end(&mut b)
         .map_err(|e| e.to_string())?;
     if b.len() as u64 > LIMIT {
-        return Err("Der Fachentwurf ist größer als 512 KiB.".into());
+        return Err("Der Fachentwurf ist größer als 16 MiB.".into());
     }
     let data: Datei = serde_json::from_slice(&b)
         .map_err(|_| format!("Kein gültiger {}-Entwurf.", profil::NAME))?;
@@ -60,6 +86,11 @@ pub fn lesen(path: &Path, p: &Plan) -> Result<Stand, String> {
     if p.bezug != data.quelle {
         return Err(
             "Projekt oder Revision weichen ab. Öffne zuerst den zugehörigen PLAN-Stand.".into(),
+        );
+    }
+    if !p.bezug.beispiel && data.entwurf.system.teile.is_empty() && !p.teile.is_empty() {
+        return Err(
+            "Entwurf ohne räumliches Fachmodell. PLAN neu einlesen und Zuordnung prüfen.".into(),
         );
     }
     pruefen(p, &data.entwurf)?;

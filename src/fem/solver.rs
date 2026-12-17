@@ -1,4 +1,4 @@
-//! Eine globale Matrix je Variante, gemeinsame Cholesky-Zerlegung für beide Lastfälle.
+//! Eine globale Matrix je Variante, gemeinsame Cholesky-Zerlegung für alle Lastfälle.
 //! Symmetrischer Profilspeicher mit nach X, Y, Z sortierten Knoten.
 use super::{
     abzug,
@@ -16,19 +16,20 @@ struct Teil {
     k: Rc<Matrix>,
     lokal: Option<Rc<Matrix>>,
 }
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Fall {
     pub u: Vec<Punkt>,
     pub last: [f64; 6],
     pub reaktion: [f64; 6],
     pub enden: Vec<[f64; 12]>,
     pub schalen: Vec<[f64; 4]>,
+    pub mitte: Vec<[f64; 8]>,
     pub my: Vec<[f64; 2]>,
     pub lager: Vec<[f64; 6]>,
     pub fehler: f64,
 }
 pub struct Lauf {
-    pub faelle: [Fall; 2],
+    pub faelle: Vec<Fall>,
     pub anzahl: usize,
 }
 impl Lauf {
@@ -36,7 +37,9 @@ impl Lauf {
         if !(0.0..=2.).contains(&a) || !(-2.0..=2.).contains(&b) || a + b.abs() == 0. {
             return Err("Mindestens eine Testlast wählen.".into());
         }
-        let [f, g] = &self.faelle;
+        let [f, g] = self.faelle.as_slice() else {
+            return Err("Zwei Referenzfälle erwartet".into());
+        };
         fn sum<const N: usize>(x: &[f64; N], y: &[f64; N], a: f64, b: f64) -> [f64; N] {
             std::array::from_fn(|i| a * x[i] + b * y[i])
         }
@@ -48,6 +51,12 @@ impl Lauf {
                 .enden
                 .iter()
                 .zip(&g.enden)
+                .map(|(x, y)| sum(x, y, a, b))
+                .collect(),
+            mitte: f
+                .mitte
+                .iter()
+                .zip(&g.mitte)
                 .map(|(x, y)| sum(x, y, a, b))
                 .collect(),
             schalen: f
@@ -145,14 +154,40 @@ pub fn rechnen(m: &Netz, gelenk: bool) -> Ergebnis<Lauf> {
 pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> {
     m.pruefen()?;
     let k = 6 * m.punkte.len();
-    let mut lasten = [vec![0.; k], vec![0.; k]];
+    let referenz = m.faelle.is_empty();
+    let mut lasten = vec![vec![0.; k]; if referenz { 2 } else { m.faelle.len() }];
+    let material = |id: &str| -> Ergebnis<[f64; 2]> {
+        if referenz {
+            Ok([30e6, 0.2])
+        } else {
+            m.material
+                .get(id)
+                .copied()
+                .ok_or_else(|| format!("{id} · Material fehlt"))
+        }
+    };
     let mut teile = Vec::new();
-    for (a, b, w, h, _) in &m.staebe {
-        let (kg, kt) = element::stab(m.punkte[*a], m.punkte[*b], *w, *h);
-        let nr = [*a, *b]
+    let mut stablast = Vec::new();
+    for (i, (a, b, w, h, id)) in m.staebe.iter().enumerate() {
+        let (kg, kt, lokal, global) = element::stab(
+            m.punkte[*a],
+            m.punkte[*b],
+            *w,
+            *h,
+            material(id)?,
+            m.frei.get(&i).copied().unwrap_or_default(),
+            m.linien.get(id).map(Vec::as_slice).unwrap_or_default(),
+        );
+        let nr: Vec<usize> = [*a, *b]
             .into_iter()
             .flat_map(|x| 6 * x..6 * x + 6)
             .collect();
+        for (f, q) in lasten.iter_mut().zip(global) {
+            for (j, v) in nr.iter().zip(q) {
+                f[*j] += v;
+            }
+        }
+        stablast.push(lokal);
         teile.push(Teil {
             nr,
             k: Rc::new(kg),
@@ -164,19 +199,27 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
         let [p0, p1, _, p3] = q.map(|i| m.punkte[i]);
         let a = norm(abzug(p1, p0));
         let b = norm(abzug(p3, p0));
-        let wand = !id.starts_with("Decke");
-        let richtung = if wand {
-            [0, 2, 1, 3, 5]
+        let mat = material(id)?;
+        let (richtung, wand) = if p0[2] == p3[2] {
+            ([0, 1, 2, 3, 4], false)
+        } else if p0[0] == p1[0] {
+            ([1, 2, 0, 4, 5], false)
         } else {
-            [0, 1, 2, 3, 4]
+            ([0, 2, 1, 3, 5], true)
         };
         let nr = q.iter().flat_map(|p| richtung.map(|x| 6 * p + x)).collect();
-        let key = (a.to_bits(), b.to_bits(), t.to_bits(), wand);
+        let key = (
+            a.to_bits(),
+            b.to_bits(),
+            t.to_bits(),
+            wand,
+            mat.map(f64::to_bits),
+        );
         let k = cache
             .entry(key)
-            .or_insert_with(|| Rc::new(element::schale(a, b, *t, wand)))
+            .or_insert_with(|| Rc::new(element::schale(a, b, *t, wand, mat)))
             .clone();
-        if !wand {
+        if referenz && !wand {
             for p in q {
                 lasten[0][p * 6 + 2] -=
                     crate::last::flaeche(if id == "Decke-1" { 2. } else { 1. }, a, b);
@@ -189,14 +232,14 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
     }
     let mut aktiv = vec![false; k];
     for teil in &teile {
-        for &j in &teil.nr {
-            aktiv[j] = true;
+        for (i, &j) in teil.nr.iter().enumerate() {
+            aktiv[j] |= teil.k[i][i] > 0.;
         }
     }
     if aktiv
         .iter()
         .enumerate()
-        .any(|(i, a)| !*a && (i % 6 < 3 || lasten[0][i] != 0. || lasten[1][i] != 0.))
+        .any(|(i, a)| !*a && (i % 6 < 3 || lasten.iter().any(|fall| fall[i] != 0.)))
     {
         return Err("Freier Knoten oder unbelegter Lastangriff.".into());
     }
@@ -205,7 +248,13 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
     let ids: Vec<_> = folge
         .into_iter()
         .flat_map(|x| 6 * x..6 * x + 6)
-        .filter(|i| aktiv[*i] && (!m.lager.contains(&(i / 6)) || (gelenk && i % 6 >= 3)))
+        .filter(|i| {
+            aktiv[*i]
+                && !m.fix.get(&(i / 6)).map_or(
+                    m.lager.contains(&(i / 6)) && (!gelenk || i % 6 < 3),
+                    |fix| fix[i % 6],
+                )
+        })
         .collect();
     if ids.is_empty() {
         return Err("Das Modell enthält keine freien Gleichungen.".into());
@@ -252,9 +301,15 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
             }
         }
     }
-    let mut f = lasten
-        .each_ref()
-        .map(|v| ids.iter().map(|id| v[*id]).collect::<Vec<_>>());
+    for (j, &i) in ids.iter().enumerate() {
+        if let Some(c) = m.federn.get(&(i / 6)) {
+            rows[j][j - left[j]] += c[i % 6];
+        }
+    }
+    let mut f: Vec<Vec<f64>> = lasten
+        .iter()
+        .map(|v| ids.iter().map(|id| v[*id]).collect())
+        .collect();
     loese(rows, &left, &mut f, stop).map_err(|e| {
         if let Some(i) = e
             .trim_end_matches('.')
@@ -274,6 +329,7 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
         let mut my = vec![];
         let mut enden = vec![];
         let mut schalen = vec![];
+        let mut mitte = vec![];
         for (id, x) in ids.iter().zip(&f[fall]) {
             u[*id] = *x;
         }
@@ -283,16 +339,35 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
                 r[*nr] += mul(&t.k[i]);
             }
             if let Some(loc) = &t.lokal {
-                let v: [f64; 12] = std::array::from_fn(|i| mul(&loc[i]));
+                let q = stablast[enden.len()].get(fall);
+                let v: [f64; 12] = std::array::from_fn(|i| mul(&loc[i]) - q.map_or(0., |f| f[i]));
                 if m.staebe[enden.len()].4 == "UZ-04" {
                     my.push([-v[4], v[10]]);
                 }
                 enden.push(v);
             } else {
+                let (q, d, id) = &m.schalen[schalen.len()];
+                let [a, b, _, c] = q.map(|i| m.punkte[i]);
+                let y_normal = a[2] != c[2] && a[0] != b[0];
+                let lokal = std::array::from_fn(|i| {
+                    std::array::from_fn(|j| {
+                        u[t.nr[5 * i + j]] * if y_normal && j == 2 { -1. } else { 1. }
+                    })
+                });
+                mitte.push(element::mitte(
+                    norm(abzug(b, a)),
+                    norm(abzug(c, a)),
+                    *d,
+                    material(id)?,
+                    lokal,
+                ));
                 schalen.push(std::array::from_fn(|i| mul(&t.k[5 * i + 2])));
             }
         }
-        let mut fehler = ids.iter().map(|j| r[*j].abs()).fold(0., f64::max);
+        let mut fehler = ids
+            .iter()
+            .map(|j| (r[*j] + m.federn.get(&(j / 6)).map_or(0., |c| c[j % 6] * u[*j])).abs())
+            .fold(0., f64::max);
         if r.iter().chain(&u).any(|x| !x.is_finite()) || fehler >= 1e-5 {
             return Err("Restkräfte sind zu groß oder nicht endlich.".into());
         }
@@ -331,13 +406,14 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
             reaktion,
             enden,
             schalen,
+            mitte,
             my,
             lager,
             fehler,
         })
     };
     Ok(Lauf {
-        faelle: [auswerten(0)?, auswerten(1)?],
+        faelle: (0..lasten.len()).map(auswerten).collect::<Ergebnis<_>>()?,
         anzahl: ids.len(),
     })
 }

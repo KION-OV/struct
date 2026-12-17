@@ -7,7 +7,7 @@ Dieses Repository enthält die eigenständige Rust-Anwendung für Tragwerksplanu
 - KIONOV.plan liefert die Modellgrundlage. Öffne .kplan nur lesend. Binde den lokalen Entwurf an Modul, Projekt, Revision und Prüfwert. Gib Änderungen als nachvollziehbaren Vorschlag zurück.
 - Trenne echte Quelldaten, Testdaten und Prognosen. Stelle eine fehlende Fachangabe als offen dar. Verwende dafür keinen stillen Beispielwert.
 - Astra zeigt den betroffenen Bereich, die Annahmen und die geplante Änderung. Die Person kann den Vorschlag ändern, übernehmen und zurücknehmen. Eine Freigabe, Publikation oder Nachricht erfordert immer eine eigene autorisierte Handlung.
-- Für die FEM ist nur der synthetische Prüfbau P27 zugelassen. Die automatische Tragwerksableitung aus beliebigen Projekten und die Bemessung stehen aus.
+- Eigene Modelle und PLAN-Entwürfe benötigen vor der FEM eine vollständige Zuordnung und fachliche Bestätigung. P27 bleibt ein getrennter Regressionstest. Beachte den [Rechenbereich](docs/Fachstand.md). Keine Bemessungsfreigabe ableiten.
 
 ## Entwicklung und Prüfung
 
