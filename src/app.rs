@@ -137,7 +137,7 @@ impl App {
             details: false,
             schmal: false,
             vergleich: String::new(),
-            platz: Default::default(),
+            platz: crate::arbeit::Platz::start(),
             stand: Stand::neu(&p),
             gesichert: Stand::neu(&p),
             datei_bestaetigt: false,
@@ -276,7 +276,7 @@ impl App {
             None
         };
         self.plan = p;
-        self.platz = Default::default();
+        self.platz.wechsel();
         self.stand = Stand::neu(&self.plan);
         if let Some(s) = migration {
             self.platz.migration(&self.stand.system, &self.plan, s);
@@ -360,7 +360,7 @@ impl App {
                         if let Some(p) = lokal {
                             self.neuer_stand(p)
                         }
-                        self.platz = Default::default();
+                        self.platz.wechsel();
                         self.stand = s.clone();
                         self.gesichert = s;
                         self.datei_bestaetigt = true;

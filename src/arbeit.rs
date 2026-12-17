@@ -294,6 +294,27 @@ fn schreiben(pfad: &str, daten: &Value) -> R<()> {
 }
 
 impl Platz {
+    pub fn start() -> Self {
+        let mut platz = Self::default();
+        if let Ok(name) = std::env::var("KIONOV_ASTRA_MODEL") {
+            platz.modell = name.trim().to_owned();
+        }
+        if let Some(port) = std::env::var("KIONOV_ASTRA_PORT")
+            .ok()
+            .and_then(|v| v.trim().parse::<u16>().ok())
+            .filter(|p| *p > 0)
+        {
+            platz.port = port;
+        }
+        platz
+    }
+    pub fn wechsel(&mut self) {
+        let mut neu = Self::default();
+        neu.port = self.port;
+        neu.modell = std::mem::take(&mut self.modell);
+        *self = neu;
+    }
+
     pub fn migration(&mut self, alt: &System, p: &Plan, s: System) {
         self.vorschlag = Some((alt.stand(p), s));
         self.meldung =
