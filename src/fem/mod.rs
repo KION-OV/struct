@@ -1,5 +1,5 @@
-//! Lineare Vergleichsrechnung für den synthetischen Testbau P27.
-//! Das Modul unterstützt ausschließlich dieses Beispiel. Keine Bemessung.
+//! Gemeinsame lineare FEM für Fachmodelle und P27. Keine Bemessung.
+mod dreieck;
 mod element;
 mod netz;
 mod solver;

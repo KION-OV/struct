@@ -9,7 +9,7 @@ pub const QUELLE: &str = "Gesamtsystem · Modellversuch";
 pub const AUFTRAG: &str = "Welches statische System passt zum Gebäude?";
 pub const AKTION: &str = "System vorschlagen";
 pub const GRENZE: &str =
-    "Lineare FEM für Stäbe und achsparallele Rechteckschalen. Keine Bemessungsfreigabe.";
+    "Lineare FEM für Stäbe und ebene Polygonschalen. Keine Bemessungsfreigabe.";
 pub const ID: &str = "struct";
 pub const NAME: &str = "KIONOV.struct";
 pub const ZUSATZ: &str = ".struct";

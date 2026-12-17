@@ -63,6 +63,39 @@ fn option(ui: &mut Ui, name: &str, x: &mut Option<f64>) {
         ui.add(DragValue::new(v).speed(0.01));
     }
 }
+fn ring(ui: &mut Ui, r: &mut Vec<Punkt>) {
+    let mut weg = None;
+    let mut neu = None;
+    for (i, q) in r.iter_mut().enumerate() {
+        ui.push_id(i, |ui| {
+            punkt(ui, &format!("P{}", i + 1), q);
+            ui.horizontal_wrapped(|ui| {
+                if ui.small_button("Danach einfügen").clicked() {
+                    neu = Some(i)
+                }
+                if ui.small_button("Punkt entfernen").clicked() {
+                    weg = Some(i)
+                }
+            });
+        });
+    }
+    if let Some(i) = neu {
+        let a = r[i];
+        let b = r[(i + 1) % r.len()];
+        r.insert(i + 1, std::array::from_fn(|j| (a[j] + b[j]) / 2.));
+    }
+    if let Some(i) = weg {
+        r.remove(i);
+    }
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Ecke ergänzen").clicked() {
+            r.push(r.last().copied().unwrap_or_default());
+        }
+        if ui.button("Umlauf wenden").clicked() && r.len() > 1 {
+            r[1..].reverse();
+        }
+    });
+}
 fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
     ui.horizontal_wrapped(|ui| {
         ui.label("Kennung");
@@ -88,20 +121,61 @@ fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
     if t.rolle == Rolle::Tragend {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut t.flaeche, false, "Stabachse");
-            ui.selectable_value(&mut t.flaeche, true, "Rechteckige Mittelfläche");
-            let mut aktiv = t.punkte.is_some();
-            if ui.checkbox(&mut aktiv, "Geometrie in m").changed() {
-                t.punkte = aktiv.then_some([[0.; 3]; 2]);
+            ui.selectable_value(&mut t.flaeche, true, "Mittelfläche");
+            if t.kontur.is_empty() {
+                let mut aktiv = t.punkte.is_some();
+                if ui.checkbox(&mut aktiv, "Geometrie in m").changed() {
+                    t.punkte = aktiv.then_some([[0.; 3]; 2]);
+                }
             }
         });
         if let Some([a, b]) = &mut t.punkte {
             if t.flaeche {
-                ui.label(txt("Gegenüberliegende Ecken · XY, XZ oder YZ"));
+                ui.label(txt(
+                    "Gegenüberliegende Ecken · horizontal oder vertikale Wand",
+                ));
             }
             punkt(ui, "A", a);
             punkt(ui, "B", b);
         }
-        if t.flaeche {
+        if !t.kontur.is_empty() {
+            ui.label(txt(
+                "Rand in m · Punkte der Reihe nach. Erste Kante definiert x, Umlauf die Normale.",
+            ));
+            ui.push_id("aussen", |ui| ring(ui, &mut t.kontur));
+            if ui.button("Kontur entfernen").clicked() {
+                t.kontur.clear();
+            }
+        } else if t.flaeche && ui.button("Polygonrand bearbeiten").clicked() {
+            t.kontur = t
+                .punkte
+                .take()
+                .map(crate::polygon::rechteck)
+                .unwrap_or_else(|| vec![[0.; 3]; 3]);
+        }
+        if t.flaeche || !t.aussparungen.is_empty() {
+            let mut entfernen = None;
+            for (i, r) in t.aussparungen.iter_mut().enumerate() {
+                ui.push_id(("ring", i), |ui| {
+                    ui.collapsing(
+                        format!("Öffnungsrand {} · {} Ecken", i + 1, r.len()),
+                        |ui| {
+                            ring(ui, r);
+                            if ui.button("Öffnungsrand entfernen").clicked() {
+                                entfernen = Some(i);
+                            }
+                        },
+                    );
+                });
+            }
+            if let Some(i) = entfernen {
+                t.aussparungen.remove(i);
+            }
+            if ui.button("Polygonale Öffnung ergänzen").clicked() {
+                t.aussparungen.push(vec![[0.; 3]; 3]);
+            }
+        }
+        if t.flaeche || !t.loecher.is_empty() {
             let mut weg = None;
             for (i, [a, b]) in t.loecher.iter_mut().enumerate() {
                 ui.push_id(i, |ui| {
@@ -722,6 +796,11 @@ impl Platz {
                         }
                     });
                 let id = wahl.as_deref().unwrap_or_default();
+                if let Some([x, y, z]) = e.m.rahmen.get(id) {
+                    ui.label(txt(format!(
+                        "Flächenachsen in XYZ · x {x:.3?} · y {y:.3?} · n {z:.3?}"
+                    )));
+                }
                 let mut knoten = std::collections::BTreeSet::new();
                 for (a, b, _, _, k) in &e.m.staebe {
                     if k == id {
@@ -730,7 +809,7 @@ impl Platz {
                 }
                 for (q, _, k) in &e.m.schalen {
                     if k == id {
-                        knoten.extend(*q);
+                        knoten.extend(q.iter().copied());
                     }
                 }
                 let (max, u) = f.spitze();
@@ -830,11 +909,16 @@ impl Platz {
                             if k == id {
                                 ui.label(format!(
                                     "{q:?} · innere Knotenkräfte {} in kN {:+.4?}",
-                                    normal(&e.m, *q),
+                                    normal(&e.m, q),
                                     f.schalen[i]
                                 ));
- let v=f.mitte[i];
- ui.label(format!("Mitte · N (x,y,xy) {:+.3?} kN/m · M (x,y,xy) {:+.3?} kNm/m · Q (x,y) {:+.3?} kN/m",&v[..3],&v[3..6],&v[6..]));
+                                let v = f.mitte[i];
+                                if let Some(&basis) = e.m.rahmen.get(k) {
+                                    let (n, m, q) = global(basis, v);
+                                    ui.label(format!("Global · N {n:+.3?} kN/m · M {m:+.3?} kNm/m · Q {q:+.3?} kN/m"));
+                                    ui.label(txt("Tensoren XX YY ZZ XY XZ YZ · Querkraft XYZ"));
+                                }
+                                ui.label(format!("Mitte · N (x,y,xy) {:+.3?} kN/m · M (x,y,xy) {:+.3?} kNm/m · Q (x,y) {:+.3?} kN/m",&v[..3],&v[3..6],&v[6..]));
                             }
                         }
                     });
@@ -904,7 +988,10 @@ impl Platz {
         }
     }
 }
-fn normal(m: &Netz, q: [usize; 4]) -> &'static str {
+fn normal(m: &Netz, q: &[usize]) -> &'static str {
+    if q.len() == 3 {
+        return "entlang n";
+    }
     let a = m.punkte[q[0]];
     if a[2] == m.punkte[q[3]][2] {
         "Z"
@@ -913,6 +1000,18 @@ fn normal(m: &Netz, q: [usize; 4]) -> &'static str {
     } else {
         "Y"
     }
+}
+fn global([x, y, _]: [Punkt; 3], v: [f64; 8]) -> ([f64; 6], [f64; 6], Punkt) {
+    let tensor = |j: usize| {
+        [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)].map(|(a, b)| {
+            v[j] * x[a] * x[b] + v[j + 1] * y[a] * y[b] + v[j + 2] * (x[a] * y[b] + y[a] * x[b])
+        })
+    };
+    (
+        tensor(0),
+        tensor(3),
+        std::array::from_fn(|i| v[6] * x[i] + v[7] * y[i]),
+    )
 }
 fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool) -> Value {
     let run = s.stand(p);
@@ -924,7 +1023,19 @@ fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool
  let bars=referenzen.get(&t.id)?;
  Some(json!({"memberId":t.id,"projectId":p.bezug.projekt_id,"modelId":a.map(|r|&r["modelId"]),"revisionId":p.bezug.revision,"snapshotHash":a.map(|r|&r["snapshotHash"]),"axisM":t.punkte,"offsetM":t.versatz,"sectionM":[t.b,t.h],"elementIndices":bars,"run":run,"release":null,"designApproved":false}))
  }).collect();
-    json!({"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}})
+    let globalwerte: Vec<_> = e
+        .l
+        .faelle
+        .iter()
+        .map(|f| {
+            e.m.schalen
+                .iter()
+                .enumerate()
+                .map(|(i, (_, _, id))| e.m.rahmen.get(id).map(|&basis| global(basis, f.mitte[i])))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    json!({"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}})
 }
 fn export(p: &Plan, a: Option<&Value>, an_plan: bool, data: Value) -> R<Value> {
     p.aktuell()?;

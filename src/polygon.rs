@@ -1,0 +1,409 @@
+//! Ebene PLAN-Ringe in lokalen Koordinaten. Alle Anschlüsse werden vor der
+//! gleichmäßigen Verfeinerung in das Grobnetz eingefügt.
+use crate::{
+    fem::{norm, Netz, Punkt},
+    system::{einheit, kreuz, minus, plus, Körper, R},
+};
+use std::collections::{BTreeMap, BTreeSet};
+type XY = [f64; 2];
+const EPS: f64 = 1e-8;
+pub fn dot(a: Punkt, b: Punkt) -> f64 {
+    a.into_iter().zip(b).map(|(x, y)| x * y).sum()
+}
+fn cross(a: XY, b: XY, c: XY) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+fn dist(a: XY, b: XY) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+fn kanten(r: &[XY]) -> impl Iterator<Item = (XY, XY)> + '_ {
+    r.iter().copied().zip(r.iter().copied().cycle().skip(1))
+}
+fn flaeche(r: &[XY]) -> f64 {
+    kanten(r).map(|(a, b)| cross([0.; 2], a, b)).sum::<f64>() / 2.
+}
+fn auf(a: XY, b: XY, p: XY) -> bool {
+    cross(a, b, p).abs() <= EPS * dist(a, b)
+        && (0..2).all(|j| p[j] >= a[j].min(b[j]) - EPS && p[j] <= a[j].max(b[j]) + EPS)
+}
+fn drin(r: &[XY], p: XY) -> bool {
+    let mut innen = false;
+    for (a, b) in kanten(r) {
+        if auf(a, b, p) {
+            return true;
+        }
+        if (a[1] > p[1]) != (b[1] > p[1]) && (cross(a, b, p) > 0.) == (b[1] > a[1]) {
+            innen = !innen
+        }
+    }
+    innen
+}
+fn schneidet(a: XY, b: XY, c: XY, d: XY) -> bool {
+    let trennt = |a, b, c, d| {
+        let h = EPS * dist(a, b);
+        let (x, y) = (cross(a, b, c), cross(a, b, d));
+        (x > h && y < -h) || (x < -h && y > h)
+    };
+    trennt(a, b, c, d) && trennt(c, d, a, b)
+}
+fn pruefe(r: &[XY]) -> R<()> {
+    if r.len() < 3 || flaeche(r).abs() < 1e-9 {
+        return Err("Rand ohne Fläche".into());
+    }
+    for (i, (a, b)) in kanten(r).enumerate() {
+        if dist(a, b) < EPS {
+            return Err("Doppelte Ecke".into());
+        }
+        let prev = r[(i + r.len() - 1) % r.len()];
+        if auf(prev, a, b) || auf(a, b, prev) {
+            return Err("Rückläufige Kante".into());
+        }
+        for (j, (c, d)) in kanten(r).enumerate().skip(i + 1) {
+            if j == i + 1 || (i == 0 && j + 1 == r.len()) {
+                continue;
+            }
+            if schneidet(a, b, c, d) || auf(a, b, c) || auf(a, b, d) || auf(c, d, a) || auf(c, d, b)
+            {
+                return Err("Selbstüberschneidung im Rand".into());
+            }
+        }
+    }
+    Ok(())
+}
+pub fn rechteck([a, b]: [Punkt; 2]) -> Vec<Punkt> {
+    let mut c = a;
+    let mut d = b;
+    if a[2] == b[2] {
+        c[0] = b[0];
+        d[0] = a[0];
+    } else {
+        c[0] = b[0];
+        c[1] = b[1];
+        d[0] = a[0];
+        d[1] = a[1];
+    }
+    vec![a, c, b, d]
+}
+pub fn ringe(t: &Körper) -> R<Vec<Vec<Punkt>>> {
+    let mut r = vec![if !t.kontur.is_empty() {
+        t.kontur.clone()
+    } else {
+        let [a, b] = t.punkte.ok_or("Flächenrand fehlt")?;
+        // Die bisherigen lokalen Achsen für Zwei-Ecken-Rechtecke beibehalten.
+        if (0..3).any(|i| a[i] == b[i]) {
+            rechteck([
+                std::array::from_fn(|i| a[i].min(b[i])),
+                std::array::from_fn(|i| a[i].max(b[i])),
+            ])
+        } else {
+            rechteck([a, b])
+        }
+    }];
+    r.extend(t.loecher.iter().copied().map(rechteck));
+    r.extend(t.aussparungen.clone());
+    let mut anzahl = 0;
+    for v in &mut r {
+        if v.len() > 1 && norm(minus(v[0], *v.last().unwrap())) < EPS {
+            v.pop();
+        }
+        anzahl += v.len();
+        if v.len() < 3 || anzahl > 1500 {
+            return Err("Mindestens drei Ecken pro Rand, höchstens 1500 insgesamt".into());
+        }
+        for a in v {
+            *a = plus(*a, t.versatz.unwrap_or_default());
+            if a.iter().any(|x| !x.is_finite() || x.abs() > 1e6) {
+                return Err("Ungültige Koordinate".into());
+            }
+        }
+    }
+    Ok(r)
+}
+pub fn parameter(a: Punkt, b: Punkt, p: Punkt) -> Option<f64> {
+    let d = minus(b, a);
+    let v = minus(p, a);
+    let u = dot(d, v) / dot(d, d);
+    (u > 0. && u < 1. && norm(minus(v, d.map(|x| x * u))) < EPS).then_some(u)
+}
+fn teilen(tris: &mut Vec<[usize; 3]>, xy: &[XY], i: usize) {
+    let p = xy[i];
+    let mut neu = vec![];
+    tris.retain(|&t| {
+        if t.iter().any(|&j| dist(xy[j], p) < EPS) {
+            return true;
+        }
+        let [a, b, c] = t.map(|j| xy[j]);
+        let edges = [(a, b), (b, c), (c, a)];
+        if edges
+            .iter()
+            .any(|&(u, v)| cross(u, v, p) < -EPS * dist(u, v))
+        {
+            return true;
+        }
+        for (k, (u, v)) in edges.into_iter().enumerate() {
+            if cross(u, v, p) > EPS * dist(u, v) {
+                neu.push([t[k], t[(k + 1) % 3], i]);
+            }
+        }
+        false
+    });
+    tris.extend(neu);
+}
+/// Koinzidente Teilflächen würden sowohl Last als auch Steifigkeit verdoppeln.
+pub fn ueberlappung(a: &Rand, b: &Rand) -> bool {
+    if norm(kreuz(a.achsen[2], b.achsen[2])) > EPS {
+        return false;
+    }
+    let o = a.punkte[0];
+    if dot(minus(b.punkte[0], o), a.achsen[2]).abs() > EPS {
+        return false;
+    }
+    let ort = |p: Punkt| [dot(minus(p, o), a.achsen[0]), dot(minus(p, o), a.achsen[1])];
+    // Trennachsen aller sechs Dreiecksseiten, auch bei kollinearen Kanten.
+    let getrennt = |q: [XY; 3], v: [XY; 3]| {
+        kanten(&q).any(|(a, b)| {
+            let h = EPS * dist(a, b);
+            let positiv = q.iter().any(|&p| cross(a, b, p) > h);
+            v.iter().all(|&p| {
+                if positiv {
+                    cross(a, b, p) <= h
+                } else {
+                    cross(a, b, p) >= -h
+                }
+            })
+        })
+    };
+    let ziel: Vec<_> = b
+        .dreiecke
+        .iter()
+        .map(|t| t.map(|i| ort(b.punkte[i])))
+        .collect();
+    for t in &a.dreiecke {
+        let q = t.map(|i| ort(a.punkte[i]));
+        for &v in &ziel {
+            if !getrennt(q, v) && !getrennt(v, q) {
+                return true;
+            }
+        }
+    }
+    false
+}
+pub struct Rand {
+    pub achsen: [Punkt; 3],
+    pub punkte: Vec<Punkt>,
+    pub dreiecke: Vec<[usize; 3]>,
+    pub netto: f64,
+}
+impl Rand {
+    pub fn neu(ringe: &[Vec<Punkt>], anker: &[Punkt]) -> R<Self> {
+        let rand = &ringe[0];
+        let o = rand[0];
+        let x = minus(rand[1], o);
+        let n = rand
+            .windows(2)
+            .map(|p| kreuz(minus(p[0], o), minus(p[1], o)))
+            .fold([0.; 3], plus);
+        if norm(x) < EPS || norm(n) < EPS {
+            return Err("Keine eindeutige Flächenebene".into());
+        }
+        let x = einheit(x);
+        let z = einheit(n);
+        let y = kreuz(z, x);
+        let proj = |p: Punkt| {
+            let d = minus(p, o);
+            [dot(x, d), dot(y, d)].map(|v| (v * 1e9).round() / 1e9)
+        };
+        let abstand = |p| dot(z, minus(p, o)).abs();
+        let mut punkte = vec![];
+        let mut xy = vec![];
+        let mut start = vec![];
+        let mut umrisse: Vec<Vec<XY>> = vec![];
+        for r in ringe {
+            if r.iter().any(|&p| abstand(p) > EPS) {
+                return Err("Rand oder Öffnung liegt außerhalb der Ebene".into());
+            }
+            let v: Vec<_> = r.iter().copied().map(proj).collect();
+            pruefe(&v)?;
+            if !umrisse.is_empty() {
+                if v.iter().any(|&q| !drin(&umrisse[0], q)) {
+                    return Err("Öffnung außerhalb der Fläche".into());
+                }
+                for (j, alt) in umrisse.iter().enumerate() {
+                    if kanten(alt).any(|(a, b)| kanten(&v).any(|(c, d)| schneidet(a, b, c, d)))
+                        || j > 0
+                            && (v.iter().any(|&q| drin(alt, q)) || alt.iter().any(|&q| drin(&v, q)))
+                    {
+                        return Err("Überschneidung am Öffnungsrand".into());
+                    }
+                }
+                start.push(punkte.len());
+            }
+            punkte.extend_from_slice(r);
+            xy.extend_from_slice(&v);
+            umrisse.push(v);
+        }
+        let netto = flaeche(&umrisse[0]).abs()
+            - umrisse
+                .iter()
+                .skip(1)
+                .map(|r| flaeche(r).abs())
+                .sum::<f64>();
+        if netto <= EPS {
+            return Err("Keine verbleibende Fläche".into());
+        }
+        let idx = earcutr::earcut(&xy.iter().flatten().copied().collect::<Vec<_>>(), &start, 2)
+            .map_err(|_| "Rand nicht triangulierbar")?;
+        let mut dreiecke: Vec<_> = idx
+            .chunks_exact(3)
+            .map(|t| {
+                let mut q = [t[0], t[1], t[2]];
+                if cross(xy[q[0]], xy[q[1]], xy[q[2]]) < 0. {
+                    q.swap(1, 2)
+                }
+                q
+            })
+            .collect();
+        for &p in anker {
+            if abstand(p) > EPS {
+                continue;
+            }
+            let v = proj(p);
+            if !drin(&umrisse[0], v) || xy.iter().any(|&q| dist(q, v) < EPS) {
+                continue;
+            }
+            xy.push(v);
+            punkte.push(p);
+            if xy.len() > 6000 {
+                return Err("Zu viele Anschlüsse in einer Fläche".into());
+            }
+        }
+        // Earcut darf kollineare Randpunkte entfernen. Auch diese wieder einfügen.
+        for i in 0..xy.len() {
+            teilen(&mut dreiecke, &xy, i);
+        }
+        let mut sum = 0.;
+        for t in &dreiecke {
+            let [a, b, c] = t.map(|j| xy[j]);
+            let twice = cross(a, b, c);
+            let l = dist(a, b).max(dist(b, c)).max(dist(c, a));
+            if twice < 1e-10 || l * l / twice > 60. {
+                return Err(format!(
+                    "Zu schmales Dreieck bei {:?} · Kanten und Anschlüsse prüfen",
+                    punkte[t[0]]
+                ));
+            }
+            let center = std::array::from_fn(|j| (a[j] + b[j] + c[j]) / 3.);
+            if !drin(&umrisse[0], center) || umrisse.iter().skip(1).any(|r| drin(r, center)) {
+                return Err("Netzzelle außerhalb der Nutzfläche".into());
+            }
+            sum += twice / 2.;
+        }
+        if (sum - netto).abs() > 1e-7 * netto {
+            return Err("Netzfläche weicht von der Nettokontur ab".into());
+        }
+        Ok(Self {
+            achsen: [x, y, z],
+            punkte,
+            dreiecke,
+            netto,
+        })
+    }
+    /// Ein Anschluss darf auf einer Folge von Dreieckskanten verlaufen.
+    /// Bei einem Durchstoß muss das andere Bauteil dort geteilt werden.
+    pub fn ungeteilt(&self, a: Punkt, b: Punkt) -> bool {
+        let [x, y, n] = self.achsen;
+        let ort = |p| {
+            [
+                dot(minus(p, self.punkte[0]), x),
+                dot(minus(p, self.punkte[0]), y),
+            ]
+        };
+        let h = |p| dot(minus(p, self.punkte[0]), n);
+        let (u, v) = (h(a), h(b));
+        let in_ebene = u.abs() <= EPS && v.abs() <= EPS;
+        if !in_ebene && (u.min(v) >= -EPS || u.max(v) <= EPS) {
+            return false;
+        }
+        let (a, b) = (ort(a), ort(b));
+        for tri in &self.dreiecke {
+            let t = tri.map(|k| ort(self.punkte[k]));
+            if !in_ebene {
+                let p = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * u / (u - v));
+                if kanten(&t).all(|(c, d)| cross(c, d, p) >= -EPS * dist(c, d))
+                    && t.iter().all(|&q| dist(q, p) > EPS)
+                {
+                    return true;
+                }
+            } else {
+                // Offenes Dreiecksinnere als Schnitt dreier Halbebenen.
+                let (mut lo, mut hi) = (0_f64, 1_f64);
+                for (c, d) in kanten(&t) {
+                    let tol = EPS * dist(c, d);
+                    let (l, r) = (cross(c, d, a) - tol, cross(c, d, b) - tol);
+                    if l.max(r) <= 0. {
+                        hi = 0.;
+                        break;
+                    }
+                    if l <= 0. {
+                        lo = lo.max(l / (l - r))
+                    }
+                    if r <= 0. {
+                        hi = hi.min(l / (l - r))
+                    }
+                }
+                if hi > lo {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    pub fn einbauen(
+        &self,
+        m: &mut Netz,
+        t: &Körper,
+        n: usize,
+        anteile: &mut BTreeMap<usize, f64>,
+        belegt: &mut BTreeSet<[usize; 4]>,
+    ) -> R<()> {
+        if self.dreiecke.len() * n * n + m.schalen.len() > 12000 {
+            return Err("Zu viele Flächenelemente · Teilung reduzieren".into());
+        }
+        m.rahmen.insert(t.id.clone(), self.achsen);
+        for tri in &self.dreiecke {
+            let p = tri.map(|k| self.punkte[k]);
+            let punkt = |i: usize, j: usize| {
+                std::array::from_fn(|k| {
+                    (p[0][k] * (n - i - j) as f64 + p[1][k] * i as f64 + p[2][k] * j as f64)
+                        / n as f64
+                })
+            };
+            let mut zelle = |q: [Punkt; 3]| -> R<()> {
+                let ids = q.map(|x| m.knoten(x));
+                let mut sort = ids;
+                sort.sort_unstable();
+                if !belegt.insert([sort[0], sort[1], sort[2], usize::MAX]) {
+                    return Err("Doppelte Flächenbelegung".into());
+                }
+                let a = norm(kreuz(minus(q[1], q[0]), minus(q[2], q[0]))) / 2.;
+                for k in ids {
+                    *anteile.entry(k).or_default() += a / 3.;
+                }
+                m.schalen.push((ids.to_vec(), t.b, t.id.clone()));
+                Ok(())
+            };
+            for i in 0..n {
+                for j in 0..n - i {
+                    zelle([punkt(i, j), punkt(i + 1, j), punkt(i, j + 1)])?;
+                    if i + j + 1 < n {
+                        zelle([punkt(i + 1, j), punkt(i + 1, j + 1), punkt(i, j + 1)])?;
+                    }
+                }
+            }
+        }
+        if (anteile.values().sum::<f64>() - self.netto).abs() > 1e-7 * self.netto {
+            return Err("Fehler in der Lastverteilung".into());
+        }
+        Ok(())
+    }
+}

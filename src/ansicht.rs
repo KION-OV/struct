@@ -110,6 +110,9 @@ impl Ansicht {
             let mut extent = Rect::NOTHING;
             let xy = |p: Pt| pos2(p.x as f32, p.y as f32);
             for v in &idx {
+                for q in &v.fach.kontur {
+                    extent.extend_with(pos2(q[0] as f32, q[1] as f32));
+                }
                 extent.extend_with(xy(v.a));
                 extent.extend_with(xy(v.b));
             }
@@ -136,6 +139,35 @@ impl Ansicht {
                     "Decke" => EDGE,
                     _ => SUB,
                 };
+                if !v.fach.kontur.is_empty() {
+                    for ring in std::iter::once(&v.fach.kontur).chain(&v.fach.aussparungen) {
+                        for (q, s) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                            let x = at(Pt { x: q[0], y: q[1] });
+                            let y = at(Pt { x: s[0], y: s[1] });
+                            pen.line_segment(
+                                [x, y],
+                                if wahl.as_ref() == Some(&v.token) {
+                                    Stroke::new(3_f32, TEAL)
+                                } else {
+                                    Stroke::new(1.6_f32, INK)
+                                },
+                            );
+                            if let Some(mouse) = pick {
+                                let d = y - x;
+                                let dist = mouse.distance(
+                                    x + d
+                                        * ((mouse - x).dot(d) / d.length_sq().max(0.001))
+                                            .clamp(0., 1.),
+                                );
+                                if dist < best {
+                                    best = dist;
+                                    next = Some(v.token.clone());
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if v.art == "Decke" {
                     pen.rect_stroke(
                         Rect::from_two_pos(u, b),

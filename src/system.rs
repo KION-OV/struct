@@ -40,6 +40,10 @@ pub struct Körper {
     pub flaeche: bool,
     pub punkte: Option<[Punkt; 2]>,
     pub loecher: Vec<[Punkt; 2]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kontur: Vec<Punkt>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aussparungen: Vec<Vec<Punkt>>,
     pub versatz: Option<Punkt>,
     pub b: f64,
     pub h: f64,
@@ -77,37 +81,40 @@ pub struct Kombination {
     pub name: String,
     pub faktoren: BTreeMap<String, f64>,
 }
-fn minus(a: Punkt, b: Punkt) -> Punkt {
+pub(crate) fn minus(a: Punkt, b: Punkt) -> Punkt {
     std::array::from_fn(|i| a[i] - b[i])
 }
-fn plus(a: Punkt, b: Punkt) -> Punkt {
+pub(crate) fn plus(a: Punkt, b: Punkt) -> Punkt {
     std::array::from_fn(|i| a[i] + b[i])
 }
-fn kreuz([a, b, c]: Punkt, [x, y, z]: Punkt) -> Punkt {
+pub(crate) fn kreuz([a, b, c]: Punkt, [x, y, z]: Punkt) -> Punkt {
     [b * z - c * y, c * x - a * z, a * y - b * x]
 }
-fn einheit(a: Punkt) -> Punkt {
+pub(crate) fn einheit(a: Punkt) -> Punkt {
     let l = norm(a);
     a.map(|x| x / l)
 }
-fn ecken(p: &[Punkt]) -> Option<[Punkt; 2]> {
-    if p.len() != 4 {
-        return None;
+impl Körper {
+    pub fn grenzen(&self) -> Option<[Punkt; 2]> {
+        if self.kontur.is_empty() {
+            return self.punkte;
+        }
+        let a = *self.kontur.first()?;
+        Some([a, *self.kontur.get(1)?])
     }
-    let lo = std::array::from_fn(|j| p.iter().map(|x| x[j]).fold(f64::INFINITY, f64::min));
-    let hi = std::array::from_fn(|j| p.iter().map(|x| x[j]).fold(f64::NEG_INFINITY, f64::max));
-    if p.iter().enumerate().any(|(i, x)| {
-        p[..i].contains(x)
-            || (0..3).any(|j| x[j] != lo[j] && x[j] != hi[j])
-            || minus(*x, p[(i + 1) % 4])
-                .iter()
-                .filter(|v| **v != 0.)
-                .count()
-                != 1
-    }) {
-        None
-    } else {
-        Some([lo, hi])
+    fn eckpunkte(&self) -> Vec<Punkt> {
+        if self.flaeche {
+            crate::polygon::ringe(self)
+                .ok()
+                .and_then(|v| v.into_iter().next())
+                .unwrap_or_default()
+        } else {
+            self.punkte
+                .into_iter()
+                .flatten()
+                .map(|q| plus(q, self.versatz.unwrap_or_default()))
+                .collect()
+        }
     }
 }
 impl System {
@@ -139,10 +146,8 @@ impl System {
                 ..Default::default()
             };
             if !q.kontur.is_empty() {
-                k.punkte = ecken(&q.kontur);
-                if k.punkte.is_none() {
-                    k.offen.push_str(" Kontur neu idealisieren.");
-                }
+                k.kontur = q.kontur.clone();
+                k.punkte = None;
             } else if let Some([a, b]) = q.bereich {
                 let (z0, z1) = if t.art == "Wand" {
                     (a, b)
@@ -151,13 +156,7 @@ impl System {
                 };
                 k.punkte = Some([[t.a.x, t.a.y, z0], [t.b.x, t.b.y, z1]]);
             }
-            for loch in &q.aussparungen {
-                if let Some(l) = ecken(loch) {
-                    k.loecher.push(l)
-                } else {
-                    k.offen.push_str(" Öffnung prüfen.");
-                }
-            }
+            k.aussparungen = q.aussparungen.clone();
             if q.anschluss.as_deref() == Some("starr") {
                 k.gelenke = Some([false; 2]);
             }
@@ -217,7 +216,11 @@ impl System {
                     && t.fach.bereich.is_none()
                 {
                     if let Some(&z) = self.hoehen.get(&k.geschoss).filter(|_| t.hoehe > 0.) {
-                        k.punkte = Some([[t.a.x, t.a.y, z], [t.b.x, t.b.y, z + t.hoehe]]);
+                        k.kontur = crate::polygon::rechteck([
+                            [t.a.x, t.a.y, z],
+                            [t.b.x, t.b.y, z + t.hoehe],
+                        ]);
+                        k.punkte = None;
                         k.loecher.clear();
                         k.offen = t.fach.annahmen.join(" · ");
                         for o in p
@@ -269,8 +272,7 @@ impl System {
                 .teile
                 .iter()
                 .filter(|t| t.rolle == Rolle::Tragend)
-                .filter_map(|t| t.punkte)
-                .flatten()
+                .flat_map(Körper::eckpunkte)
                 .map(|a| a[2])
                 .fold(f64::INFINITY, f64::min);
             for t in self
@@ -278,9 +280,10 @@ impl System {
                 .iter()
                 .filter(|t| t.rolle == Rolle::Tragend && !t.gesperrt)
             {
-                if let Some([a, b]) = t.punkte {
-                    if a[2] != b[2] {
-                        for ort in [a, b] {
+                let ecken = t.eckpunkte();
+                if let Some(a) = ecken.first() {
+                    if ecken.iter().any(|b| a[2] != b[2]) {
+                        for ort in ecken {
                             if ort[2] == tief && !self.lager.iter().any(|l| l.ort == ort) {
                                 self.lager.push(Lager {
                                     ort,
@@ -367,8 +370,21 @@ impl System {
         if m.faelle.len() > 32 {
             return Err("Höchstens 32 Lastfälle einschließlich Kombinationen".into());
         }
+        let raum = self.teile.iter().any(|t| {
+            t.rolle == Rolle::Tragend
+                && t.flaeche
+                && (!t.kontur.is_empty()
+                    || !t.aussparungen.is_empty()
+                    || t.punkte.is_some_and(|[a, b]| (0..3).all(|i| a[i] != b[i])))
+        });
+        let mut anker = Vec::new();
+        let mut ringe = BTreeMap::new();
         let mut raster: [Vec<f64>; 3] = Default::default();
         let mut add = |q: Punkt| {
+            if raum {
+                anker.push(q);
+                return;
+            }
             for i in 0..3 {
                 raster[i].push(q[i]);
             }
@@ -384,7 +400,7 @@ impl System {
         let mut aktiv = vec![];
         for t in self.teile.iter().filter(|t| t.rolle == Rolle::Tragend) {
             let [mut a, mut b] = t
-                .punkte
+                .grenzen()
                 .ok_or_else(|| format!("{} · räumliche Geometrie fehlt", t.id))?;
             let e = t
                 .versatz
@@ -412,6 +428,16 @@ impl System {
             }
             m.material
                 .insert(t.id.clone(), [t.e_gpa * 1e6, t.nu.unwrap()]);
+            if !t.flaeche && (!t.kontur.is_empty() || !t.aussparungen.is_empty()) {
+                return Err(format!("{} · Flächenränder an Stabachse", t.id));
+            }
+            if raum && t.flaeche {
+                let r = crate::polygon::ringe(t).map_err(|e| format!("{} · {e}", t.id))?;
+                for &q in r.iter().flatten() {
+                    add(q)
+                }
+                ringe.insert(&t.id, r);
+            }
             add(a);
             add(b);
             for l in &t.loecher {
@@ -441,10 +467,43 @@ impl System {
         let mut anteile: BTreeMap<String, BTreeMap<usize, f64>> = BTreeMap::new();
         let mut achsen = BTreeMap::new();
         let mut belegt = BTreeSet::new();
+        let mut flaechen = vec![];
+        let mut anschluesse = vec![];
+        if raum {
+            for (id, r) in &ringe {
+                for rand in r {
+                    for (&a, &b) in rand.iter().zip(rand.iter().cycle().skip(1)) {
+                        anschluesse.push((*id, a, b));
+                    }
+                }
+            }
+            for &(t, a, b) in &aktiv {
+                if !t.flaeche {
+                    anschluesse.push((&t.id, a, b))
+                }
+            }
+        }
         for (t, a, b) in aktiv {
             let weights = anteile.entry(t.id.clone()).or_default();
             let d = minus(b, a);
-            if t.flaeche {
+            if t.flaeche && raum {
+                let rand = crate::polygon::Rand::neu(&ringe[&t.id], &anker)
+                    .map_err(|e| format!("{} · {e}", t.id))?;
+                for (id, alt) in &flaechen {
+                    if crate::polygon::ueberlappung(alt, &rand) {
+                        return Err(format!("{} und {id} · Schalen überlappen sich", t.id));
+                    }
+                }
+                for &(id, start, ende) in &anschluesse {
+                    if id != &t.id && rand.ungeteilt(start, ende) {
+                        return Err(format!("{} und {id} · Anschluss schneidet eine Zelle. Am Schnitt teilen und gemeinsame Kanten anlegen.",t.id));
+                    }
+                }
+                achsen.insert(&t.id, rand.achsen);
+                rand.einbauen(&mut m, t, self.teilung, weights, &mut belegt)
+                    .map_err(|e| format!("{} · {e}", t.id))?;
+                flaechen.push((&t.id, rand));
+            } else if t.flaeche {
                 let [u, v, w] = if d[2] == 0. {
                     [0, 1, 2]
                 } else if d[1] == 0. {
@@ -519,7 +578,7 @@ impl System {
                         for k in q {
                             *weights.entry(k).or_default() += (r - x) * (s - y) / 4.;
                         }
-                        m.schalen.push((q, t.b, t.id.clone()));
+                        m.schalen.push((q.to_vec(), t.b, t.id.clone()));
                     }
                 }
             } else {
@@ -551,6 +610,23 @@ impl System {
                                 .map(|k| (k - a[j]) / d[j])
                                 .filter(|r| *r > 0. && *r < 1.),
                         );
+                    }
+                }
+                if raum {
+                    schnitt.extend(
+                        anker
+                            .iter()
+                            .filter_map(|&p| crate::polygon::parameter(a, b, p)),
+                    );
+                    schnitt.sort_by(f64::total_cmp);
+                    schnitt.dedup_by(|x, y| (*x - *y).abs() < 1e-8);
+                    let grob = schnitt.clone();
+                    for paar in grob.windows(2) {
+                        for j in 1..self.teilung {
+                            schnitt.push(
+                                paar[0] + (paar[1] - paar[0]) * j as f64 / self.teilung as f64,
+                            );
+                        }
                     }
                 }
                 schnitt.sort_by(f64::total_cmp);
@@ -683,7 +759,7 @@ impl System {
         let mut ansicht = Plan::lokaler_stand(p.bezug.clone());
         ansicht.ebenen.clear();
         for t in &self.teile {
-            let Some([a, b]) = t.punkte else { continue };
+            let Some([a, b]) = t.grenzen() else { continue };
             let name = if t.geschoss.is_empty() {
                 "Ohne Ebene"
             } else {
@@ -704,9 +780,18 @@ impl System {
             };
             ansicht.teile.push(Bauteil {
                 token: t.id.clone(),
-                fach: Default::default(),
+                fach: if t.flaeche {
+                    let mut fach = crate::bilanz::Quelle::default();
+                    if let Ok(mut r) = crate::polygon::ringe(t) {
+                        fach.kontur = r.remove(0);
+                        fach.aussparungen = r;
+                    }
+                    fach
+                } else {
+                    Default::default()
+                },
                 art: if t.flaeche {
-                    if a[2] == b[2] {
+                    if a[2] == b[2] && t.kontur.iter().all(|p| p[2] == a[2]) {
                         "Decke"
                     } else {
                         "Wand"
@@ -775,6 +860,114 @@ mod tests {
             e_gpa: 28.,
             nu: Some(0.23),
             ..Default::default()
+        }
+    }
+    #[test]
+    fn geneigter_fluegel_mit_oeffnung() {
+        let drehen = |[x, y, z]: Punkt| {
+            [
+                0.8 * x - 0.48 * y + 0.36 * z,
+                0.6 * x + 0.64 * y - 0.48 * z,
+                0.6 * y + 0.8 * z,
+            ]
+        };
+        let mut referenz: Option<Vec<Punkt>> = None;
+        for rotiert in [false, true] {
+            let ort = |p| if rotiert { drehen(p) } else { p };
+            let mut p = Plan::neu();
+            for (id, art, rand, loch) in [
+                (
+                    "D",
+                    "Decke",
+                    vec![
+                        [0., 0., 3.],
+                        [6., 0., 3.],
+                        [6., 2., 3.],
+                        [4., 2., 3.],
+                        [4., 4., 3.],
+                        [0., 4., 3.],
+                    ],
+                    vec![vec![[1., 1., 3.], [2., 1., 3.], [2., 2., 3.], [1., 2., 3.]]],
+                ),
+                (
+                    "W",
+                    "Wand",
+                    vec![
+                        [0., 0., 0.],
+                        [6., 0., 0.],
+                        [6., 0., 3.],
+                        [3., 0., 3.],
+                        [0., 0., 3.],
+                    ],
+                    vec![],
+                ),
+            ] {
+                let fach = crate::bilanz::Quelle {
+                    kontur: rand.into_iter().map(ort).collect(),
+                    aussparungen: loch
+                        .into_iter()
+                        .map(|v| v.into_iter().map(ort).collect())
+                        .collect(),
+                    material: Some("Test".into()),
+                    e_gpa: Some(30.),
+                    nu: Some(0.2),
+                    ..Default::default()
+                };
+                p.teile.push(crate::plan::Bauteil {
+                    token: id.into(),
+                    art: art.into(),
+                    geschoss: 0,
+                    fach,
+                    a: Default::default(),
+                    b: Default::default(),
+                    dicke: 0.25,
+                    hoehe: 0.,
+                    bezug: None,
+                });
+            }
+            let mut s = System::quelle(&p);
+            s.regeln(&p);
+            s.lager = [[0., 0., 0.], [6., 0., 0.]]
+                .map(|a| Lager {
+                    ort: ort(a),
+                    fix: [true; 6],
+                    ..Default::default()
+                })
+                .to_vec();
+            s.lasten.push(Last {
+                fall: "Q".into(),
+                id: "D".into(),
+                v: [0., 0., -3.],
+                lokal: true,
+                ..Default::default()
+            });
+            let m = s.netz(&p).unwrap();
+            let ids = |id: &str| {
+                m.schalen
+                    .iter()
+                    .filter(|q| q.2 == id)
+                    .flat_map(|q| q.0.iter().copied())
+                    .collect::<BTreeSet<_>>()
+            };
+            assert_eq!(ids("W").intersection(&ids("D")).count(), 5);
+            let l = fem::rechnen(&m, false).unwrap();
+            let f = &l.faelle[0];
+            for (i, w) in ort([0., 0., 57.]).iter().enumerate() {
+                assert!((f.reaktion[i] - w).abs() < 1e-5);
+            }
+            if let Some(ref u) = referenz {
+                for (a, b) in f.u.iter().zip(u) {
+                    assert!(norm(minus(*a, drehen(*b))) < 1e-4);
+                }
+            } else {
+                referenz = Some(f.u.clone());
+            }
+            let rand = crate::polygon::Rand::neu(&crate::polygon::ringe(&s.teile[0]).unwrap(), &[])
+                .unwrap();
+            assert!(rand.ungeteilt(ort([0., 0.5, 3.]), ort([6., 0.5, 3.])));
+            assert!(crate::polygon::ueberlappung(&rand, &rand));
+            s.teile[0].kontur[2][2] += 0.3;
+            assert!(s.netz(&p).is_err());
         }
     }
     #[test]

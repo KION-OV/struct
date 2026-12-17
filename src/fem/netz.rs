@@ -50,12 +50,13 @@ struct Haus {
     walls: Vec<Wand>,
 }
 pub type Achse = (usize, usize, f64, f64, String);
-pub type Feld = ([usize; 4], f64, String);
+pub type Feld = (Vec<usize>, f64, String);
 #[derive(Default, Clone)]
 pub struct Netz {
     pub punkte: Vec<Punkt>,
     pub staebe: Vec<Achse>,
     pub schalen: Vec<Feld>,
+    pub rahmen: HashMap<String, [Punkt; 3]>,
     pub lager: BTreeSet<usize>,
     pub lasten: Vec<(usize, usize, f64, usize)>,
     pub faelle: Vec<String>,
@@ -166,7 +167,7 @@ pub fn aufbauen(n: usize, dick: bool) -> Result<Netz, String> {
             for j in 0..2 * n {
                 let q = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
                     .map(|(ii, jj)| m.knoten(punkt(ii, jj)));
-                m.schalen.push((q, t, s.id.clone()));
+                m.schalen.push((q.to_vec(), t, s.id.clone()));
             }
             for b in h
                 .beams
@@ -192,7 +193,7 @@ pub fn aufbauen(n: usize, dick: bool) -> Result<Netz, String> {
             for j in 0..2 * n {
                 let q = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
                     .map(|(ii, jj)| m.knoten(punkt(ii, jj)));
-                m.schalen.push((q, w.dicke, w.id.clone()));
+                m.schalen.push((q.to_vec(), w.dicke, w.id.clone()));
                 if j == 0 {
                     m.lager.extend([q[0], q[1]]);
                 }
@@ -253,7 +254,23 @@ impl Netz {
             kante(*a, *b);
         }
         for (q, t, id) in &self.schalen {
-            let [a, b, c, d] = q.map(|i| self.punkte[i]);
+            if let &[i, j, k] = q.as_slice() {
+                let [a, b, c] = [i, j, k].map(|r| self.punkte[r]);
+                let n = super::kreuz(abzug(b, a), abzug(c, a));
+                if *t <= 0.
+                    || self
+                        .rahmen
+                        .get(id)
+                        .is_none_or(|achsen| crate::polygon::dot(n, achsen[2]) <= 1e-10)
+                {
+                    return Err(format!("{id} · ungültiges Dreieck bei {i}"));
+                }
+                kante(i, j);
+                kante(j, k);
+                kante(k, i);
+                continue;
+            }
+            let [a, b, c, d] = [q[0], q[1], q[2], q[3]].map(|i| self.punkte[i]);
             let u = abzug(b, a);
             let v = abzug(d, a);
             if *t <= 0.

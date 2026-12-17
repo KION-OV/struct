@@ -22,7 +22,7 @@ pub struct Fall {
     pub last: [f64; 6],
     pub reaktion: [f64; 6],
     pub enden: Vec<[f64; 12]>,
-    pub schalen: Vec<[f64; 4]>,
+    pub schalen: Vec<Vec<f64>>,
     pub mitte: Vec<[f64; 8]>,
     pub my: Vec<[f64; 2]>,
     pub lager: Vec<[f64; 6]>,
@@ -63,7 +63,7 @@ impl Lauf {
                 .schalen
                 .iter()
                 .zip(&g.schalen)
-                .map(|(x, y)| sum(x, y, a, b))
+                .map(|(x, y)| x.iter().zip(y).map(|(v, w)| a * v + b * w).collect())
                 .collect(),
             my: f
                 .my
@@ -195,8 +195,38 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
         });
     }
     let mut cache = BTreeMap::new();
+    let mut normal = vec![None::<Punkt>; m.punkte.len()];
+    let mut gekoppelt = vec![false; m.punkte.len()];
+    for (a, b, ..) in &m.staebe {
+        gekoppelt[*a] = true;
+        gekoppelt[*b] = true;
+    }
     for (q, t, id) in &m.schalen {
-        let [p0, p1, _, p3] = q.map(|i| m.punkte[i]);
+        if let &[a, b, c] = q.as_slice() {
+            let basis = m.rahmen[id];
+            for &i in q {
+                if let Some(n) = normal[i] {
+                    if norm(kreuz(n, basis[2])) > 1e-8 {
+                        gekoppelt[i] = true
+                    }
+                } else {
+                    normal[i] = Some(basis[2]);
+                }
+            }
+            let k =
+                super::dreieck::matrix([a, b, c].map(|i| m.punkte[i]), basis, *t, material(id)?);
+            let nr = q.iter().flat_map(|i| 6 * i..6 * i + 6).collect();
+            teile.push(Teil {
+                nr,
+                k: Rc::new(k),
+                lokal: None,
+            });
+            continue;
+        }
+        for &i in q {
+            gekoppelt[i] = true;
+        }
+        let [p0, p1, p3] = [q[0], q[1], q[3]].map(|i| m.punkte[i]);
         let a = norm(abzug(p1, p0));
         let b = norm(abzug(p3, p0));
         let mat = material(id)?;
@@ -242,6 +272,23 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
         .any(|(i, a)| !*a && (i % 6 < 3 || lasten.iter().any(|fall| fall[i] != 0.)))
     {
         return Err("Freier Knoten oder unbelegter Lastangriff.".into());
+    }
+    // Nur an reinen, ebenen Schalenknoten ist die Bohrrotation unbestimmt.
+    // Die größte Normalkomponente liefert eine unabhängige Zweierbasis.
+    for (i, n) in normal.into_iter().enumerate() {
+        let Some(n) = n else { continue };
+        if gekoppelt[i] {
+            continue;
+        }
+        let fix = m.fix.get(&i).copied().unwrap_or_default();
+        let feder = m.federn.get(&i).copied().unwrap_or_default();
+        if (0..3).any(|j| n[j].abs() > 1e-10 && (fix[j + 3] || feder[j + 3] > 0.)) {
+            continue;
+        }
+        let j = (0..3)
+            .max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs()))
+            .unwrap();
+        aktiv[6 * i + 3 + j] = false;
     }
     let mut folge: Vec<_> = (0..m.punkte.len()).collect();
     folge.sort_by(|i, j| m.punkte[*i].partial_cmp(&m.punkte[*j]).unwrap());
@@ -347,7 +394,27 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
                 enden.push(v);
             } else {
                 let (q, d, id) = &m.schalen[schalen.len()];
-                let [a, b, _, c] = q.map(|i| m.punkte[i]);
+                if let &[i, j, k] = q.as_slice() {
+                    let basis = m.rahmen[id];
+                    mitte.push(super::dreieck::mitte(
+                        [i, j, k].map(|r| m.punkte[r]),
+                        basis,
+                        *d,
+                        material(id)?,
+                        std::array::from_fn(|r| u[t.nr[r]]),
+                    ));
+                    schalen.push(
+                        (0..3)
+                            .map(|a| {
+                                (0..3)
+                                    .map(|j| mul(&t.k[6 * a + j]) * basis[2][j])
+                                    .sum::<f64>()
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                    continue;
+                }
+                let [a, b, c] = [q[0], q[1], q[3]].map(|i| m.punkte[i]);
                 let y_normal = a[2] != c[2] && a[0] != b[0];
                 let lokal = std::array::from_fn(|i| {
                     std::array::from_fn(|j| {
@@ -361,7 +428,7 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
                     material(id)?,
                     lokal,
                 ));
-                schalen.push(std::array::from_fn(|i| mul(&t.k[5 * i + 2])));
+                schalen.push((0..4).map(|i| mul(&t.k[5 * i + 2])).collect());
             }
         }
         let mut fehler = ids

@@ -41,6 +41,6 @@ Die Sichtprobe in diesem Repository stammt aus der nativen Windows-Anwendung. Di
 
 ## Grenzen des aktuellen Stands
 
-Für die FEM ist nur der synthetische Prüfbau P27 zugelassen. Die automatische Tragwerksableitung aus beliebigen Projekten und die Bemessung stehen aus.
+P27 bleibt der feste Regressionstest. Für eigene Modelle gelten die [Rechengrenzen](Fachstand.md). Der synthetische Test `geneigter_fluegel_mit_oeffnung` verbindet eine Wand mit einer L-förmigen Decke. Die Decke hat 20 m² Bruttofläche und eine Öffnung von 1 m². Bei 3 kN/m² ergeben sich 57 kN Reaktion. Der Test vergleicht die fünf gemeinsamen Knoten, den Reaktionsvektor und die Verschiebungen vor und nach einer räumlichen Drehung. Die Prüfung umfasst auch eine verwundene Kontur, einen Zellenschnitt und eine Überlappung. Eine Bemessungsfreigabe gibt es dafür nicht.
 
 Das Programm verwendet keine Telemetrie und benötigt für die lokalen Beispiele keinen Netzzugriff. Aus Quellstand und Nutzertexten können vertrauliche Daten in einem selbst gespeicherten Entwurf entstehen. Nur synthetische Testfälle in dieses Repository aufnehmen. Das betrifft auch Bildschirmfotos und Ausgaben der Kommandozeile.

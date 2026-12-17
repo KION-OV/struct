@@ -478,9 +478,10 @@ pub fn zeichne(
                 .schalen
                 .iter()
                 .filter(|(q, _, _)| {
-                    let e = q.map(punkt);
-                    let cross: [f32; 4] =
-                        std::array::from_fn(|i| (e[(i + 1) % 4] - e[i]).rot90().dot(pos - e[i]));
+                    let e: Vec<_> = q.iter().copied().map(punkt).collect();
+                    let cross: Vec<_> = (0..e.len())
+                        .map(|i| (e[(i + 1) % e.len()] - e[i]).rot90().dot(pos - e[i]))
+                        .collect();
                     cross.iter().all(|v| *v >= 0.) || cross.iter().all(|v| *v <= 0.)
                 })
                 .min_by(|a, b| punkte[a.0[0]][2].total_cmp(&punkte[b.0[0]][2]))
@@ -492,8 +493,8 @@ pub fn zeichne(
     }
     let mut draw = vec![];
     for (q, _, id) in &m.schalen {
-        let level = q.iter().map(|i| punkte[*i][2]).sum::<f64>() / 4.;
-        let t = q.iter().map(|i| color(*i)).sum::<f32>() / 4.;
+        let level = q.iter().map(|i| punkte[*i][2]).sum::<f64>() / q.len() as f64;
+        let t = q.iter().map(|i| color(*i)).sum::<f32>() / q.len() as f32;
         let fill = if f.is_some() {
             skala(t)
         } else if id.starts_with("Wand") {
@@ -510,7 +511,7 @@ pub fn zeichne(
         };
         draw.push((
             level,
-            Shape::convex_polygon(q.map(punkt).to_vec(), fill, line),
+            Shape::convex_polygon(q.iter().copied().map(punkt).collect(), fill, line),
         ));
     }
     for (a, b, _, _, id) in &m.staebe {
@@ -660,7 +661,7 @@ impl Fach {
         for (i, (q, _, s)) in m.schalen.iter().enumerate() {
             if s == id {
                 flaechen.push(i);
-                knoten.extend(*q);
+                knoten.extend(q.iter().copied());
             }
         }
         band(
