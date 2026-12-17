@@ -36,6 +36,7 @@ pub struct Platz {
     seite: usize,
     pfad: String,
     geprueft: bool,
+    zuvor: Option<(String, std::collections::BTreeMap<(String, String), f64>)>,
     studien: Vec<(String, usize, Vec<f64>)>,
     blick: crate::fach::Fach,
 }
@@ -137,6 +138,56 @@ fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
             }
             punkt(ui, "A", a);
             punkt(ui, "B", b);
+        }
+        if t.bogen.is_some() || t.grenzen().is_some() && (!t.flaeche || !t.kontur.is_empty()) {
+            let mut aktiv = t.bogen.is_some();
+            if ui
+                .checkbox(&mut aktiv, "Quadratische Bézierkurve")
+                .changed()
+            {
+                t.bogen = if aktiv {
+                    t.grenzen().map(|[a, b]| crate::kurve::Bogen {
+                        kontrolle: plus(a, b).map(|x| x / 2.),
+                        segmente: 8,
+                        mantel: false,
+                    })
+                } else {
+                    None
+                };
+            }
+            if let Some(b) = &mut t.bogen {
+                punkt(ui, "Kontrollpunkt in m", &mut b.kontrolle);
+                ui.add(
+                    DragValue::new(&mut b.segmente)
+                        .range(2..=128)
+                        .prefix("Abschnitte "),
+                );
+                if t.flaeche {
+                    ui.checkbox(&mut b.mantel, "Mantel zwischen zwei gebogenen Kanten");
+                    ui.label(txt("Die Kurve ersetzt die erste Kante. Beim Mantel verschiebt sich die Kurve parallel zur vierten Ecke. Rechteckige Öffnungen im ebenen Ausgangsviereck eintragen."));
+                }
+            }
+            if let Some(b) = &t.bogen {
+                match b.punkte(t) {
+                    Ok((q, d)) => {
+                        ui.label(format!(
+                            "Sehnenzug {:.4} m · maximale Abweichung ≤ {:.3} mm",
+                            q.windows(2)
+                                .map(|p| fem::norm(minus(p[1], p[0])))
+                                .sum::<f64>(),
+                            1000. * d
+                        ));
+                        ui.collapsing("Abschnittspunkte vor Versatz", |ui| {
+                            for p in q {
+                                ui.monospace(format!("{p:.6?}"));
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        ui.label(e);
+                    }
+                }
+            }
         }
         if !t.kontur.is_empty() {
             ui.label(txt(
@@ -382,8 +433,10 @@ impl Platz {
         }
         platz
     }
-    pub fn wechsel(&mut self) {
+    pub fn wechsel(&mut self, revision: Option<String>) {
+        let vorher = revision.and_then(|r| self.fertig.as_ref().map(|(_, e)| (r, spitzen(e))));
         let mut neu = Self::default();
+        neu.zuvor = vorher;
         neu.port = self.port;
         neu.modell = std::mem::take(&mut self.modell);
         *self = neu;
@@ -410,22 +463,24 @@ impl Platz {
             self.vorschlag = Some((key.clone(), s));
         }
         ui.collapsing("KI auf diesem Rechner",|ui|{
- ui.label(txt("Nur für einen lokal betriebenen Inferenzserver ohne Weiterleitung. Sendet nach Klick ungesperrte Objekt-ID, Lage, Hinweise und Lager an 127.0.0.1."));
+ ui.label(txt("Nur für einen lokal betriebenen Inferenzserver ohne Weiterleitung. Sendet nach Klick ungesperrte Objekte, Lasten ohne Fremdquelle, Kombinationen und Lager an 127.0.0.1."));
  ui.horizontal_wrapped(|ui|{ui.label("Port");ui.add(DragValue::new(&mut self.port));});
  ui.add(TextEdit::singleline(&mut self.modell).hint_text("Lokales Modell"));
  ui.add(TextEdit::multiline(&mut self.frage).desired_rows(2).hint_text("Auftrag an Astra"));
  if self.ki.is_none()&&ui.button("Lokal Vorschlag anfordern").clicked(){
  if let Err(e)=p.aktuell(){self.meldung=e;return}
- let mut s=stand.system.clone();s.regeln(p);let (tx,rx)=channel();let (f,m,port)=(self.frage.clone(),self.modell.clone(),self.port);
+ let mut s=if let Some((_,entwurf))=&self.vorschlag{entwurf.clone()}else{let mut neu=stand.system.clone();neu.regeln(p);neu};s.bestaetigt.clear();let (tx,rx)=channel();let (f,m,port)=(self.frage.clone(),self.modell.clone(),self.port);
  let ctx=ui.ctx().clone();std::thread::spawn(move||{let _=tx.send(crate::astra::lokal(s,f,m,port));ctx.request_repaint();});
- self.ki=Some((key.clone(),rx));
+ self.ki=Some((hash(&(&key,&self.vorschlag)),rx));
  }
  });
         if let Some((k, rx)) = &self.ki {
             match rx.try_recv() {
                 Ok(r) => {
                     match r {
-                        Ok(s) if *k == key => self.vorschlag = Some((key.clone(), s)),
+                        Ok(s) if *k == hash(&(&key, &self.vorschlag)) => {
+                            self.vorschlag = Some((key.clone(), s))
+                        }
                         Ok(_) => self.meldung = "Stand geändert. KI-Vorschlag verworfen.".into(),
                         Err(e) => self.meldung = e,
                     }
@@ -446,6 +501,19 @@ impl Platz {
         let mut fertig = false;
         if let Some((_, s)) = &mut self.vorschlag {
             band(ui, "Vorschau · vor Übernahme korrigieren");
+            for a in &s.aenderungen {
+                ui.label(txt(a));
+            }
+            if s.lager != stand.system.lager || s.lasten != stand.system.lasten {
+                ui.label(format!(
+                    "Lager {} → {} · Lasten {} → {}",
+                    stand.system.lager.len(),
+                    s.lager.len(),
+                    stand.system.lasten.len(),
+                    s.lasten.len()
+                ));
+            }
+            ui.label(txt(&s.annahmen));
             for (i, t) in s.teile.iter_mut().enumerate() {
                 if stand.system.teile.get(i) != Some(t) {
                     ui.push_id(i, |ui| {
@@ -502,6 +570,13 @@ impl Platz {
                 }
             }
         });
+        if !s.aenderungen.is_empty() {
+            ui.collapsing("Revisionsvergleich", |ui| {
+                for a in &s.aenderungen {
+                    ui.label(txt(a));
+                }
+            });
+        }
         if let Some(a) = &stand.auftrag {
             ui.label(txt(format!(
                 "{} · Modell {} · Fokus {}",
@@ -619,6 +694,20 @@ impl Platz {
                     }
                 }
 
+                if quelle.is_some()
+                    && !s.aenderungen.is_empty()
+                    && ui
+                        .button("Lasten dieses Bauteils aus PLAN wiederherstellen")
+                        .clicked()
+                {
+                    s.lasten.retain(|l| l.id != t.id);
+                    s.lasten.extend(
+                        System::quelle(p)
+                            .lasten
+                            .into_iter()
+                            .filter(|l| l.id == t.id),
+                    );
+                }
                 if t.rolle == Rolle::Tragend
                     && !t.material.is_empty()
                     && t.e_gpa > 0.
@@ -740,6 +829,16 @@ impl Platz {
                     m.faelle.len()
                 ));
                 crate::fach::zeichne(ui, m, None, &mut self.blick, wahl, false);
+                if let Some(id) = wahl.as_deref() {
+                    ui.collapsing(format!("{id} · kürzester Anschlussweg zum Lager"), |ui| {
+                        ui.label(txt(
+                            "Topologischer Weg. Die tatsächlichen Kräfte liefert der Gesamtlauf.",
+                        ));
+                        for i in m.pfad(id) {
+                            ui.label(txt(m.bezug(i)));
+                        }
+                    });
+                }
                 if s.pruefer.trim().is_empty() {
                     ui.label("Prüfperson eintragen und Modell kontrollieren.");
                 } else if s.bestaetigt != key {
@@ -795,6 +894,18 @@ impl Platz {
                             ui.selectable_value(wahl, Some(t.id.clone()), &t.id);
                         }
                     });
+                if let Some((revision, werte)) = &self.zuvor {
+                    ui.collapsing("Vergleich mit vorigem Gesamtlauf",|ui|{
+                    ui.label(txt(format!("Vorher {revision} · maximaler Verschiebungsbetrag in mm · gleicher Fall, ggf. anderes Netz")));
+                    for ((teil,fall),wert) in spitzen(e){
+                        if fall==e.m.faelle[self.fall]{
+                            if let Some(alt)=werte.get(&(teil.clone(),fall)){
+                                if ui.button(format!("{teil} · {alt:.5} → {wert:.5} · Δ {:+.5}",wert-alt)).clicked(){*wahl=Some(teil.clone());}
+                            }
+                        }
+                    }
+                    });
+                }
                 let id = wahl.as_deref().unwrap_or_default();
                 if let Some([x, y, z]) = e.m.rahmen.get(id) {
                     ui.label(txt(format!(
@@ -913,8 +1024,9 @@ impl Platz {
                                     f.schalen[i]
                                 ));
                                 let v = f.mitte[i];
-                                if let Some(&basis) = e.m.rahmen.get(k) {
+                                if let Some(&basis) = e.m.basis(i,k) {
                                     let (n, m, q) = global(basis, v);
+                                    if e.m.segmentbasis.contains_key(&i){ui.label(format!("Element {i} · x y n in XYZ {basis:.4?}"));}
                                     ui.label(format!("Global · N {n:+.3?} kN/m · M {m:+.3?} kNm/m · Q {q:+.3?} kN/m"));
                                     ui.label(txt("Tensoren XX YY ZZ XY XZ YZ · Querkraft XYZ"));
                                 }
@@ -1013,29 +1125,57 @@ fn global([x, y, _]: [Punkt; 3], v: [f64; 8]) -> ([f64; 6], [f64; 6], Punkt) {
         std::array::from_fn(|i| v[6] * x[i] + v[7] * y[i]),
     )
 }
+
+fn spitzen(e: &Ergebnis) -> std::collections::BTreeMap<(String, String), f64> {
+    let mut werte = std::collections::BTreeMap::new();
+    for (fall, f) in e.m.faelle.iter().zip(&e.l.faelle) {
+        let mut add = |id: &str, i: usize| {
+            let v = werte.entry((id.to_string(), fall.clone())).or_insert(0_f64);
+            *v = (*v).max(fem::norm(f.u[i]));
+        };
+        for (a, b, _, _, id) in &e.m.staebe {
+            add(id, *a);
+            add(id, *b);
+        }
+        for (q, _, id) in &e.m.schalen {
+            for &i in q {
+                add(id, i);
+            }
+        }
+    }
+    werte
+}
 fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool) -> Value {
     let run = s.stand(p);
     let mut referenzen = std::collections::BTreeMap::<String, Vec<usize>>::new();
     for (i, b) in e.m.staebe.iter().enumerate() {
         referenzen.entry(b.4.clone()).or_default().push(i);
     }
+    let max = spitzen(e);
+    let mut flaechen = std::collections::BTreeMap::<String, Vec<usize>>::new();
+    for (i, (_, _, id)) in e.m.schalen.iter().enumerate() {
+        flaechen.entry(id.clone()).or_default().push(i);
+    }
+    let objektwerte:Vec<_>=s.teile.iter().map(|t|{
+        let faelle:Vec<_>=e.m.faelle.iter().map(|fall|json!({"case":fall,"maxDisplacementMm":max.get(&(t.id.clone(),fall.clone()))})).collect();
+        json!({"objectId":t.id,"sourceRevision":p.bezug.revision,"role":t.rolle,"replacement":t.ersatz,"barIndices":referenzen.get(&t.id),"faceIndices":flaechen.get(&t.id),"cases":faelle,"run":run,"designApproved":false})
+    }).collect();
     let members:Vec<_>=s.teile.iter().filter_map(|t|{
  let bars=referenzen.get(&t.id)?;
- Some(json!({"memberId":t.id,"projectId":p.bezug.projekt_id,"modelId":a.map(|r|&r["modelId"]),"revisionId":p.bezug.revision,"snapshotHash":a.map(|r|&r["snapshotHash"]),"axisM":t.punkte,"offsetM":t.versatz,"sectionM":[t.b,t.h],"elementIndices":bars,"run":run,"release":null,"designApproved":false}))
+ Some(json!({"memberId":t.id,"projectId":p.bezug.projekt_id,"modelId":a.map(|r|&r["modelId"]),"revisionId":p.bezug.revision,"snapshotHash":a.map(|r|&r["snapshotHash"]),"curveM":t.bogen,"axisM":t.punkte,"offsetM":t.versatz,"sectionM":[t.b,t.h],"elementIndices":bars,"run":run,"release":null,"designApproved":false}))
  }).collect();
-    let globalwerte: Vec<_> = e
-        .l
-        .faelle
-        .iter()
-        .map(|f| {
-            e.m.schalen
-                .iter()
-                .enumerate()
-                .map(|(i, (_, _, id))| e.m.rahmen.get(id).map(|&basis| global(basis, f.mitte[i])))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    json!({"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}})
+    let globalwerte: Vec<_> =
+        e.l.faelle
+            .iter()
+            .map(|f| {
+                e.m.schalen
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (_, _, id))| e.m.basis(i, id).map(|&basis| global(basis, f.mitte[i])))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+    json!({"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}})
 }
 fn export(p: &Plan, a: Option<&Value>, an_plan: bool, data: Value) -> R<Value> {
     p.aktuell()?;

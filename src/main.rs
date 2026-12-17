@@ -11,11 +11,13 @@ mod entwurf;
 mod fach;
 mod fem;
 mod kplan;
+mod kurve;
 mod last;
 mod plan;
 mod planauftrag;
 mod polygon;
 mod profil;
+mod schnitt;
 mod system;
 
 use eframe::egui;

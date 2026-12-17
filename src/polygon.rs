@@ -149,6 +149,51 @@ fn teilen(tris: &mut Vec<[usize; 3]>, xy: &[XY], i: usize) {
     });
     tris.extend(neu);
 }
+
+// Diagonalen konvexer Nachbarpaare tauschen, bis der Anschluss eine Netzkante ist.
+// Frühere Zwangskanten kreuzen das neue Teilstück nach dem Aufteilen nicht.
+fn erzwingen(tris: &mut [[usize; 3]], xy: &[XY], a: usize, b: usize) -> R<()> {
+    let mut zuletzt = BTreeMap::new();
+    for schritt in 1..=tris.len().saturating_mul(4) {
+        let mut offen = BTreeMap::new();
+        let mut kandidaten = vec![];
+        for (i, t) in tris.iter().enumerate() {
+            if t.contains(&a) && t.contains(&b) {
+                return Ok(());
+            }
+            for j in 0..3 {
+                let (u, v, w) = (t[j], t[(j + 1) % 3], t[(j + 2) % 3]);
+                if !schneidet(xy[a], xy[b], xy[u], xy[v]) {
+                    continue;
+                }
+                if let Some((k, z)) = offen.remove(&(v, u)) {
+                    if schneidet(xy[u], xy[v], xy[w], xy[z]) {
+                        let neu = schneidet(xy[a], xy[b], xy[w], xy[z]);
+                        kandidaten.push((
+                            neu,
+                            *zuletzt.get(&(u.min(v), u.max(v))).unwrap_or(&0),
+                            i,
+                            k,
+                            u,
+                            v,
+                            w,
+                            z,
+                        ));
+                    }
+                } else {
+                    offen.insert((u, v), (i, w));
+                }
+            }
+        }
+        let Some((_, _, i, k, u, v, w, z)) = kandidaten.into_iter().min() else {
+            break;
+        };
+        tris[i] = [w, u, z];
+        tris[k] = [w, z, v];
+        zuletzt.insert((w.min(z), w.max(z)), schritt);
+    }
+    Err("Schnittkante nicht konform vernetzbar · Lage und Abstände prüfen".into())
+}
 /// Koinzidente Teilflächen würden sowohl Last als auch Steifigkeit verdoppeln.
 pub fn ueberlappung(a: &Rand, b: &Rand) -> bool {
     if norm(kreuz(a.achsen[2], b.achsen[2])) > EPS {
@@ -195,7 +240,7 @@ pub struct Rand {
     pub netto: f64,
 }
 impl Rand {
-    pub fn neu(ringe: &[Vec<Punkt>], anker: &[Punkt]) -> R<Self> {
+    pub fn neu(ringe: &[Vec<Punkt>], anker: &[Punkt], linien: &[[Punkt; 2]]) -> R<Self> {
         let rand = &ringe[0];
         let o = rand[0];
         let x = minus(rand[1], o);
@@ -280,6 +325,21 @@ impl Rand {
         // Earcut darf kollineare Randpunkte entfernen. Auch diese wieder einfügen.
         for i in 0..xy.len() {
             teilen(&mut dreiecke, &xy, i);
+        }
+        for &[a, b] in linien {
+            if abstand(a) > EPS || abstand(b) > EPS {
+                continue;
+            }
+            let (a, b) = (proj(a), proj(b));
+            let mut ids: Vec<_> = (0..xy.len()).filter(|&i| auf(a, b, xy[i])).collect();
+            ids.sort_by(|&i, &j| dist(a, xy[i]).total_cmp(&dist(a, xy[j])));
+            for paar in ids.windows(2) {
+                let (i, j) = (paar[0], paar[1]);
+                let m = std::array::from_fn(|k| (xy[i][k] + xy[j][k]) / 2.);
+                if drin(&umrisse[0], m) && !umrisse.iter().skip(1).any(|r| drin(r, m)) {
+                    erzwingen(&mut dreiecke, &xy, i, j)?;
+                }
+            }
         }
         let mut sum = 0.;
         for t in &dreiecke {

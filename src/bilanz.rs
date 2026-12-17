@@ -22,6 +22,8 @@ pub enum Rolle {
 #[serde(default, deny_unknown_fields)]
 pub struct Quelle {
     pub linie: Option<[Punkt; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bogen: Option<crate::kurve::Bogen>,
     pub bereich: Option<[f64; 2]>,
     pub kontur: Vec<Punkt>,
     pub aussparungen: Vec<Vec<Punkt>>,
@@ -99,6 +101,9 @@ struct Auftrag {
 }
 impl Quelle {
     pub fn meter(mut self, f: f64) -> Self {
+        if let Some(b) = &mut self.bogen {
+            b.kontrolle = b.kontrolle.map(|x| x * f);
+        }
         for v in self
             .linie
             .iter_mut()

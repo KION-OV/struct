@@ -56,6 +56,8 @@ pub struct Netz {
     pub punkte: Vec<Punkt>,
     pub staebe: Vec<Achse>,
     pub schalen: Vec<Feld>,
+    pub segmentbasis: std::collections::BTreeMap<usize, [Punkt; 3]>,
+    pub segmentlast: HashMap<usize, Vec<Punkt>>,
     pub rahmen: HashMap<String, [Punkt; 3]>,
     pub lager: BTreeSet<usize>,
     pub lasten: Vec<(usize, usize, f64, usize)>,
@@ -68,6 +70,28 @@ pub struct Netz {
     index: HashMap<[i64; 3], usize>,
 }
 impl Netz {
+    pub fn basis(&self, i: usize, id: &str) -> Option<&[Punkt; 3]> {
+        self.segmentbasis.get(&i).or_else(|| self.rahmen.get(id))
+    }
+    pub fn bezug(&self, i: usize) -> String {
+        let ids: BTreeSet<_> = self
+            .staebe
+            .iter()
+            .filter(|(a, b, ..)| *a == i || *b == i)
+            .map(|t| t.4.as_str())
+            .chain(
+                self.schalen
+                    .iter()
+                    .filter(|(q, ..)| q.contains(&i))
+                    .map(|t| t.2.as_str()),
+            )
+            .collect();
+        format!(
+            "K{i} bei {:.5?} m · {}",
+            self.punkte[i],
+            ids.into_iter().collect::<Vec<_>>().join(", ")
+        )
+    }
     pub fn knoten(&mut self, p: Punkt) -> usize {
         let key = p.map(|x| (x * 1e9).round() as i64);
         *self.index.entry(key).or_insert_with(|| {
@@ -241,6 +265,53 @@ mod tests {
 }
 
 impl Netz {
+    /// Breitensuche ab allen Lagern. Der Weg ist topologisch, keine Kraftaufteilung.
+    pub fn pfad(&self, id: &str) -> Vec<usize> {
+        let mut graph = vec![Vec::new(); self.punkte.len()];
+        let mut ziel = BTreeSet::new();
+        let mut kante = |a: usize, b: usize, k: &str| {
+            graph[a].push(b);
+            graph[b].push(a);
+            if id == k {
+                ziel.extend([a, b]);
+            }
+        };
+        for (a, b, _, _, k) in &self.staebe {
+            kante(*a, *b, k);
+        }
+        for (q, _, k) in &self.schalen {
+            for (&a, &b) in q.iter().zip(q.iter().cycle().skip(1)) {
+                kante(a, b, k);
+            }
+        }
+        let mut queue = std::collections::VecDeque::new();
+        let mut parent = vec![None; graph.len()];
+        for &i in &self.lager {
+            queue.push_back(i);
+            parent[i] = Some(i)
+        }
+        while let Some(i) = queue.pop_front() {
+            if ziel.contains(&i) {
+                let mut weg = vec![i];
+                let mut k = i;
+                while let Some(j) = parent[k] {
+                    if j == k {
+                        break;
+                    }
+                    weg.push(j);
+                    k = j;
+                }
+                return weg;
+            }
+            for &j in &graph[i] {
+                if parent[j].is_none() {
+                    parent[j] = Some(i);
+                    queue.push_back(j);
+                }
+            }
+        }
+        vec![]
+    }
     pub fn pruefen(&self) -> Result<(), String> {
         let mut graph = vec![Vec::new(); self.punkte.len()];
         let mut kante = |a: usize, b: usize| {
@@ -253,14 +324,13 @@ impl Netz {
             }
             kante(*a, *b);
         }
-        for (q, t, id) in &self.schalen {
+        for (index, (q, t, id)) in self.schalen.iter().enumerate() {
             if let &[i, j, k] = q.as_slice() {
                 let [a, b, c] = [i, j, k].map(|r| self.punkte[r]);
                 let n = super::kreuz(abzug(b, a), abzug(c, a));
                 if *t <= 0.
                     || self
-                        .rahmen
-                        .get(id)
+                        .basis(index, id)
                         .is_none_or(|achsen| crate::polygon::dot(n, achsen[2]) <= 1e-10)
                 {
                     return Err(format!("{id} · ungültiges Dreieck bei {i}"));
@@ -311,7 +381,9 @@ impl Netz {
                 let dist = norm(abzug(*p, *q));
                 if dist <= 0.01200001 {
                     return Err(format!(
-                        "Knoten {j} und {i} · Abstand {:.2} mm. Kopplung ungeklärt.",
+                        "{} und {} · Abstand {:.2} mm. Kopplung ungeklärt.",
+                        self.bezug(j),
+                        self.bezug(i),
                         dist * 1000.
                     ));
                 }

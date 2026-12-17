@@ -2,7 +2,7 @@
 
 **Tragwerksplanung und FEM** · Entwicklungsstand 0.1.0
 
-Erstelle ein Tragwerk oder öffne eine PLAN-Datei. Prüfe Stäbe, ebene Polygonschalen mit Öffnungen, Lager und Lasten gemeinsam, rechne das Gebäude und untersuche einzelne Bauteile im globalen Ergebnis. Der [Fachstand](docs/Fachstand.md) erklärt die Eingaben, Einheiten und Rechengrenzen.
+Erstelle ein Tragwerk oder öffne eine PLAN-Datei. Prüfe Stäbe, Polygonschalen, segmentierte Bögen und Wandflächen mit Öffnungen, Lager und Lasten gemeinsam, rechne das Gebäude und untersuche einzelne Bauteile im globalen Ergebnis. Der [Fachstand](docs/Fachstand.md) erklärt die Eingaben, Einheiten und Rechengrenzen.
 
 [Arbeitsablauf](#ausprobieren) · [Produktziel](docs/Produkt.md) · [Websitetext](docs/Website.md) · [Arbeitspakete](docs/Arbeitspakete.md) · [Design](docs/Design.md) · [PLAN und Astra](docs/Anbindung.md)
 

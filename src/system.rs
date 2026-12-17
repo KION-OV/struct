@@ -26,6 +26,8 @@ pub struct System {
     pub kombinationen: Vec<Kombination>,
     pub teilung: usize,
     pub annahmen: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aenderungen: Vec<String>,
     pub hoehen: BTreeMap<String, f64>,
     pub pruefer: String,
     pub bestaetigt: String,
@@ -39,6 +41,8 @@ pub struct Körper {
     pub ersatz: String,
     pub flaeche: bool,
     pub punkte: Option<[Punkt; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bogen: Option<crate::kurve::Bogen>,
     pub loecher: Vec<[Punkt; 2]>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub kontur: Vec<Punkt>,
@@ -102,7 +106,12 @@ impl Körper {
         let a = *self.kontur.first()?;
         Some([a, *self.kontur.get(1)?])
     }
-    fn eckpunkte(&self) -> Vec<Punkt> {
+    pub(crate) fn eckpunkte(&self) -> Vec<Punkt> {
+        if let Some(b) = &self.bogen {
+            if let Ok(teile) = b.zerlegen(self) {
+                return teile.iter().flat_map(Körper::eckpunkte).collect();
+            }
+        }
         if self.flaeche {
             crate::polygon::ringe(self)
                 .ok()
@@ -132,8 +141,10 @@ impl System {
                 geschoss: p.ebenen[t.geschoss].clone(),
                 rolle: q.rolle,
                 flaeche: matches!(t.art.as_str(), "Decke" | "Wand" | "Gründung" | "Kern")
-                    || !q.kontur.is_empty(),
+                    || !q.kontur.is_empty()
+                    || t.art == "Dach" && q.linie.is_none(),
                 punkte: q.linie,
+                bogen: q.bogen.clone(),
                 versatz: q.exzentrizitaet_m,
                 b: t.dicke,
                 h: t.hoehe,
@@ -148,13 +159,16 @@ impl System {
             if !q.kontur.is_empty() {
                 k.kontur = q.kontur.clone();
                 k.punkte = None;
-            } else if let Some([a, b]) = q.bereich {
-                let (z0, z1) = if t.art == "Wand" {
+            } else if let Some([a, b]) = q.bereich.filter(|_| q.linie.is_none()) {
+                let (z0, z1) = if matches!(t.art.as_str(), "Wand" | "Stütze") {
                     (a, b)
                 } else {
                     ((a + b) / 2., (a + b) / 2.)
                 };
                 k.punkte = Some([[t.a.x, t.a.y, z0], [t.b.x, t.b.y, z1]]);
+                if t.art == "Stütze" {
+                    k.h = 0.;
+                }
             }
             k.aussparungen = q.aussparungen.clone();
             if q.anschluss.as_deref() == Some("starr") {
@@ -200,7 +214,7 @@ impl System {
                             k.grund = "Zeichenhilfe ohne eigenen Lastabtrag".into()
                         }
                         "Stütze" | "Träger" | "Dachstab" | "Wand" | "Decke" | "Gründung"
-                        | "Kern" => {
+                        | "Kern" | "Dach" => {
                             k.rolle = Rolle::Tragend;
                             k.grund = format!(
                                 "{} · mögliche Tragfunktion. Alternative als nichttragend prüfen.",
@@ -208,6 +222,22 @@ impl System {
                             )
                         }
                         _ => {}
+                    }
+                }
+                if k.punkte.is_none()
+                    && k.kontur.is_empty()
+                    && !k.flaeche
+                    && matches!(t.art.as_str(), "Stütze" | "Träger" | "Dachstab")
+                {
+                    if let Some(&z) = self.hoehen.get(&k.geschoss) {
+                        if t.art == "Stütze" && t.hoehe > 0. {
+                            k.punkte = Some([[t.a.x, t.a.y, z], [t.a.x, t.a.y, z + t.hoehe]]);
+                            k.h = 0.;
+                            k.grund.push_str(" Senkrechte Achse ab Geschossunterkante vorgeschlagen. Zweites Querschnittsmaß angeben.");
+                        } else if t.laenge() > 1e-6 && t.art == "Träger" {
+                            k.punkte = Some([[t.a.x, t.a.y, z], [t.b.x, t.b.y, z]]);
+                            k.grund.push_str(" Waagrechte Achse auf Geschosskote vorgeschlagen. Höhenversatz prüfen.");
+                        }
                     }
                 }
                 if t.art == "Wand"
@@ -222,7 +252,9 @@ impl System {
                         ]);
                         k.punkte = None;
                         k.loecher.clear();
-                        k.offen = t.fach.annahmen.join(" · ");
+                        if !k.offen.contains("Geänderte Quelle") {
+                            k.offen = t.fach.annahmen.join(" · ");
+                        }
                         for o in p
                             .teile
                             .iter()
@@ -306,7 +338,7 @@ impl System {
     pub fn stand(&self, p: &Plan) -> String {
         let mut s = self.clone();
         s.bestaetigt.clear();
-        hash(&(&p.bezug, s))
+        hash(&("struct-linear-3", &p.bezug, s))
     }
     pub fn faelle(&self) -> Vec<String> {
         self.lasten
@@ -317,6 +349,17 @@ impl System {
             .collect()
     }
     pub fn netz(&self, p: &Plan) -> R<Netz> {
+        if self
+            .teile
+            .iter()
+            .any(|t| t.bogen.is_some() && t.rolle == Rolle::Tragend)
+        {
+            crate::kurve::netz(self, p)
+        } else {
+            self.linear(p)
+        }
+    }
+    pub(crate) fn linear(&self, p: &Plan) -> R<Netz> {
         if self.teile.len() > 25000 || self.lasten.len() > 4096 || self.lager.len() > 6000 {
             return Err("Modell überschreitet die Kapazität des lokalen Solvers.".into());
         }
@@ -370,31 +413,14 @@ impl System {
         if m.faelle.len() > 32 {
             return Err("Höchstens 32 Lastfälle einschließlich Kombinationen".into());
         }
-        let raum = self.teile.iter().any(|t| {
-            t.rolle == Rolle::Tragend
-                && t.flaeche
-                && (!t.kontur.is_empty()
-                    || !t.aussparungen.is_empty()
-                    || t.punkte.is_some_and(|[a, b]| (0..3).all(|i| a[i] != b[i])))
-        });
         let mut anker = Vec::new();
         let mut ringe = BTreeMap::new();
-        let mut raster: [Vec<f64>; 3] = Default::default();
-        let mut add = |q: Punkt| {
-            if raum {
-                anker.push(q);
-                return;
-            }
-            for i in 0..3 {
-                raster[i].push(q[i]);
-            }
-        };
         for l in &self.lager {
-            add(l.ort)
+            anker.push(l.ort)
         }
         for l in &self.lasten {
             if let Some(o) = l.punkt {
-                add(o)
+                anker.push(o)
             }
         }
         let mut aktiv = vec![];
@@ -431,45 +457,24 @@ impl System {
             if !t.flaeche && (!t.kontur.is_empty() || !t.aussparungen.is_empty()) {
                 return Err(format!("{} · Flächenränder an Stabachse", t.id));
             }
-            if raum && t.flaeche {
+            if t.flaeche {
                 let r = crate::polygon::ringe(t).map_err(|e| format!("{} · {e}", t.id))?;
-                for &q in r.iter().flatten() {
-                    add(q)
-                }
+                anker.extend(r.iter().flatten().copied());
                 ringe.insert(&t.id, r);
-            }
-            add(a);
-            add(b);
-            for l in &t.loecher {
-                for q in l {
-                    add(plus(*q, e));
-                }
+            } else {
+                anker.extend([a, b]);
             }
             aktiv.push((t, a, b));
         }
         if aktiv.is_empty() {
             return Err("Keine tragenden Körper".into());
         }
-        for v in &mut raster {
-            v.sort_by(f64::total_cmp);
-            v.dedup_by(|a, b| (*a - *b).abs() < 1e-8);
-            if v.len() > 6001 {
-                return Err("Zu viele Rasterebenen".into());
-            }
-            let grob = v.clone();
-            for ab in grob.windows(2) {
-                for j in 1..self.teilung {
-                    v.push(ab[0] + (ab[1] - ab[0]) * j as f64 / self.teilung as f64)
-                }
-            }
-            v.sort_by(f64::total_cmp);
-        }
         let mut anteile: BTreeMap<String, BTreeMap<usize, f64>> = BTreeMap::new();
         let mut achsen = BTreeMap::new();
         let mut belegt = BTreeSet::new();
         let mut flaechen = vec![];
         let mut anschluesse = vec![];
-        if raum {
+        {
             for (id, r) in &ringe {
                 for rand in r {
                     for (&a, &b) in rand.iter().zip(rand.iter().cycle().skip(1)) {
@@ -483,11 +488,12 @@ impl System {
                 }
             }
         }
+        let linien = crate::schnitt::sammeln(&ringe, &anschluesse, &mut anker)?;
         for (t, a, b) in aktiv {
             let weights = anteile.entry(t.id.clone()).or_default();
             let d = minus(b, a);
-            if t.flaeche && raum {
-                let rand = crate::polygon::Rand::neu(&ringe[&t.id], &anker)
+            if t.flaeche {
+                let rand = crate::polygon::Rand::neu(&ringe[&t.id], &anker, &linien)
                     .map_err(|e| format!("{} · {e}", t.id))?;
                 for (id, alt) in &flaechen {
                     if crate::polygon::ueberlappung(alt, &rand) {
@@ -503,84 +509,6 @@ impl System {
                 rand.einbauen(&mut m, t, self.teilung, weights, &mut belegt)
                     .map_err(|e| format!("{} · {e}", t.id))?;
                 flaechen.push((&t.id, rand));
-            } else if t.flaeche {
-                let [u, v, w] = if d[2] == 0. {
-                    [0, 1, 2]
-                } else if d[1] == 0. {
-                    [0, 2, 1]
-                } else if d[0] == 0. {
-                    [1, 2, 0]
-                } else {
-                    return Err(format!("{} · nur XY-, XZ- oder YZ-Rechtecke", t.id));
-                };
-                if d[u] == 0. || d[v] == 0. {
-                    return Err(format!("{} · Fläche ohne Breite", t.id));
-                }
-                let ort = |x: f64, y: f64| {
-                    let mut q = a;
-                    q[u] = x;
-                    q[v] = y;
-                    q
-                };
-                let x = minus(ort(a[u] + 1., a[v]), a);
-                let y = minus(ort(a[u], a[v] + 1.), a);
-                achsen.insert(&t.id, [x, y, kreuz(x, y)]);
-                let mut innen = vec![];
-                for loch in &t.loecher {
-                    let [l, r] = loch.map(|q| plus(q, t.versatz.unwrap()));
-                    if l[w] != a[w]
-                        || r[w] != a[w]
-                        || [u, v].iter().any(|&i| {
-                            l[i] == r[i]
-                                || l[i].min(r[i]) < a[i].min(b[i])
-                                || l[i].max(r[i]) > a[i].max(b[i])
-                        })
-                    {
-                        return Err(format!("{} · Öffnungsrand außerhalb der Fläche", t.id));
-                    }
-                    innen.push((l, r));
-                }
-                let bereich = |i: usize| {
-                    raster[i]
-                        .iter()
-                        .copied()
-                        .filter(|z| *z >= a[i].min(b[i]) - 1e-9 && *z <= a[i].max(b[i]) + 1e-9)
-                        .collect::<Vec<_>>()
-                };
-                let xs = bereich(u);
-                let ys = bereich(v);
-                if xs.len() * ys.len() > 30000 {
-                    return Err(format!("{} · Raster zu groß", t.id));
-                }
-                for xx in xs.windows(2) {
-                    for yy in ys.windows(2) {
-                        let [x, r] = [xx[0], xx[1]];
-                        let [y, s] = [yy[0], yy[1]];
-                        let c = ort((x + r) / 2., (y + s) / 2.);
-                        if innen.iter().any(|(l, h)| {
-                            [u, v]
-                                .iter()
-                                .all(|&i| c[i] > l[i].min(h[i]) && c[i] < l[i].max(h[i]))
-                        }) {
-                            continue;
-                        }
-                        let ratio = (r - x) / (s - y);
-                        if !(0.05..=20.).contains(&ratio) {
-                            return Err(format!(
-                                "{} · Seitenverhältnis {:.2} am Punkt {c:?}",
-                                t.id, ratio
-                            ));
-                        }
-                        let q = [ort(x, y), ort(r, y), ort(r, s), ort(x, s)].map(|z| m.knoten(z));
-                        if !belegt.insert(q) {
-                            return Err(format!("{} · doppelte Schale", t.id));
-                        }
-                        for k in q {
-                            *weights.entry(k).or_default() += (r - x) * (s - y) / 4.;
-                        }
-                        m.schalen.push((q.to_vec(), t.b, t.id.clone()));
-                    }
-                }
             } else {
                 if !t.loecher.is_empty() {
                     return Err(format!(
@@ -602,17 +530,7 @@ impl System {
                 ));
                 achsen.insert(&t.id, [x, kreuz(z, x), z]);
                 let mut schnitt = vec![0., 1.];
-                for j in 0..3 {
-                    if d[j] != 0. {
-                        schnitt.extend(
-                            raster[j]
-                                .iter()
-                                .map(|k| (k - a[j]) / d[j])
-                                .filter(|r| *r > 0. && *r < 1.),
-                        );
-                    }
-                }
-                if raum {
+                {
                     schnitt.extend(
                         anker
                             .iter()
@@ -758,55 +676,61 @@ impl System {
         use crate::plan::{Bauteil, Pt};
         let mut ansicht = Plan::lokaler_stand(p.bezug.clone());
         ansicht.ebenen.clear();
-        for t in &self.teile {
-            let Some([a, b]) = t.grenzen() else { continue };
-            let name = if t.geschoss.is_empty() {
-                "Ohne Ebene"
-            } else {
-                t.geschoss.as_str()
-            };
-            let geschoss = ansicht
-                .ebenen
-                .iter()
-                .position(|v| v == name)
-                .unwrap_or_else(|| {
-                    ansicht.ebenen.push(name.into());
-                    ansicht.ebenen.len() - 1
-                });
-            let v = t.versatz.unwrap_or_default();
-            let xy = |x: Punkt| Pt {
-                x: x[0] + v[0],
-                y: x[1] + v[1],
-            };
-            ansicht.teile.push(Bauteil {
-                token: t.id.clone(),
-                fach: if t.flaeche {
-                    let mut fach = crate::bilanz::Quelle::default();
-                    if let Ok(mut r) = crate::polygon::ringe(t) {
-                        fach.kontur = r.remove(0);
-                        fach.aussparungen = r;
-                    }
-                    fach
+        for quelle in &self.teile {
+            let abschnitte = quelle.bogen.as_ref().and_then(|b| b.zerlegen(quelle).ok());
+            for t in abschnitte
+                .as_deref()
+                .unwrap_or(std::slice::from_ref(quelle))
+            {
+                let Some([a, b]) = t.grenzen() else { continue };
+                let name = if t.geschoss.is_empty() {
+                    "Ohne Ebene"
                 } else {
-                    Default::default()
-                },
-                art: if t.flaeche {
-                    if a[2] == b[2] && t.kontur.iter().all(|p| p[2] == a[2]) {
-                        "Decke"
+                    t.geschoss.as_str()
+                };
+                let geschoss = ansicht
+                    .ebenen
+                    .iter()
+                    .position(|v| v == name)
+                    .unwrap_or_else(|| {
+                        ansicht.ebenen.push(name.into());
+                        ansicht.ebenen.len() - 1
+                    });
+                let v = t.versatz.unwrap_or_default();
+                let xy = |x: Punkt| Pt {
+                    x: x[0] + v[0],
+                    y: x[1] + v[1],
+                };
+                ansicht.teile.push(Bauteil {
+                    token: quelle.id.clone(),
+                    fach: if t.flaeche {
+                        let mut fach = crate::bilanz::Quelle::default();
+                        if let Ok(mut r) = crate::polygon::ringe(t) {
+                            fach.kontur = r.remove(0);
+                            fach.aussparungen = r;
+                        }
+                        fach
                     } else {
-                        "Wand"
+                        Default::default()
+                    },
+                    art: if t.flaeche {
+                        if a[2] == b[2] && t.kontur.iter().all(|p| p[2] == a[2]) {
+                            "Decke"
+                        } else {
+                            "Wand"
+                        }
+                    } else {
+                        "Träger"
                     }
-                } else {
-                    "Träger"
-                }
-                .into(),
-                geschoss,
-                a: xy(a),
-                b: xy(b),
-                dicke: t.b,
-                hoehe: t.h,
-                bezug: None,
-            });
+                    .into(),
+                    geschoss,
+                    a: xy(a),
+                    b: xy(b),
+                    dicke: t.b,
+                    hoehe: t.h,
+                    bezug: None,
+                });
+            }
         }
         if ansicht.ebenen.is_empty() {
             ansicht.ebenen.push("Ohne Ebene".into());
@@ -819,13 +743,68 @@ impl System {
         s.teilung = self.teilung;
         s.hoehen = self.hoehen.clone();
         s.lager = self.lager.clone();
-        s.lasten = self.lasten.clone();
+        let vorher = Self::quelle(alt);
+        let neu_last = std::mem::take(&mut s.lasten);
+        let mut lokal = self.lasten.clone();
+        let bisher = vorher.lasten;
+        // Nur unveränderte PLAN-Lastgruppen vollständig ersetzen.
+        for t in &neu.teile {
+            let id = &t.token;
+            let gruppe = |v: &Vec<Last>| {
+                v.iter()
+                    .filter(|l| &l.id == id)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            let altlast = gruppe(&bisher);
+            let planlast = gruppe(&neu_last);
+            let eigene = gruppe(&lokal);
+            if altlast != planlast {
+                s.aenderungen
+                    .push(format!("{id} · Lasten aus PLAN {altlast:?} → {planlast:?}"));
+                if eigene == altlast {
+                    lokal.retain(|l| &l.id != id);
+                    lokal.extend(planlast);
+                } else {
+                    s.aenderungen.push(format!(
+                        "{id} · Eigene Lasten beibehalten, mit neuer Quelle abgleichen."
+                    ));
+                }
+            }
+        }
+        s.lasten = lokal;
+        s.aenderungen.insert(
+            0,
+            format!(
+                "{} → {} · {}",
+                alt.bezug.revision,
+                neu.bezug.revision,
+                crate::bilanz::vergleich(alt, neu)
+            ),
+        );
+        for t in &neu.teile {
+            if alt.index(&t.token).is_none() {
+                s.aenderungen.push(format!("{} · neu", t.token));
+            }
+        }
         s.kombinationen = self.kombinationen.clone();
         s.annahmen = self.annahmen.clone();
         for k in &self.teile {
             match (alt.index(&k.id), neu.index(&k.id)) {
                 (Some(i), Some(j)) if alt.teile[i] == neu.teile[j] => s.teile[j] = k.clone(),
                 (Some(_), Some(j)) => {
+                    let altteil = &alt.teile[alt.index(&k.id).unwrap()];
+                    let neuteil = &neu.teile[j];
+                    let a = serde_json::to_value(altteil).unwrap();
+                    let b = serde_json::to_value(neuteil).unwrap();
+                    for feld in [
+                        "a", "b", "dicke", "hoehe", "bezug", "geschoss", "art", "fach",
+                    ] {
+                        if a[feld] != b[feld] {
+                            s.aenderungen
+                                .push(format!("{} · {feld} {} → {}", k.id, a[feld], b[feld]));
+                        }
+                    }
                     if k.gesperrt {
                         s.teile[j] = k.clone();
                     }
@@ -835,7 +814,9 @@ impl System {
                 }
                 (None, None) => s.teile.push(k.clone()),
                 (None, Some(j)) => s.teile[j].offen.push_str(" Kennung vorher lokal vergeben."),
-                _ => {}
+                (Some(_), None) => s
+                    .aenderungen
+                    .push(format!("{} · entfernt. Lager und Lastpfade prüfen.", k.id)),
             }
         }
         s
@@ -962,13 +943,116 @@ mod tests {
             } else {
                 referenz = Some(f.u.clone());
             }
-            let rand = crate::polygon::Rand::neu(&crate::polygon::ringe(&s.teile[0]).unwrap(), &[])
-                .unwrap();
+            let rand =
+                crate::polygon::Rand::neu(&crate::polygon::ringe(&s.teile[0]).unwrap(), &[], &[])
+                    .unwrap();
             assert!(rand.ungeteilt(ort([0., 0.5, 3.]), ort([6., 0.5, 3.])));
             assert!(crate::polygon::ueberlappung(&rand, &rand));
             s.teile[0].kontur[2][2] += 0.3;
             assert!(s.netz(&p).is_err());
         }
+    }
+    #[test]
+    fn durchdringung_und_kurven() {
+        let p = Plan::neu();
+        let mut s = System::quelle(&p);
+        let mut d = teil("D", [0., 0., 3.], [6., 4., 3.], true);
+        d.loecher.push([[2., 1., 3.], [4., 3., 3.]]);
+        s.teile.push(d);
+        s.teile.push(teil("W", [-1., 2., 0.], [7., 2., 4.], true));
+        s.teile.push(teil("S", [1., 1., 0.], [1., 1., 5.], false));
+        let mut b = teil("B", [0., 1., 4.], [2., 1., 4.], false);
+        b.gelenke = Some([false, true]);
+        s.teile.push(b);
+        s.lager.push(Lager {
+            ort: [-1., 2., 0.],
+            fix: [true; 6],
+            ..Default::default()
+        });
+        s.lager.push(Lager {
+            ort: [7., 2., 0.],
+            fix: [true; 6],
+            ..Default::default()
+        });
+        s.lasten.push(Last {
+            fall: "Q".into(),
+            id: "D".into(),
+            v: [0., 0., -3.],
+            ..Default::default()
+        });
+        let m = s.netz(&p).unwrap();
+        let knoten = |id: &str| {
+            m.schalen
+                .iter()
+                .filter(|q| q.2 == id)
+                .flat_map(|q| q.0.iter().copied())
+                .collect::<BTreeSet<_>>()
+        };
+        let w = knoten("W");
+        let d = knoten("D");
+        let mut x = w
+            .intersection(&d)
+            .map(|&i| m.punkte[i][0])
+            .collect::<Vec<_>>();
+        x.sort_by(f64::total_cmp);
+        assert_eq!(x, [0., 1., 2., 4., 5., 6.]);
+        assert!(d.iter().any(|&i| m.punkte[i] == [1., 1., 3.]));
+        assert!(
+            m.staebe
+                .iter()
+                .filter(|b| b.4 == "B" || b.4 == "S")
+                .filter(|b| [b.0, b.1].iter().any(|&i| m.punkte[i] == [1., 1., 4.]))
+                .count()
+                == 4
+        );
+        assert_eq!(m.frei.values().filter(|g| g[1]).count(), 1);
+        // Die Stütze ist zunächst nur an einem ebenen Schalenknoten gehalten.
+        // Der Querträger kann sich um die Stützenachse drehen.
+        let fehler = fem::rechnen(&m, false).err().unwrap();
+        assert!(fehler.contains("instabil") && fehler.contains("bei ["));
+        s.lager.push(Lager {
+            ort: [1., 1., 0.],
+            fix: [true; 6],
+            ..Default::default()
+        });
+        let m = s.netz(&p).unwrap();
+        assert!((fem::rechnen(&m, false).unwrap().faelle[0].reaktion[2] - 60.).abs() < 1e-5);
+        let mut s = System::quelle(&p);
+        let mut w = teil("M", [0.; 3], [4., 0., 3.], true);
+        w.kontur = crate::polygon::rechteck(w.punkte.take().unwrap());
+        w.loecher.push([[1., 0., 1.], [3., 0., 2.]]);
+        w.bogen = Some(crate::kurve::Bogen {
+            kontrolle: [2., 1., 0.],
+            segmente: 4,
+            mantel: true,
+        });
+        let (q, delta) = w.bogen.as_ref().unwrap().punkte(&w).unwrap();
+        assert!((delta - 0.03125).abs() < 1e-9);
+        let last: f64 = q
+            .windows(2)
+            .enumerate()
+            .map(|(i, p)| norm(minus(p[1], p[0])) * if i == 0 || i == 3 { 3. } else { 2. })
+            .sum();
+        s.teile.push(w);
+        s.lager.push(Lager {
+            ort: [0.; 3],
+            fix: [true; 6],
+            ..Default::default()
+        });
+        s.lager.push(Lager {
+            ort: [4., 0., 0.],
+            fix: [true; 6],
+            ..Default::default()
+        });
+        s.lasten.push(Last {
+            fall: "Q".into(),
+            id: "M".into(),
+            v: [0., 0., -1.],
+            ..Default::default()
+        });
+        let m = s.netz(&p).unwrap();
+        assert!(m.schalen.iter().all(|q| q.2 == "M"));
+        assert!((fem::rechnen(&m, false).unwrap().faelle[0].reaktion[2] - last).abs() < 1e-5);
     }
     #[test]
     fn gebaeude_und_datei() {

@@ -176,7 +176,11 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
             *h,
             material(id)?,
             m.frei.get(&i).copied().unwrap_or_default(),
-            m.linien.get(id).map(Vec::as_slice).unwrap_or_default(),
+            m.segmentlast
+                .get(&i)
+                .or_else(|| m.linien.get(id))
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
         );
         let nr: Vec<usize> = [*a, *b]
             .into_iter()
@@ -201,9 +205,9 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
         gekoppelt[*a] = true;
         gekoppelt[*b] = true;
     }
-    for (q, t, id) in &m.schalen {
+    for (index, (q, t, id)) in m.schalen.iter().enumerate() {
         if let &[a, b, c] = q.as_slice() {
-            let basis = m.rahmen[id];
+            let basis = *m.basis(index, id).ok_or("Flächenachsen fehlen")?;
             for &i in q {
                 if let Some(n) = normal[i] {
                     if norm(kreuz(n, basis[2])) > 1e-8 {
@@ -365,7 +369,18 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
             .and_then(|s| s.parse::<usize>().ok())
             .and_then(|j| ids.get(j - 1))
         {
-            format!("{e} Knoten {}, Freiheitsgrad {}.", i / 6, i % 6 + 1)
+            format!(
+                "{e} {} · {}. Lager, Gelenke und Verbindungen dieses Lastpfades prüfen.",
+                m.bezug(i / 6),
+                [
+                    "Translation X",
+                    "Translation Y",
+                    "Translation Z",
+                    "Drehung X",
+                    "Drehung Y",
+                    "Drehung Z"
+                ][i % 6]
+            )
         } else {
             e
         }
@@ -395,7 +410,7 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
             } else {
                 let (q, d, id) = &m.schalen[schalen.len()];
                 if let &[i, j, k] = q.as_slice() {
-                    let basis = m.rahmen[id];
+                    let basis = *m.basis(schalen.len(), id).ok_or("Flächenachsen fehlen")?;
                     mitte.push(super::dreieck::mitte(
                         [i, j, k].map(|r| m.punkte[r]),
                         basis,

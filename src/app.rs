@@ -275,8 +275,9 @@ impl App {
         } else {
             None
         };
+        self.platz
+            .wechsel(migration.as_ref().map(|_| self.plan.bezug.revision.clone()));
         self.plan = p;
-        self.platz.wechsel();
         self.stand = Stand::neu(&self.plan);
         if let Some(s) = migration {
             self.platz.migration(&self.stand.system, &self.plan, s);
@@ -360,7 +361,7 @@ impl App {
                         if let Some(p) = lokal {
                             self.neuer_stand(p)
                         }
-                        self.platz.wechsel();
+                        self.platz.wechsel(None);
                         self.stand = s.clone();
                         self.gesichert = s;
                         self.datei_bestaetigt = true;
