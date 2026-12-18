@@ -22,6 +22,7 @@ struct Ergebnis {
 }
 #[derive(Default)]
 pub struct Platz {
+    stuetzen: crate::druckglied::Sicht,
     schnitte: crate::stabschnitt::Anzeige,
     pub ebene: usize,
     pub meldung: String,
@@ -658,6 +659,9 @@ impl Platz {
     pub fn bauteile(&mut self) {
         self.seite = 0;
     }
+    pub fn stuetzen(&mut self) {
+        self.seite = 5;
+    }
     fn anfordern(&mut self, ctx: &Context, p: &Plan, stand: &Stand, wahl: Option<&str>) -> R<()> {
         p.aktuell()?;
         if self.frage.trim().is_empty() {
@@ -919,6 +923,7 @@ Fachlich prüfen. Keine Freigabe.",
                 "Lasten",
                 "Netz und Lauf",
                 "Ergebnis",
+                "Stützen",
             ]
             .iter()
             .enumerate()
@@ -1284,6 +1289,19 @@ Fachlich prüfen. Keine Freigabe.",
                 }
             }
         }
+        if self.seite == 5 {
+            let fem = self
+                .fertig
+                .as_ref()
+                .filter(|(k, _)| k == &key)
+                .map(|(_, e)| (&e.m, &e.l));
+            let alt = crate::system::hash(&stand.stuetzen);
+            self.stuetzen
+                .zeigen(ui, s, &mut stand.stuetzen, wahl, &key, fem);
+            if alt != crate::system::hash(&stand.stuetzen) {
+                self.geprueft = false;
+            }
+        }
         if self.seite == 4 {
             if let Some((_, e)) = self
                 .fertig
@@ -1578,7 +1596,14 @@ Fachlich prüfen. Keine Freigabe.",
                         )
                         .clicked()
                     {
-                        let data = bericht(s, p, e, stand.auftrag.as_ref(), self.geprueft);
+                        let data = bericht(
+                            s,
+                            p,
+                            e,
+                            stand.auftrag.as_ref(),
+                            self.geprueft,
+                            &stand.stuetzen,
+                        );
                         self.meldung = data
                             .and_then(|data| export(p, stand.auftrag.as_ref(), plan, data))
                             .and_then(|v| schreiben(&self.pfad, &v))
@@ -1640,7 +1665,14 @@ fn spitzen(e: &Ergebnis) -> std::collections::BTreeMap<(String, String), f64> {
     }
     werte
 }
-fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool) -> R<Value> {
+fn bericht(
+    s: &System,
+    p: &Plan,
+    e: &Ergebnis,
+    a: Option<&Value>,
+    geprueft: bool,
+    stuetzen: &crate::druckglied::Liste,
+) -> R<Value> {
     if let Some(req) = a {
         let b = &p.bezug;
         let model = req["modelId"]
@@ -1746,6 +1778,9 @@ fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool
             .collect::<std::collections::BTreeMap<_, _>>());
         data["designScope"]=json!("Einwirkungskombinationen. Geltung, Lastansätze, Widerstände, Stabilität und Gebrauchstauglichkeit gesondert prüfen.");
     }
+    if !stuetzen.is_empty() {
+        data["columnDesign"] = crate::druckglied::ausgabe(stuetzen, s, &s.stand(p), &e.m, &e.l);
+    }
     Ok(data)
 }
 fn export(p: &Plan, a: Option<&Value>, an_plan: bool, data: Value) -> R<Value> {
@@ -1772,7 +1807,14 @@ pub fn erneut(p: &Plan, stand: &Stand) -> R<Value> {
     let m = s.netz(p)?;
     let l = fem::rechnen(&m, false)?;
     p.aktuell()?;
-    bericht(s, p, &Ergebnis { m, l }, stand.auftrag.as_ref(), false)
+    bericht(
+        s,
+        p,
+        &Ergebnis { m, l },
+        stand.auftrag.as_ref(),
+        false,
+        &stand.stuetzen,
+    )
 }
 
 #[test]

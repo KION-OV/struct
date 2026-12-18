@@ -14,6 +14,8 @@ const LIMIT: u64 = 16 * 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Stand {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub stuetzen: crate::druckglied::Liste,
     #[serde(default)]
     pub system: crate::system::System,
     #[serde(default)]
@@ -51,6 +53,9 @@ pub fn lokal(path: &Path) -> Option<Plan> {
     (p.lokal() && p.bezug.digest == crate::system::hash(&p.bezug.projekt_id)).then_some(p)
 }
 fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
+    if s.stuetzen.len() > 4096 {
+        return Err("Zu viele Stützenzuordnungen.".into());
+    }
     if s.notiz.len() > 60_000 || s.vorschlag.as_ref().is_some_and(|s| s.len() > 60_000) {
         return Err("Der Text umfasst mehr als 60.000 Bytes.".into());
     }

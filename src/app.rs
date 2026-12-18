@@ -260,6 +260,9 @@ impl App {
     }
     pub fn wiederherstellen(&mut self, s: Stand) {
         self.platz.wechsel(None);
+        if s.stuetzen.len() == 1 && s.system.teile.len() == 1 {
+            self.platz.stuetzen();
+        }
         self.stand = s.clone();
         self.gesichert = s;
         self.datei_bestaetigt = true;
@@ -274,7 +277,11 @@ impl App {
             self.plan.aktiv = v.geschoss;
         }
         self.weg(Seite::Arbeit);
-        self.melden("Entwurf zum aktuellen PLAN-Stand geöffnet.", false)
+        if self.plan.lokal() {
+            self.melden("Lokalen Tragwerksentwurf geöffnet.", false)
+        } else {
+            self.melden("Entwurf zum aktuellen PLAN-Stand geöffnet.", false)
+        }
     }
     fn neuer_stand(&mut self, p: Plan) {
         let seite = if p.bezug.beispiel || p.lokal() {

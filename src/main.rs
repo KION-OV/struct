@@ -8,6 +8,7 @@ mod astra;
 mod auswertung;
 mod bilanz;
 mod design;
+mod druckglied;
 mod entwurf;
 mod fach;
 mod fem;
@@ -95,14 +96,9 @@ fn main() -> Result<(), String> {
         }
     }
     if laden.is_some()
-        && (pfad.is_none()
-            || beispiel
-            || pruefen
-            || netz.is_some()
-            || ausgabe.is_some()
-            || entwurf.is_some())
+        && (beispiel || pruefen || netz.is_some() || ausgabe.is_some() || entwurf.is_some())
     {
-        return Err("--entwurf benötigt die zugehörige .kplan und öffnet die Oberfläche.".into());
+        return Err("--entwurf öffnet den Fachentwurf zur Bearbeitung. Bitte getrennt von Rechen- und Prüfaufträgen starten.".into());
     }
     if let Some(path) = entwurf {
         if netz.is_some() || ausgabe.is_some() || pruefen || bild.is_some() || beispiel {
@@ -140,6 +136,9 @@ fn main() -> Result<(), String> {
     }
     let quelle = if let Some(datei) = pfad {
         plan::Plan::oeffnen(&datei, &AtomicBool::new(false))?
+    } else if let Some(path) = &laden {
+        entwurf::lokal(path)
+            .ok_or("Bitte die zugehörige .kplan mitgeben oder ein lokales Tragwerk öffnen.")?
     } else if beispiel || pruefen || netz.is_some() {
         plan::Plan::beispiel()
     } else {
