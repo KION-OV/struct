@@ -130,6 +130,40 @@ struct Modell<'a> {
 }
 
 impl Eingabe {
+    /// Übernimmt Werkstoff und Geometrie aus der bestätigten Stabbemessung.
+    pub(crate) fn blechwerte(
+        &self,
+        s: &System,
+        t: &Körper,
+        run: &str,
+    ) -> R<crate::blech::Grundlagen> {
+        let m = self.modell(s, t)?;
+        if self.manuell || self.bestaetigt != self.schluessel(run, &t.id) {
+            return Err("Für den Blechträger den Stahlstab mit den tatsächlichen STR-Kombinationen bestätigen.".into());
+        }
+        if !m.profil.form.i() {
+            return Err(
+                "Für den Blechträger ein gewalztes oder geschweißtes I/H-Profil wählen.".into(),
+            );
+        }
+        Ok(crate::blech::Grundlagen {
+            land: self.land.clone(),
+            region: self.region.clone(),
+            norm: self.norm.clone(),
+            stand: self.bestaetigt.clone(),
+            stahl: self.stahl.sorte.clone(),
+            nenn: self.stahl.nenn,
+            fy: self.stahl.fy_mpa,
+            fu: self.stahl.fu_mpa,
+            bis_mm: self.stahl.abgedeckt_bis_mm,
+            gamma0: self.national.gamma_m0,
+            gamma1: self.national.gamma_m1,
+            eta: self.national.eta_schub,
+            laenge_m: m.laenge,
+            geschweisst: m.profil.form == Form::Geschweisst,
+            profil: m.profil.brandwerte(t.b, t.h, self.stahl.fy_mpa)?,
+        })
+    }
     fn schluessel(&self, run: &str, stab: &str) -> String {
         let mut v = self.clone();
         v.bestaetigt.clear();

@@ -25,6 +25,10 @@ pub struct Platz {
     stuetzen: crate::druckglied::Sicht,
     stahlbau: crate::stahlbau::Sicht,
     holzbau: crate::holzbau::Sicht,
+    holzdetails: crate::holzdetails::Sicht,
+    betonwand: crate::betonwand::Sicht,
+    stabwerk: crate::stabwerk::Sicht,
+    blech: crate::blech::Sicht,
     erdbeben: crate::erdbeben::Sicht,
     knicklast: crate::knicklast::Sicht,
     gruendung: crate::gruendung::Sicht,
@@ -1127,6 +1131,8 @@ Fachlich prüfen. Keine Freigabe.",
                             Körper::default()
                         };
                         self.auswahl = s.teile.len();
+                        // Eine lokale Kopie erhält keine Verknüpfung zum Zeichenobjekt.
+                        t.planpunkt = None;
                         t.id = (1..)
                             .map(|i| format!("L-{i}"))
                             .find(|id| !s.teile.iter().any(|k| k.id == *id))
@@ -1159,6 +1165,7 @@ Fachlich prüfen. Keine Freigabe.",
                 }
                 let vorher = t.clone();
                 ui.push_id(self.auswahl, |ui| {
+                    crate::planpunkt::eingabe(ui, p, t);
                     bauteil(ui, t, quelle.is_some() || profilteil)
                 });
                 let mut vorher = vorher;
@@ -1428,15 +1435,27 @@ Fachlich prüfen. Keine Freigabe.",
                 () => {
                     crate::system::hash(&(
                         (&stand.erdbeben, &stand.gruendung, &stand.knicklast),
-                        (&stand.stuetzen, &stand.betonbrand, &stand.mauerwerk),
+                        (
+                            &stand.stuetzen,
+                            &stand.betonbrand,
+                            &stand.mauerwerk,
+                            &stand.betonwand,
+                            &stand.stabwerk,
+                        ),
                         (
                             &stand.stahlbau,
                             &stand.stahlbrand,
                             &stand.stahlanschluss,
                             &stand.verbund,
                             &stand.aluminium,
+                            &stand.blech,
                         ),
-                        (&stand.holzbau, &stand.holzbrand, &stand.holzanschluss),
+                        (
+                            &stand.holzbau,
+                            &stand.holzbrand,
+                            &stand.holzanschluss,
+                            &stand.holzdetails,
+                        ),
                     ))
                 };
             }
@@ -1526,6 +1545,21 @@ Fachlich prüfen. Keine Freigabe.",
                 18 => self
                     .knicklast
                     .zeigen(ui, s, &mut stand.knicklast, &key, fem),
+                19 => self
+                    .betonwand
+                    .zeigen(ui, s, &mut stand.betonwand, &key, fem),
+                20 => self.holzdetails.zeigen(
+                    ui,
+                    s,
+                    &mut stand.holzdetails,
+                    &stand.holzbau,
+                    &key,
+                    fem,
+                ),
+                21 => self.stabwerk.zeigen(ui, s, &mut stand.stabwerk, &key, fem),
+                22 => self
+                    .blech
+                    .zeigen(ui, s, &mut stand.blech, &stand.stahlbau, &key, fem),
                 _ => unreachable!(),
             }
             if alt != fachstand!() {
@@ -2094,13 +2128,30 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
     if let Some(v) = &stand.knicklast {
         data["elasticBuckling"] = crate::knicklast::ausgabe(v, s, &run, &e.m, &e.l);
     }
+    if let Some(v) = &stand.betonwand {
+        data["concreteWallDesign"] = crate::betonwand::ausgabe(v, s, &run, &e.m, &e.l);
+    }
+    if let Some(v) = &stand.stabwerk {
+        data["strutTieDesign"] = crate::stabwerk::ausgabe(v, s, &run, &e.m, &e.l);
+    }
+    if let Some(v) = &stand.blech {
+        data["plateGirderDesign"] = crate::blech::ausgabe(v, stahlbau, s, &run, &e.m, &e.l);
+    }
+    if let Some(v) = &stand.holzdetails {
+        data["timberDetails"] = crate::holzdetails::ausgabe(v, holzbau, s, &run, &e.m, &e.l);
+    }
     if let Some(v) = &stand.gruendung {
         data["foundationDesign"] = crate::gruendung::ausgabe(v, s, &run, &e.m, &e.l);
     }
     if !stuetzen.is_empty() {
         data["columnDesign"] = crate::druckglied::ausgabe(stuetzen, s, &run, &e.m, &e.l);
+        crate::planpunkt::ergaenzen(&mut data["columnDesign"], p, &s.teile, &run)?;
     }
-    if stand.gruendung.is_some() || !stuetzen.is_empty() {
+    if stand.gruendung.is_some()
+        || !stuetzen.is_empty()
+        || stand.betonwand.is_some()
+        || stand.stabwerk.is_some()
+    {
         if let (Some(n), Some(modell)) = (
             &s.norm,
             a.and_then(|r| r["modelId"].as_str())
@@ -2117,7 +2168,12 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
                     "projectId":p.bezug.projekt_id,"modelId":modell,"revisionId":p.bezug.revision,
                     "snapshotHash":snap,"run":run,"country":n.country,"region":n.region,"generation":n.generation
                 });
-                for fach in ["foundationDesign", "columnDesign"] {
+                for fach in [
+                    "foundationDesign",
+                    "columnDesign",
+                    "concreteWallDesign",
+                    "strutTieDesign",
+                ] {
                     if let Some(f) = data.get_mut(fach) {
                         f["planReference"] = quelle.clone();
                     }

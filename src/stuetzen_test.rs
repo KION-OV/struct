@@ -13,9 +13,20 @@ use serde_json::json;
 use std::io::Write;
 use std::sync::atomic::AtomicBool;
 
-fn referenz(path: &Path) {
-    let payload=serde_json::to_vec(&json!({"item":{"kind":"column","id":1,"a":{"x":2.,"y":1.},"b":{"x":2.,"y":1.},"thick":0.4,"height":3.2,"sill":0.0,"host":0}})).unwrap();
-    let project=serde_json::to_vec(&json!({"modelId":"Feld-S1","lengthUnit":"m","book":{"meta":{"project":"Stütze S1 · synthetischer Softwaretest","uid":"STRUCT-REBAR-STUETZE","revision":"R1"}},"levels":[[1]],"other":[]})).unwrap();
+fn referenz(path: &Path, klasse: &str) {
+    let (a, b, breite, hoehe) = match klasse {
+        "COLUMN" => (2., 2., 0.4, 3.2),
+        "LINE" => (0., 2., 0., 0.),
+        "CIRCLE" => (2., 2.2, 0., 0.),
+        _ => unreachable!(),
+    };
+    let payload=serde_json::to_vec(&json!({"item":{"kind":klasse.to_ascii_lowercase(),"id":1,"a":{"x":a,"y":1.},"b":{"x":b,"y":1.},"thick":breite,"height":hoehe,"sill":0.0,"host":0},"parameters":"drawing"})).unwrap();
+    let projekt = if klasse == "COLUMN" {
+        "STRUCT-REBAR-STUETZE".to_owned()
+    } else {
+        format!("STRUCT-REBAR-PUNKT-{klasse}")
+    };
+    let project=serde_json::to_vec(&json!({"modelId":"Feld-S1","lengthUnit":"m","book":{"meta":{"project":"Stütze S1 · synthetischer Softwaretest","uid":projekt,"revision":"R1"}},"levels":[[1]],"other":[]})).unwrap();
     let img = Image {
         project,
         rows: BTreeMap::from([(
@@ -23,7 +34,7 @@ fn referenz(path: &Path) {
             Row {
                 floor: 0,
                 local: 1,
-                class: "COLUMN".into(),
+                class: klasse.into(),
                 host: None,
                 payload,
             },
@@ -38,8 +49,8 @@ fn referenz(path: &Path) {
     db.execute("INSERT INTO project VALUES(1,?1)", params![img.project])
         .unwrap();
     db.execute(
-        "INSERT INTO objects VALUES('S1',0,1,'COLUMN',NULL,?1)",
-        params![img.rows["S1"].payload],
+        "INSERT INTO objects VALUES('S1',0,1,?1,NULL,?2)",
+        params![klasse, img.rows["S1"].payload],
     )
     .unwrap();
     let content = img.content();
@@ -52,10 +63,15 @@ fn referenz(path: &Path) {
 
 #[test]
 fn stuetzenkorb_aus_plan() {
+    pruefen("COLUMN", "STRUCT_KORB_ORDNER");
+    pruefen("LINE", "STRUCT_LINIE_ORDNER");
+    pruefen("CIRCLE", "STRUCT_KREIS_ORDNER");
+}
+fn pruefen(klasse: &str, ausgabe: &str) {
     let root = std::env::temp_dir().join(Plan::neu().bezug.projekt_id);
     fs::create_dir(&root).unwrap();
     let file = root.join("Stuetze.kplan");
-    referenz(&file);
+    referenz(&file, klasse);
     let p = Plan::oeffnen(&file, &AtomicBool::new(false)).unwrap();
     for (land, region, basis) in [
         (
@@ -89,6 +105,26 @@ fn stuetzenkorb_aus_plan() {
         t.e_gpa = 33.;
         t.nu = Some(0.2);
         t.offen.clear();
+        if klasse != "COLUMN" {
+            use crate::planpunkt::{Punkt, Zuordnung};
+            t.planpunkt=Some(Zuordnung{punkt:if klasse=="LINE"{Punkt::Ende}else{Punkt::Mitte},annahme:"Synthetische Prüfung. Nur Grundrissposition aus der PLAN-Zeichnung, 3,20 m Höhe und 400 × 400 mm Querschnitt manuell vorgegeben.".into()});
+            let mut defekt = t.clone();
+            defekt.punkte.as_mut().unwrap()[0][0] += 0.01;
+            assert!(defekt
+                .planpunkt
+                .as_ref()
+                .unwrap()
+                .pruefen(&defekt, &p)
+                .is_err());
+            defekt = t.clone();
+            defekt.planpunkt.as_mut().unwrap().annahme.clear();
+            assert!(defekt
+                .planpunkt
+                .as_ref()
+                .unwrap()
+                .pruefen(&defekt, &p)
+                .is_err());
+        }
         s.lager = vec![
             Lager {
                 ort: a,
@@ -159,7 +195,7 @@ fn stuetzenkorb_aus_plan() {
             "S1".into(),
             crate::druckglied::tests::fuer_plan(land, region, &s.bestaetigt),
         );
-        let opt = std::env::var_os("STRUCT_KORB_ORDNER");
+        let opt = std::env::var_os(ausgabe);
         let dir = opt
             .as_ref()
             .map(std::path::PathBuf::from)
@@ -186,6 +222,17 @@ fn stuetzenkorb_aus_plan() {
             )
         );
         let m = &b["columnDesign"]["members"][0];
+        if klasse != "COLUMN" {
+            assert_eq!(m["planAnchor"]["kind"], klasse);
+            assert_eq!(m["planAnchor"]["run"], b["run"]);
+            assert_eq!(m["planAnchor"]["xyM"], json!([2., 1.]));
+            assert_eq!(
+                m["planAnchor"]["point"],
+                if klasse == "CIRCLE" { "a" } else { "b" }
+            );
+        } else {
+            assert!(m.get("planAnchor").is_none())
+        }
         let cases = m["result"]["faelle"]
             .as_array()
             .unwrap_or_else(|| panic!("{m}"));

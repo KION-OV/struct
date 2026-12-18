@@ -2,6 +2,12 @@
 
 Unter **System und FEM → Stützen** für jedes Druckglied eine eigene Bemessung anlegen. Die lokalen Achsen am Stab prüfen. Die Stützenrechnung übernimmt Abmessungen, Lage und Schnittgrößen aus dem Tragwerk. Der Rechenweg entspricht dem Nennkrümmungsverfahren für symmetrisch bewehrte, ausgesteifte Rechteckstützen der ersten Eurocode-Generation. Er gilt für den Grenzzustand der Tragfähigkeit unter Normalkraft und zweiachsiger Biegung.
 
+## Eine Stützenposition aus einer PLAN-Zeichnung übernehmen
+
+Unter **Bauteile** die Linie oder den Kreis wählen. In **Stütze an einem PLAN-Punkt** den Linienanfang, das Linienende oder den Kreismittelpunkt ausdrücklich zuordnen. Damit werden beide XY-Koordinaten der Stabachse übernommen. Höhen für Fuß und Kopf, Breite, Höhe, Werkstoff, Lager und Gelenke festlegen. Einen Versatz von null angeben und die Annahmen begründen. Jede Änderung löscht die Bestätigung des FEM-Laufs. Die Zeichnungsreferenz allein beschreibt weder ein statisches System noch einen Betonquerschnitt.
+
+Mit **Netz und Lauf** neu rechnen. Unter **Bemessung → Stahlbetonstützen** den Korb und die Bemessungsannahmen prüfen. Bei einem PLAN-Auftrag oder einer in der Datei hinterlegten Modellkennung steht im Bericht `columnDesign.planReference`. `planAnchor` im Stützenergebnis benennt Punkt, Lage, Begründung und Rechenstand. Eine verschobene Achse, ein vertauschtes Geschoss oder eine entfernte Quelle blockiert den gekoppelten Nachweis. Über **Punktbezug lösen** bleibt die Stabachse erhalten. Die Übergabe als Stütze aus einem Zeichnungspunkt ist dann gesperrt.
+
 ## Eingabe und Kontrolle
 
 1. Stützenstab mit konstantem Rechteckquerschnitt und lokalem Achsensystem festlegen. Land, Bundesland, Baurechtsstand, Normenausgaben und Belege für Baustoffe und Konstruktionsregeln hinterlegen. Bei einem Modell mit Einwirkungskombinationen müssen Land, Region und Generation zusammenpassen.

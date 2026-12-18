@@ -42,6 +42,14 @@ pub struct Stand {
     pub holzanschluss: crate::holzanschluss::Liste,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub betonbrand: Option<crate::betonbrand::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub betonwand: Option<crate::betonwand::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stabwerk: Option<crate::stabwerk::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blech: Option<crate::blech::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holzdetails: Option<crate::holzdetails::Eingabe>,
     #[serde(default)]
     pub system: crate::system::System,
     #[serde(default)]

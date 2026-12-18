@@ -10,7 +10,7 @@ use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicBool, Ordering},
 };
-mod modal;
+pub(crate) mod modal;
 mod sicht;
 pub use sicht::Sicht;
 

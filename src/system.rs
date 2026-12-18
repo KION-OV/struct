@@ -45,6 +45,8 @@ pub struct System {
 pub struct Körper {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raster: Option<crate::stabschnitt::Raster>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planpunkt: Option<crate::planpunkt::Zuordnung>,
     pub id: String,
     pub geschoss: String,
     pub rolle: Rolle,
@@ -456,6 +458,11 @@ impl System {
     }
     pub fn netz(&self, p: &Plan) -> R<Netz> {
         crate::lastmodelle::pruefen(self, p)?;
+        for t in &self.teile {
+            if let Some(q) = &t.planpunkt {
+                q.pruefen(t, p)?
+            }
+        }
         for l in &self.lasten {
             if !l.thermisch {
                 if !l.brandbeleg.is_empty() {

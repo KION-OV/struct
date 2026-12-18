@@ -26,7 +26,7 @@ fn orthogonal(mut w: Vec<f64>, q: &mut Matrix) {
     }
 }
 // Spalten der Rotation als Zeilen gespeichert. Eigenwerte absteigend.
-fn jacobi(mut a: Matrix) -> R<Vec<(f64, Vec<f64>)>> {
+pub(crate) fn jacobi(mut a: Matrix) -> R<Vec<(f64, Vec<f64>)>> {
     let n = a.len();
     let mut u = vec![vec![0.; n]; n];
     let mut skala: f64 = 0.;

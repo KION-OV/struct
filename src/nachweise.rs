@@ -61,10 +61,28 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
                 !s.stuetzen.is_empty(),
             ),
             (
+                19,
+                "Stahlbetonwände",
+                "EC2 Wand Scheibe Bewehrung Höhenschnitt 1992",
+                s.betonwand.is_some(),
+            ),
+            (
+                21,
+                "D-Bereiche",
+                "EC2 Druckstrebe Stabwerk Knoten Zugband Konsole Sturz Auflager 1992",
+                s.stabwerk.is_some(),
+            ),
+            (
                 6,
                 "Stahlbau",
                 "EC3 Biegedrillknicken Profil Stabilität 1993",
                 !s.stahlbau.is_empty(),
+            ),
+            (
+                22,
+                "Blechträger",
+                "EC3 Beulen Klasse 4 Steg Schubbeulen Gurt Querlast 1993",
+                s.blech.is_some(),
             ),
             (
                 14,
@@ -100,6 +118,12 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
                 "Stahlanschlüsse",
                 "EC3 Schweißnaht Schraube 1993",
                 !s.stahlanschluss.is_empty(),
+            ),
+            (
+                20,
+                "Holzdetails",
+                "EC5 Ausklinkung Öffnung Durchbruch Querzug 1995",
+                s.holzdetails.is_some(),
             ),
             (
                 11,
