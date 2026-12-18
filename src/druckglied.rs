@@ -1159,7 +1159,7 @@ impl Sicht {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         entwurf::{self, Stand},
@@ -1210,6 +1210,38 @@ mod tests {
             ..Default::default()
         };
         (v, t)
+    }
+    pub(crate) fn fuer_plan(land: &str, region: &str, run: &str) -> Eingabe {
+        let mut v = daten().0;
+        v.land = land.into();
+        v.region = region.into();
+        v.korb.ny = 3;
+        v.korb.nz = 3;
+        v.korb.s = 150.;
+        v.korb.s_ende = 100.;
+        v.regel = if land == "AT" {
+            "ÖNORM EN 1992-1-1 und ÖNORM B 1992-1-1:2018-01-01 · Test"
+        } else {
+            "DIN EN 1992-1-1 und NA:2013-04 mit NA/A1:2015-12 · Test"
+        }
+        .into();
+        v.quelle="Synthetische Eingaben zur Prüfung der Datenübertragung. Keine Länderwerte oder Projektnachweise.".into();
+        if land == "AT" {
+            v.alpha = 0.90;
+            v.grenzen = Grenzen {
+                seite: 200.,
+                d_min: 12.,
+                as_n: 0.1,
+                as_ac: 0.002,
+                rho_max: 0.04,
+                stab_max: 280.,
+                s_faktor: 15.,
+                s_max: 250.,
+                buegel_min: 6.,
+            };
+        }
+        v.bestaetigt = v.schluessel(run, "S1");
+        v
     }
     #[test]
     fn spannungsintegral_und_grenzen() {

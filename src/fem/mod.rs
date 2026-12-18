@@ -6,6 +6,7 @@ mod element;
 mod netz;
 mod solver;
 pub use netz::{aufbauen, Netz};
+pub(crate) use solver::{knickbasis, profilfaktor, Knickbasis};
 pub use solver::{mit_abbruch, rechnen, Fall, Lauf};
 pub type Punkt = [f64; 3];
 fn abzug(a: Punkt, b: Punkt) -> Punkt {

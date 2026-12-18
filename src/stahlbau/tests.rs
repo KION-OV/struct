@@ -12,6 +12,12 @@ fn nah(ist: f64, soll: f64, grenze: f64) {
     assert!((ist - soll).abs() < grenze, "{ist} statt {soll}");
 }
 
+pub(crate) fn einfeld_s355(land: &str, region: &str, run: &str, id: &str) -> Eingabe {
+    let mut v = beispiel(land).1.stahlbau.remove("ST-01").unwrap();
+    v.region = region.to_string();
+    v.bestaetigt = v.schluessel(run, id);
+    v
+}
 fn beispiel(land: &str) -> (Plan, Stand) {
     let p = Plan::neu();
     let mut stand = Stand::neu(&p);

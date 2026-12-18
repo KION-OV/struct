@@ -52,6 +52,7 @@ fn last(ui: &mut Ui, f: &mut Fall, s: &System, fem: Fem, ueberdeckt: bool) {
     ui.horizontal_wrapped(|ui| {
         for art in [
             ArtFall::Geo,
+            ArtFall::Str,
             ArtFall::Equ,
             ArtFall::Charakteristisch,
             ArtFall::Haeufig,
@@ -170,6 +171,9 @@ fn last(ui: &mut Ui, f: &mut Fall, s: &System, fem: Fem, ueberdeckt: bool) {
                     zahl(ui, "γRv", &mut f.rv);
                 });
             }
+        }
+        ArtFall::Str => {
+            ui.label("Einwirkungen und Sohldruck für die Bewehrungsbemessung in REBAR. Dieser Fall liefert keine geotechnischen Widerstände.");
         }
         art if art.gzg() => {
             ui.label(
@@ -407,6 +411,7 @@ impl Sicht {
             zahl(ui, "gesättigt", &mut f.satt);
             zahl(ui, "Wasser", &mut f.wasser);
         });
+        ui.checkbox(&mut f.oberbau_allein,"Alle Eingangskräfte schließen Fundamentgewicht, Überdeckung und Sohlenwasser aus. Diese Anteile werden hier genau einmal ergänzt.");
         ui.collapsing(format!("Lagergruppe · {} Knoten",f.knoten.len()),|ui|{
  if let Some((m,_))=fem{
  ui.label("Reaktionen werden umgekehrt und an die Sohle transportiert. Lager je Fundament nur einmal auswählen.");

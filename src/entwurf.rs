@@ -23,7 +23,25 @@ pub struct Stand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub erdbeben: Option<crate::erdbeben::Eingabe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knicklast: Option<crate::knicklast::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gruendung: Option<crate::gruendung::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aluminium: Option<crate::aluminium::Eingabe>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub stahlanschluss: crate::stahlanschluss::Liste,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub holzbrand: crate::holzbrand::Liste,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verbund: Option<crate::verbund::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mauerwerk: Option<crate::mauerwerk::Eingabe>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub stahlbrand: crate::stahlbrand::Liste,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub holzanschluss: crate::holzanschluss::Liste,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub betonbrand: Option<crate::betonbrand::Eingabe>,
     #[serde(default)]
     pub system: crate::system::System,
     #[serde(default)]
@@ -61,7 +79,15 @@ pub fn lokal(path: &Path) -> Option<Plan> {
     (p.lokal() && p.bezug.digest == crate::system::hash(&p.bezug.projekt_id)).then_some(p)
 }
 fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
-    if s.stuetzen.len() + s.stahlbau.len() + s.holzbau.len() > 16384 {
+    if s.stuetzen.len()
+        + s.stahlbau.len()
+        + s.holzbau.len()
+        + s.stahlbrand.len()
+        + s.stahlanschluss.len()
+        + s.holzbrand.len()
+        + s.holzanschluss.len()
+        > 16384
+    {
         return Err("Zu viele Zuordnungen für Stabnachweise.".into());
     }
     if s.notiz.len() > 60_000 || s.vorschlag.as_ref().is_some_and(|s| s.len() > 60_000) {

@@ -12,6 +12,64 @@ use rusqlite::params;
 use serde_json::json;
 use std::sync::atomic::AtomicBool;
 
+fn fundament(p: &Plan, ab: &entwurf::Stand, land: &str, region: &str) -> entwurf::Stand {
+    use crate::gruendung::{ArtFall, Bezug, Eingabe, Fall, Fundament};
+    let mut neu = ab.clone();
+    let s = &mut neu.system;
+    let ort = s.lager[0].ort;
+    s.lasten.push(Last {
+        id: "P-01".into(),
+        fall: "G".into(),
+        punkt: Some(ort),
+        v: [0., 0., -380.],
+        ..Default::default()
+    });
+    s.name = format!("Platte mit Einzelfundament · {land} · synthetischer Rechenfall");
+    s.annahmen="Synthetische Platte mit zusätzlicher Stützenlast von 380 kN am ersten Lager. Eigengewicht der Gründung und Erdauflast erst an der Sohle.".into();
+    s.bestaetigt = s.stand(p);
+    let netz = s.netz(p).unwrap();
+    let i = *netz.lager.iter().find(|&&i| netz.punkte[i] == ort).unwrap();
+    let mut f=Fundament{id:"F-01".into(),ort:[ort[0],ort[1],ort[2]-0.5],bx:2.,by:2.,dicke:0.5,tiefe:0.75,beton:25.,erde:18.,satt:20.,wasser:10.,
+        gutachten:"Synthetischer Beispielboden. Kein Baugrundgutachten.".into(),
+        annahmen:"Trockene Situation. Nur Oberbaukräfte aus dem Lager, Fundamentgewicht und Erdauflast werden an der Sohle ergänzt.".into(),
+        knoten:BTreeMap::from([(i,ort)]),bindung:s.bestaetigt.clone(),oberbau_allein:true,..Default::default()};
+    for k in &netz.design {
+        let art = match k.kind {
+            "ULS_STR" => ArtFall::Str,
+            "SLS_CHAR" => ArtFall::Charakteristisch,
+            "SLS_FREQ" => ArtFall::Haeufig,
+            "SLS_QP" => ArtFall::Quasi,
+            _ => continue,
+        };
+        let gb = if art == ArtFall::Str {
+            k.factors["G"]
+        } else {
+            1.
+        };
+        f.faelle.push(Fall{
+            name:format!("Sohle {}",k.case),fall:k.case.clone(),art,bezug:Bezug::Lauf,
+            situation:"Synthetisch · ständige Situation".into(),quelle:"FEM aus Prüfstand P-01, G enthält keine Gründungslasten. Bodenwerte reine Rechengrößen.".into(),
+            trocken:true,g_beton:gb,g_erde:gb,g_wasser:1.,kontakt_min:1.,ks:45000.,s_limit:20.,neigung_limit:0.003,
+            ..Default::default()
+        });
+    }
+    let mut e = Eingabe {
+        land: land.into(),
+        region: region.into(),
+        ausgabe: if land == "DE" {
+            "DIN EN 1997-1/NA:2010-12 + DIN 1054:2021-04"
+        } else {
+            "ÖNORM B 1997-1-1:2021-06-01 + ÖNORM B 1997-1-2:2021-08-15"
+        }
+        .into(),
+        geltung: "Synthetischer Vergleich. Kein Projektansatz.".into(),
+        fundamente: vec![f],
+    };
+    e.fundamente[0].stand = e.fundamente[0].schluessel(&e, &s.bestaetigt);
+    neu.gruendung = Some(e);
+    neu
+}
+
 fn referenz(path: &Path) {
     let ring = |x1: f64, y1: f64, x2: f64, y2: f64| json!([{"x":x1,"y":y1},{"x":x2,"y":y1},{"x":x2,"y":y2},{"x":x1,"y":y2}]);
     let platte = json!({"outline":ring(0.,0.,5.,4.),"slab":0.2,"finish":0.,"top":0.,"screed":0.});
@@ -176,6 +234,114 @@ fn schale_mit_oeffnung() {
                 .sum::<f64>();
             assert!((kraft - wert * 19.).abs() < 1e-6);
         }
+        let mut mit_brand = ab.clone();
+        let basis = fundament(&p, &ab, land, region);
+        let bericht = arbeit::erneut(&p, &basis).unwrap();
+        let mut auszug = bericht.clone();
+        auszug["system"]["name"] = json!("P-01 <script>Test</script>");
+        let html = root.join(format!("{land}-F1.html"));
+        crate::pruefbericht::speichern(&html, &auszug).unwrap();
+        assert!(crate::pruefbericht::speichern(&html, &auszug).is_err());
+        let text = fs::read_to_string(&html).unwrap();
+        for wort in [
+            "P-01 &lt;script&gt;Test",
+            "Sohlenwasser",
+            "F-01",
+            "ULS_STR",
+            "Auflagerreaktionen",
+            "Schalenmitten",
+            "Betragsspitze",
+        ] {
+            assert!(text.contains(wort), "{wort}");
+        }
+        assert!(!text.contains("<script>"));
+        fs::remove_file(html).unwrap();
+        let fd = &bericht["foundationDesign"];
+        assert_eq!(fd["planReference"]["snapshotHash"], m["snapshotHash"]);
+        assert_eq!(fd["planReference"]["run"], bericht["run"]);
+        let ff = &fd["foundations"][0];
+        assert!(ff["block"].is_null(), "{ff}");
+        let faelle = ff["cases"].as_array().unwrap();
+        assert!(faelle.iter().any(|q| q["kind"] == "ULS_STR"));
+        for fall in faelle {
+            assert!(fall["block"].is_null(), "{fall}");
+            assert_eq!(fall["atBaseExcludesFootingCoverWater"], true);
+            assert!(fall["sourceCombination"].is_string());
+            if fall["kind"] == "ULS_STR" {
+                assert!(
+                    fall["settlement"].is_null()
+                        && fall["bearing"].is_null()
+                        && fall["equilibrium"].is_null()
+                );
+            }
+            let zusatz = fall["factors"][0].as_f64().unwrap() * 50.
+                + fall["factors"][1].as_f64().unwrap() * 18.;
+            let druck = zusatz - fall["atBaseLocal"][2].as_f64().unwrap();
+            assert!((druck - fall["netCompressionKN"].as_f64().unwrap()).abs() < 1e-6);
+            assert!((druck / 4. - fall["contact"]["maximum_kpa"].as_f64().unwrap()).abs() < 1e-4);
+        }
+        if let Some(ziel) = std::env::var_os("STRUCT_FUNDAMENT_ORDNER") {
+            let dir = Path::new(&ziel).join(land);
+            fs::create_dir_all(&dir).unwrap();
+            assert!(dir.is_absolute() && !dir.join("Platte.kplan").exists());
+            fs::copy(&file, dir.join("Platte.kplan")).unwrap();
+            entwurf::speichern(&dir.join("Tragwerk.json"), &p, &basis).unwrap();
+            assert_eq!(
+                entwurf::lesen(&dir.join("Tragwerk.json"), &p).unwrap(),
+                basis
+            );
+            fs::write(
+                dir.join("Bericht.json"),
+                serde_json::to_vec(&bericht).unwrap(),
+            )
+            .unwrap();
+        }
+        let b = &mut mit_brand.system;
+        b.lasten.push(Last {
+            fall: "Brand".to_string(),
+            thermisch: true,
+            ..Default::default()
+        });
+        assert!(b.netz(&p).is_err());
+        b.norm.as_mut().unwrap().aktionen.insert(
+            "Brand".into(),
+            Aktion {
+                art: Art::Ad,
+                kategorie: "Temperaturbrand".into(),
+                quelle: "Synthetische Prüfung mit freier Ausdehnung".into(),
+                unfall: Some(false),
+                ..Default::default()
+            },
+        );
+        assert!(b.netz(&p).is_err());
+        b.lasten.last_mut().unwrap().brandbeleg =
+            "Synthetischer Rechenfall · freie Ausdehnung, keine indirekte Zwangswirkung".into();
+        b.lasten.last_mut().unwrap().v[0] = 1.;
+        assert!(b.netz(&p).is_err());
+        b.lasten.last_mut().unwrap().v[0] = 0.;
+        b.bestaetigt = b.stand(&p);
+        let warm = arbeit::erneut(&p, &mit_brand).unwrap();
+        let brand = warm["designBasis"]["combinations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|q| {
+                q["kind"] == "ULS_ACC" && q["factors"]["Brand"] == 1.0 && q["factors"]["Q"] == 0.3
+            })
+            .unwrap();
+        let i = warm["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|v| v == &brand["case"])
+            .unwrap();
+        let kraft = warm["results"][i]["lager"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| q[2].as_f64().unwrap())
+            .sum::<f64>();
+        assert!((kraft - (6. + 2. * 0.3) * 19.).abs() < 1e-6);
         if let Some(ziel) = std::env::var_os("STRUCT_PLATTE_ORDNER") {
             let dir = Path::new(&ziel).join(land);
             assert!(dir.is_absolute() && dir.is_dir());

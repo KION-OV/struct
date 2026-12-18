@@ -4,7 +4,7 @@ use super::*;
 use std::ops::{Add, Mul, Neg, Sub};
 
 #[derive(Clone, Copy, Default, Debug)]
-pub(super) struct Pol(pub [f64; 5]);
+pub(crate) struct Pol(pub [f64; 5]);
 
 impl Pol {
     pub fn konstant(c: f64) -> Self {
@@ -111,7 +111,7 @@ impl Sub for Pol {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Segment {
+pub(crate) struct Segment {
     pub a: f64,
     pub b: f64,
     pub element: usize,

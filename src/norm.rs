@@ -126,6 +126,7 @@ impl Ansatz {
         }
         let mut gruppen: BTreeMap<(bool, String), Gruppe> = BTreeMap::new();
         for (k, a) in &self.aktionen {
+            crate::einwirkung::pruefen(k, &self.country, &self.region, &self.basis, a)?;
             if k.trim() != k
                 || k.is_empty()
                 || a.art == Art::Offen
@@ -545,6 +546,7 @@ pub fn eingabe(ui: &mut Ui, s: &mut System) {
             eframe::egui::CollapsingHeader::new(format!("{n} · {:?} · {}", v.art, v.kategorie))
                 .id_salt("Aktion")
                 .show(ui, |ui| {
+                    crate::einwirkung::zeigen(ui, n, &a.country, &a.region, &a.basis, v);
                     ui.horizontal_wrapped(|ui| {
                         for (typ, name) in [
                             (Art::G, "G ständig"),

@@ -6,7 +6,7 @@ mod profil;
 mod querschnitt;
 mod stabilitaet;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::{
     bilanz::Rolle,
@@ -414,7 +414,18 @@ impl Tragfaehigkeit {
     }
 }
 
+#[cfg(test)]
 pub fn ausgabe(liste: &Liste, s: &System, run: &str, m: &Netz, l: &Lauf) -> Value {
+    fuer_stahl(liste, s, run, m, l, &BTreeSet::new())
+}
+pub fn fuer_stahl(
+    liste: &Liste,
+    s: &System,
+    run: &str,
+    m: &Netz,
+    l: &Lauf,
+    separat: &BTreeSet<&str>,
+) -> Value {
     let mut members = liste
         .iter()
         .map(|(id, v)| {
@@ -433,7 +444,12 @@ pub fn ausgabe(liste: &Liste, s: &System, run: &str, m: &Netz, l: &Lauf) -> Valu
     let ids = s
         .teile
         .iter()
-        .filter(|t| t.rolle == Rolle::Tragend && !t.flaeche && t.stahlprofil.is_some())
+        .filter(|t| {
+            t.rolle == Rolle::Tragend
+                && !t.flaeche
+                && t.stahlprofil.is_some()
+                && (!separat.contains(t.id.as_str()) || liste.contains_key(&t.id))
+        })
         .map(|t| t.id.as_str())
         .collect::<BTreeSet<_>>();
     for &id in &ids {

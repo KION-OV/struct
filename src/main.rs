@@ -1,4 +1,5 @@
 //! Eigenständiger Einstieg. Kein lokaler PLAN-Checkout und kein Server erforderlich.
+mod aluminium;
 mod anschluss;
 mod ansicht;
 mod anzeige;
@@ -6,30 +7,41 @@ mod app;
 mod arbeit;
 mod astra;
 mod auswertung;
+mod betonbrand;
 mod bilanz;
 mod design;
 mod druckglied;
+mod einwirkung;
 mod entwurf;
 mod erdbeben;
 mod fach;
 mod fem;
 mod gruendung;
+mod holzanschluss;
 mod holzbau;
+mod holzbrand;
 mod ideal;
+mod knicklast;
 mod kplan;
 mod kurve;
 mod last;
 mod lastmodelle;
+mod mauerwerk;
+mod nachweise;
 mod norm;
 mod plan;
 mod planauftrag;
 mod polygon;
 mod profil;
+mod pruefbericht;
 mod schalenexport;
 mod schnitt;
 mod stabschnitt;
+mod stahlanschluss;
 mod stahlbau;
+mod stahlbrand;
 mod system;
+mod verbund;
 
 use eframe::egui;
 use std::{path::PathBuf, sync::atomic::AtomicBool};
@@ -39,6 +51,7 @@ fn main() -> Result<(), String> {
     let mut beispiel = false;
     let mut ausgabe = None;
     let mut entwurf = None;
+    let mut pruefbericht = None;
     let mut laden = None;
     let mut pruefen = false;
     let mut grat = false;
@@ -53,7 +66,12 @@ fn main() -> Result<(), String> {
                 }
                 laden = Some(PathBuf::from(args.next().ok_or("Fachentwurf fehlt")?));
             }
-            Some("--rechnen") => {
+            Some("--pruefbericht") if pruefbericht.is_none() => {
+                pruefbericht = Some(PathBuf::from(
+                    args.next().ok_or("Dateiname mit .html fehlt.")?,
+                ));
+            }
+            Some("--rechnen") if entwurf.is_none() => {
                 entwurf = Some(PathBuf::from(args.next().ok_or("Fachentwurf fehlt")?))
             }
             Some("--vorschlag") => {
@@ -88,7 +106,7 @@ fn main() -> Result<(), String> {
                 size = [w as f32, h as f32]
             }
             Some("--help" | "-h") => {
-                println!("{} [Projekt.kplan] [--beispiel] [--check] [--entwurf Entwurf.json] [--rechnen Entwurf.json] [--vorschlag Entwurf.json] [--fem 2|4|6] [--grat] [--size 1440x900] [--capture Ausgabe.png]",profil::NAME);
+                println!("{} [Projekt.kplan] [--beispiel] [--check] [--entwurf Entwurf.json] [--rechnen Entwurf.json [--pruefbericht Bericht.html]] [--vorschlag Entwurf.json] [--fem 2|4|6] [--grat] [--size 1440x900] [--capture Ausgabe.png]",profil::NAME);
                 return Ok(());
             }
             _ if pfad.is_none()
@@ -106,6 +124,9 @@ fn main() -> Result<(), String> {
     {
         return Err("--entwurf öffnet den Fachentwurf zur Bearbeitung. Bitte getrennt von Rechen- und Prüfaufträgen starten.".into());
     }
+    if pruefbericht.is_some() && entwurf.is_none() {
+        return Err("--pruefbericht setzt --rechnen mit einem Fachentwurf voraus.".into());
+    }
     if let Some(path) = entwurf {
         if netz.is_some() || ausgabe.is_some() || pruefen || bild.is_some() || beispiel {
             return Err(
@@ -119,7 +140,14 @@ fn main() -> Result<(), String> {
                 .ok_or("Bitte zugehörige .kplan mitgeben oder ein lokales Tragwerk öffnen")?
         };
         let s = entwurf::lesen(&path, &p)?;
-        println!("{}", arbeit::erneut(&p, &s)?);
+        let bericht = arbeit::erneut(&p, &s)?;
+        if let Some(dest) = pruefbericht {
+            p.aktuell()?;
+            pruefbericht::speichern(&dest, &bericht)?;
+            println!("Rechenbericht gespeichert · {}", dest.display());
+        } else {
+            println!("{bericht}");
+        }
         return Ok(());
     }
     if let Some(path) = ausgabe {

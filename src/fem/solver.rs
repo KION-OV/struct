@@ -161,12 +161,9 @@ impl Fall {
         })
     }
 }
-fn loese(
-    mut rows: Matrix,
-    left: &[usize],
-    lasten: &mut [Vec<f64>],
-    stop: &AtomicBool,
-) -> Ergebnis<()> {
+/// Cholesky im Profilspeicher. Kleinster relativer Pivot vor dem Wurzelziehen.
+pub(crate) fn profilfaktor(rows: &mut Matrix, left: &[usize], stop: &AtomicBool) -> Ergebnis<f64> {
+    let mut pivot = 1.0_f64;
     for i in 0..rows.len() {
         if stop.load(Ordering::Relaxed) {
             return Err("Rechnung abgebrochen.".into());
@@ -188,14 +185,24 @@ fn loese(
             r[j - s] = a;
             d -= a * a;
         }
-        if !d.is_finite() || d <= 1e-10 * r[diag] {
+        if !d.is_finite() || r[diag] <= 0. || d <= 1e-10 * r[diag] {
             return Err(format!(
                 "System instabil oder schlecht konditioniert bei Gleichung {}.",
                 i + 1
             ));
         }
+        pivot = pivot.min(d / r[diag]);
         r[diag] = d.sqrt();
     }
+    Ok(pivot)
+}
+fn loese(
+    mut rows: Matrix,
+    left: &[usize],
+    lasten: &mut [Vec<f64>],
+    stop: &AtomicBool,
+) -> Ergebnis<()> {
+    profilfaktor(&mut rows, left, stop)?;
     for f in lasten {
         for (i, r) in rows.iter().enumerate() {
             let s = left[i];
@@ -226,20 +233,31 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
     }
     linear(m, gelenk, stop, &Zustand::default())
 }
-fn linear(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergebnis<Lauf> {
+struct Aufbau {
+    teile: Vec<Teil>,
+    lasten: Vec<Vec<f64>>,
+    stablast: Vec<Vec<[f64; 12]>>,
+    bindung: super::arm::Bindung,
+    ids: Vec<usize>,
+    left: Vec<usize>,
+    rows: Matrix,
+    f: Vec<Vec<f64>>,
+}
+fn materialdaten(m: &Netz, id: &str) -> Ergebnis<[f64; 2]> {
+    if m.faelle.is_empty() {
+        Ok([30e6, 0.2])
+    } else {
+        m.material
+            .get(id)
+            .copied()
+            .ok_or_else(|| format!("{id} · Material fehlt"))
+    }
+}
+fn assemblieren(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergebnis<Aufbau> {
     let k = 6 * m.punkte.len();
     let referenz = m.faelle.is_empty();
     let mut lasten = vec![vec![0.; k]; if referenz { 2 } else { m.faelle.len() }];
-    let material = |id: &str| -> Ergebnis<[f64; 2]> {
-        if referenz {
-            Ok([30e6, 0.2])
-        } else {
-            m.material
-                .get(id)
-                .copied()
-                .ok_or_else(|| format!("{id} · Material fehlt"))
-        }
-    };
+    let material = |id: &str| materialdaten(m, id);
     let mut teile = Vec::new();
     let mut stablast = Vec::new();
     for (i, (a, b, w, h, id)) in m.staebe.iter().enumerate() {
@@ -466,10 +484,142 @@ fn linear(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergebnis<La
             rows[j][j - left[j]] += c[i % 6];
         }
     }
-    let mut f: Vec<Vec<f64>> = rechts
+    let f: Vec<Vec<f64>> = rechts
         .iter()
         .map(|v| ids.iter().map(|id| v[*id]).collect())
         .collect();
+    Ok(Aufbau {
+        teile,
+        lasten,
+        stablast,
+        bindung,
+        ids,
+        left,
+        rows,
+        f,
+    })
+}
+/// Unzerlegte lineare Steifigkeit und Transformation von den unabhängigen
+/// Gleichungen auf alle physikalischen Knotenfreiheitsgrade des Netzes.
+pub(crate) struct Knickbasis {
+    pub links: Vec<usize>,
+    pub elastisch: Matrix,
+    pub abbildung: Vec<Vec<(usize, f64)>>,
+}
+pub(crate) fn knickbasis(
+    m: &Netz,
+    fall: usize,
+    zustand: &Fall,
+    stop: &AtomicBool,
+) -> Ergebnis<Knickbasis> {
+    m.pruefen()?;
+    if m.faelle.is_empty()
+        || m.iteration.is_some()
+        || !m.verhalten.is_empty()
+        || !m.kontakt.is_empty()
+    {
+        return Err(
+            "Für die Eigenwertanalyse ein lineares Netz mit benannten Lastfällen wählen.".into(),
+        );
+    }
+    let Aufbau {
+        bindung,
+        ids,
+        left,
+        rows,
+        f,
+        teile,
+        stablast,
+        ..
+    } = assemblieren(m, false, stop, &Zustand::default())?;
+    let lasten = f.get(fall).ok_or("Bezugsfall fehlt im Netz.")?;
+    if zustand.u.len() != m.punkte.len()
+        || zustand.drehung.len() != m.punkte.len()
+        || zustand.enden.len() != m.staebe.len()
+    {
+        return Err("Bezugsfall und Netz haben unterschiedliche Abmessungen.".into());
+    }
+    // Ein veralteter Zustand mit derselben Knotenzahl kann einem anderen
+    // Lastmuster oder anderen Lagerbedingungen entsprechen.
+    let wert = |j: usize| {
+        if j % 6 < 3 {
+            zustand.u[j / 6][j % 6] * 0.001
+        } else {
+            zustand.drehung[j / 6][j % 6 - 3]
+        }
+    };
+    let mut u = vec![0.; 6 * m.punkte.len()];
+    let mut rest = lasten.clone();
+    for (i, &j) in ids.iter().enumerate() {
+        u[j] = wert(j);
+        for (k, &a) in rows[i].iter().enumerate() {
+            let h = left[i] + k;
+            rest[i] -= a * u[ids[h]];
+            if h != i {
+                rest[h] -= a * u[j];
+            }
+        }
+    }
+    bindung.ausdehnen(m, &mut u);
+    if rest.iter().any(|r| !r.is_finite() || r.abs() >= 1e-5)
+        || u.iter()
+            .enumerate()
+            .any(|(i, v)| !wert(i).is_finite() || (v - wert(i)).abs() > 1e-10 * (1. + v.abs()))
+    {
+        return Err("Gleichgewicht oder Bindungen des Bezugsfalls stimmen nicht mit dem linearen Netz überein.".into());
+    }
+    for (i, teil) in teile.iter().take(m.staebe.len()).enumerate() {
+        let lokal = teil.lokal.as_ref().ok_or("Lokale Stabmatrix fehlt.")?;
+        for j in [0, 6] {
+            let n = lokal[j]
+                .iter()
+                .zip(&teil.nr)
+                .map(|(a, k)| a * u[*k])
+                .sum::<f64>()
+                - stablast[i].get(fall).map_or(0., |p| p[j]);
+            if !n.is_finite()
+                || !zustand.enden[i][j].is_finite()
+                || (n - zustand.enden[i][j]).abs() > 1e-5
+            {
+                return Err(format!(
+                    "{} · Normalkraft und Bezugsfall stimmen nicht überein.",
+                    m.staebe[i].4
+                ));
+            }
+        }
+    }
+    let mut index = vec![AUS; 6 * m.punkte.len()];
+    for (i, &nr) in ids.iter().enumerate() {
+        index[nr] = i;
+    }
+    let abbildung = bindung
+        .abbildung
+        .into_iter()
+        .map(|z| {
+            z.into_iter()
+                .filter_map(|(j, a)| (index[j] != AUS).then_some((index[j], a)))
+                .collect()
+        })
+        .collect();
+    Ok(Knickbasis {
+        links: left,
+        elastisch: rows,
+        abbildung,
+    })
+}
+fn linear(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergebnis<Lauf> {
+    let k = 6 * m.punkte.len();
+    let material = |id: &str| materialdaten(m, id);
+    let Aufbau {
+        teile,
+        lasten,
+        stablast,
+        bindung,
+        ids,
+        left,
+        rows,
+        mut f,
+    } = assemblieren(m, gelenk, stop, z)?;
     loese(rows, &left, &mut f, stop).map_err(|e| {
         if let Some(i) = e
             .trim_end_matches('.')

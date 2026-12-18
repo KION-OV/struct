@@ -6,12 +6,22 @@
 
 Die Bemessungsbereiche beziehen sich jeweils auf denselben bestätigten Gebäudelauf. Die Hinweise im jeweiligen Fachbereich erläutern die anwendbare Normgeneration, erforderliche nationale Projektangaben und offene Nachweise.
 
+- [Einwirkungskatalog und Kombinationen](docs/Einwirkung.md)
+- [Kritischer Lastfaktor und Eigenformen des Gebäudes](docs/Knicklast.md)
 - [Stahlbetonstützen und zweiachsige Interaktion](docs/Stahlbetonstuetzen.md)
 - [Stahlprofile, Stabstabilität und Verformungen](docs/Stahlbau.md)
 - [Holzbau mit Nutzungsklassen, Lastdauer und Kriechen](docs/Holzbau.md)
 - [Erdbeben und Antwortspektrum](docs/Erdbeben.md)
 - [Einzelfundamente und Baugrund](docs/Gruendung.md)
 - [Platten und Wände an KIONOV.rebar übergeben](docs/Schalenuebergabe.md)
+- [Verbundträger und Bauzustände](docs/Verbund.md)
+- [Mauerwerk mit Lasten aus den Schalen](docs/Mauerwerk.md)
+- [Aluminium und Wärmeeinflusszonen](docs/Aluminium.md)
+- [Stahlanschlüsse](docs/Stahlanschluss.md) und [Holzanschlüsse](docs/Holzanschluss.md)
+- Brandbemessung für [Beton](docs/Betonbrand.md), [Stahl](docs/Stahlbrand.md) und [Holz](docs/Holzbrand.md)
+- [Rechenbericht, außergewöhnliche Einwirkungen und Fundamentübergabe](docs/Rechenbericht.md)
+
+Die Fachbereiche findest du in der Auswahl **Bemessung**. Eintrag und Nachweisstand sind getrennt. Das Ergebnis des bestätigten Gebäudelaufs lässt sich mit allen angelegten Fachberechnungen als druckbares HTML und als JSON ausgeben.
 
 Für Stäbe werden A, Iy, Iz, J und der Schubmodul bei gewähltem Stahlprofil oder gesondertem G im Netz hinterlegt. Das Eigengewicht wird aus der tatsächlichen Querschnittsfläche bestimmt. Bei einem Stahlprofil kennzeichnet `envelopeM` nur die Außenmaße. Die Schnittstelle sperrt die Interpretation dieser Hülle als Vollrechteck aus Beton. Über `--entwurf` können lokale Tragwerke direkt und PLAN-gebundene Entwürfe zusammen mit ihrem unveränderten Projekt geöffnet werden.
 

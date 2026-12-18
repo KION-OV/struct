@@ -260,8 +260,8 @@ impl App {
     }
     pub fn wiederherstellen(&mut self, s: Stand) {
         self.platz.wechsel(None);
-        if s.stuetzen.len() == 1 && s.system.teile.len() == 1 {
-            self.platz.stuetzen();
+        if let Some(id) = crate::nachweise::einstieg(&s) {
+            self.platz.fachseite(id);
         }
         self.stand = s.clone();
         self.gesichert = s;
@@ -449,7 +449,7 @@ impl App {
             c.memory_mut(|m| m.request_focus(id));
         }
     }
-    fn treffer(&self) -> Vec<(String, Seite, Option<usize>)> {
+    fn treffer(&self) -> Vec<(String, Seite, Option<usize>, Option<usize>)> {
         let q = self.suche.wort.trim().to_lowercase();
         let mut v = Vec::new();
         let direkt = if q.is_empty() {
@@ -466,6 +466,7 @@ impl App {
                 format!("{} · {}", e.label(), self.plan.ebenen[e.geschoss]),
                 Seite::Modell,
                 Some(i),
+                None,
             ));
         }
         for (titel, z) in [
@@ -476,19 +477,35 @@ impl App {
             ("Hilfe", Seite::Hilfe),
         ] {
             if format!("{titel} {}", z.titel()).to_lowercase().contains(&q) {
-                v.push((titel.into(), z, None))
+                v.push((titel.into(), z, None, None))
+            }
+        }
+        if !self.plan.bezug.beispiel && !q.is_empty() {
+            for f in crate::nachweise::liste(&self.stand)
+                .into_iter()
+                .filter(|a| a.passt(&q))
+            {
+                if v.len() >= 10 {
+                    break;
+                }
+                v.push((
+                    format!("Bemessung · {}", f.name),
+                    Seite::Arbeit,
+                    None,
+                    Some(f.id),
+                ));
             }
         }
         for (i, e) in self.plan.teile.iter().enumerate() {
+            if v.len() >= 10 {
+                break;
+            }
             if direkt == Some(i) {
                 continue;
             }
             let name = format!("{} · {}", e.label(), self.plan.ebenen[e.geschoss]);
             if q.is_empty() || name.to_lowercase().contains(&q) {
-                v.push((name, Seite::Modell, Some(i)));
-            }
-            if v.len() == 10 {
-                break;
+                v.push((name, Seite::Modell, Some(i), None));
             }
         }
         if !self.plan.bezug.beispiel {
@@ -501,6 +518,7 @@ impl App {
                         format!("{} · {}", t.id, t.geschoss),
                         Seite::Arbeit,
                         Some(i + self.plan.teile.len()),
+                        None,
                     ));
                 }
             }
@@ -541,7 +559,7 @@ impl App {
             ScrollArea::vertical()
                 .max_height(c.screen_rect().height() - 230.)
                 .show(ui, |ui| {
-                    for (i, (s, z, idx)) in hit.iter().enumerate() {
+                    for (i, (s, z, idx, fach)) in hit.iter().enumerate() {
                         let sel = i == self.suche.treffer;
                         let a =
                             ui.add_sized([ui.available_width(), 38.], SelectableLabel::new(sel, s));
@@ -549,11 +567,14 @@ impl App {
                             a.scroll_to_me(None);
                         }
                         if a.clicked() || sel && c.input(|q| q.key_pressed(Key::Enter)) {
-                            action = Some((*z, *idx));
+                            action = Some((*z, *idx, *fach));
                         }
                     }
                 });
-            if let Some((z, index)) = action {
+            if let Some((z, index, fach)) = action {
+                if let Some(id) = fach {
+                    self.platz.fachseite(id)
+                }
                 if let Some(i) = index {
                     if i >= self.plan.teile.len() {
                         self.wahl = Some(
@@ -1384,6 +1405,16 @@ mod tests {
         test_frame(&c, &mut app, 1280., 720., vec![]);
         test_frame(&c, &mut app, 1280., 720., vec![key(Key::Escape)]);
         assert!(!app.suche.offen);
+        let c = Context::default();
+        let mut app = App::neu(&c, Plan::neu(), false, None);
+        app.suchstart(&c);
+        app.suche.wort = "kritischer lastfaktor".into();
+        assert_eq!(app.treffer()[0].3, Some(18));
+        test_frame(&c, &mut app, 720., 620., vec![]);
+        test_frame(&c, &mut app, 720., 620., vec![key(Key::Enter)]);
+        assert_eq!(app.platz.seite(), 18);
+        assert!(!app.suche.offen);
+        test_frame(&c, &mut app, 720., 620., vec![]);
     }
     #[test]
     fn projektansicht_ohne_beispieldaten() {

@@ -36,6 +36,8 @@ pub struct Fundament {
     pub wasser: f64,
     pub gutachten: String,
     pub annahmen: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub oberbau_allein: bool,
     pub knoten: BTreeMap<usize, Punkt>,
     pub bindung: String,
     pub faelle: Vec<Fall>,
@@ -46,6 +48,7 @@ pub enum ArtFall {
     #[default]
     Offen,
     Geo,
+    Str,
     Equ,
     Charakteristisch,
     Haeufig,
@@ -55,6 +58,7 @@ impl ArtFall {
     fn klasse(self) -> &'static str {
         match self {
             Self::Geo => "ULS_GEO",
+            Self::Str => "ULS_STR",
             Self::Equ => "ULS_EQU",
             Self::Charakteristisch => "SLS_CHAR",
             Self::Haeufig => "SLS_FREQ",
@@ -141,7 +145,7 @@ struct Wirkung {
     grosse_ausmitte: bool,
 }
 impl Fundament {
-    fn schluessel(&self, e: &Eingabe, run: &str) -> String {
+    pub(crate) fn schluessel(&self, e: &Eingabe, run: &str) -> String {
         let mut v = self.clone();
         v.stand.clear();
         hash(&("EC7-1", run, &e.land, &e.region, &e.ausgabe, &e.geltung, v))
@@ -420,6 +424,12 @@ impl Fundament {
         if f.stern && f.art != ArtFall::Geo {
             return Err("Getrennter charakteristischer Widerstandsansatz nur für GEO".into());
         }
+        if f.art == ArtFall::Str && !self.oberbau_allein {
+            return Err(
+                "STR · Abgrenzung zu Fundamentgewicht, Überdeckung und Sohlenwasser bestätigen."
+                    .into(),
+            );
+        }
         let h = if f.trocken {
             0.
         } else {
@@ -464,6 +474,12 @@ impl Fundament {
         let (kraft, anteile) = self.eingang(f, s, fem, false)?;
         let z = gb * beton + ge * last - gw * auftrieb;
         let mut out = json!({"name":f.name,"kind":f.art.klasse(),"contributions":anteile,"atBaseLocal":kraft,"concreteCoverUpliftKN":[beton,last,auftrieb],"factors":[gb,ge,gw],"additionalCompressionKN":z,"netCompressionKN":z-kraft[2],"surchargeEffectiveKPa":surcharge});
+        out["atBaseExcludesFootingCoverWater"] = json!(self.oberbau_allein);
+        out["sourceCombination"] = if f.bezug == Bezug::Lauf {
+            json!(&f.fall)
+        } else {
+            Value::Null
+        };
         let n = z - kraft[2];
         out["edgeMarginKNm"] = json!([
             n * self.bx / 2. - kraft[4],
@@ -525,6 +541,8 @@ impl Fundament {
                 }
                 Err(e) => offen.push(e),
             }
+        } else if f.art == ArtFall::Str {
+            out["scope"]=json!("Einwirkungen am starren Einzelfundament für EC2. Geotechnische Widerstände und Gleichgewicht gesondert untersuchen.");
         } else if f.art == ArtFall::Equ {
             let eta = [2. * w.ex_m.abs() / self.bx, 2. * w.ey_m.abs() / self.by];
             out["equilibrium"] = json!({"edgeMarginKNm":w.randmomente_knm,"edgeRatios":eta,"governing":eta[0].max(eta[1])});

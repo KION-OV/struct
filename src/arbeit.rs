@@ -26,7 +26,16 @@ pub struct Platz {
     stahlbau: crate::stahlbau::Sicht,
     holzbau: crate::holzbau::Sicht,
     erdbeben: crate::erdbeben::Sicht,
+    knicklast: crate::knicklast::Sicht,
     gruendung: crate::gruendung::Sicht,
+    aluminium: crate::aluminium::Sicht,
+    stahlanschluss: crate::stahlanschluss::Sicht,
+    holzbrand: crate::holzbrand::Sicht,
+    verbund: crate::verbund::Sicht,
+    mauerwerk: crate::mauerwerk::Sicht,
+    stahlbrand: crate::stahlbrand::Sicht,
+    holzanschluss: crate::holzanschluss::Sicht,
+    betonbrand: crate::betonbrand::Sicht,
     schnitte: crate::stabschnitt::Anzeige,
     pub ebene: usize,
     pub meldung: String,
@@ -361,6 +370,18 @@ fn lasten(ui: &mut Ui, s: &mut System, p: &Plan) {
     let mut weg = None;
     for (i, l) in s.lasten.iter_mut().enumerate() {
         ui.push_id(("last",i),|ui|{
+ if l.thermisch{
+    ui.separator();
+    ui.horizontal_wrapped(|ui|{
+        ui.strong("Temperaturbrand · Ad");
+        ui.add(TextEdit::singleline(&mut l.fall).hint_text("Eigene Ereigniskennung").desired_width(165.));
+        if ui.button("Entfernen").clicked(){weg=Some(i)}
+    });
+    ui.label("Außergewöhnliche Kombination ohne zusätzliche mechanische Brandkraft. Die Bemessung der Bauteile erfolgt im Brandbereich. Eine behinderte Wärmedehnung wird hier nicht berechnet.");
+    ui.label("Indirekte Einwirkungen nach EN 1991-1-2, 4.1 · Vereinfachung und Randbedingungen am Projekt begründen");
+    ui.add(TextEdit::multiline(&mut l.brandbeleg).desired_rows(2).desired_width(f32::INFINITY));
+    return
+ }
  if l.modell.is_some(){
  crate::lastmodelle::zeile(ui,l,&s.teile,p);
  ui.horizontal_wrapped(|ui|{
@@ -406,9 +427,17 @@ fn lasten(ui: &mut Ui, s: &mut System, p: &Plan) {
             ui.colored_label(crate::design::WARNUNG, e);
         }
     }
-    if ui.button("Last hinzufügen").clicked() {
-        s.lasten.push(Last::default());
-    }
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Last hinzufügen").clicked() {
+            s.lasten.push(Last::default());
+        }
+        if ui.button("Temperaturbrand ohne Ersatzkraft").clicked() {
+            s.lasten.push(Last {
+                thermisch: true,
+                ..Default::default()
+            });
+        }
+    });
     let faelle = s.faelle();
     let mut weg = None;
     for (i, c) in s.kombinationen.iter_mut().enumerate() {
@@ -718,8 +747,12 @@ impl Platz {
     pub fn bauteile(&mut self) {
         self.seite = 0;
     }
-    pub fn stuetzen(&mut self) {
-        self.seite = 5;
+    pub fn fachseite(&mut self, seite: usize) {
+        self.seite = seite;
+    }
+    #[cfg(test)]
+    pub fn seite(&self) -> usize {
+        self.seite
     }
     fn anfordern(&mut self, ctx: &Context, p: &Plan, stand: &Stand, wahl: Option<&str>) -> R<()> {
         p.aktuell()?;
@@ -939,6 +972,7 @@ Fachlich prüfen. Keine Freigabe.",
         }
     }
     pub fn zeigen(&mut self, ui: &mut Ui, p: &Plan, stand: &mut Stand, wahl: &mut Option<String>) {
+        let bereiche = crate::nachweise::liste(stand);
         let s = &mut stand.system;
         let vor = s.stand(p);
         ui.horizontal_wrapped(|ui| {
@@ -982,17 +1016,48 @@ Fachlich prüfen. Keine Freigabe.",
                 "Lasten",
                 "Netz und Lauf",
                 "Ergebnis",
-                "Stützen",
-                "Stahlbau",
-                "Holzbau",
-                "Erdbeben",
-                "Gründung",
             ]
             .iter()
             .enumerate()
             {
                 ui.selectable_value(&mut self.seite, i, *name);
             }
+            let aktuell = bereiche.iter().find(|f| f.id == self.seite).map(|v| v.name);
+            let angelegt = bereiche.iter().filter(|v| v.aktiv).count();
+            let text = aktuell.map(str::to_string).unwrap_or_else(|| {
+                if angelegt == 0 {
+                    "Bemessung".into()
+                } else {
+                    format!("Bemessung · {angelegt} angelegt")
+                }
+            });
+            if ui.available_size_before_wrap().x < 242. {
+                ui.end_row()
+            }
+            ComboBox::from_id_salt("Bemessungsbereich")
+                .selected_text(text)
+                .width(ui.available_width().min(230.))
+                .height(470.)
+                .show_ui(ui, |ui| {
+                    let mut vorher = "";
+                    for f in &bereiche {
+                        if vorher != f.gruppe {
+                            if !vorher.is_empty() {
+                                ui.separator();
+                            }
+                            ui.strong(f.gruppe);
+                            vorher = f.gruppe;
+                        }
+                        let text = if f.aktiv {
+                            format!("{} · angelegt", f.name)
+                        } else {
+                            f.name.into()
+                        };
+                        if ui.selectable_value(&mut self.seite, f.id, text).clicked() {
+                            ui.close_menu()
+                        }
+                    }
+                });
         });
         ui.separator();
         if self.seite == 0 {
@@ -1352,19 +1417,30 @@ Fachlich prüfen. Keine Freigabe.",
                 }
             }
         }
-        if (5..=9).contains(&self.seite) {
+        if bereiche.iter().any(|f| f.id == self.seite) {
             let fem = self
                 .fertig
                 .as_ref()
                 .filter(|(k, _)| k == &key && s.bestaetigt == key)
                 .map(|(_, e)| (&e.m, &e.l));
-            let alt = crate::system::hash(&(
-                &stand.stuetzen,
-                &stand.stahlbau,
-                &stand.holzbau,
-                &stand.erdbeben,
-                &stand.gruendung,
-            ));
+            // Ein gemeinsamer Prüfwert für alle Fachseiten. System wird separat geprüft.
+            macro_rules! fachstand {
+                () => {
+                    crate::system::hash(&(
+                        (&stand.erdbeben, &stand.gruendung, &stand.knicklast),
+                        (&stand.stuetzen, &stand.betonbrand, &stand.mauerwerk),
+                        (
+                            &stand.stahlbau,
+                            &stand.stahlbrand,
+                            &stand.stahlanschluss,
+                            &stand.verbund,
+                            &stand.aluminium,
+                        ),
+                        (&stand.holzbau, &stand.holzbrand, &stand.holzanschluss),
+                    ))
+                };
+            }
+            let alt = fachstand!();
             if let Some(id) = stand
                 .holzbau
                 .keys()
@@ -1378,13 +1454,28 @@ Fachlich prüfen. Keine Freigabe.",
             {
                 ui.colored_label(ui.visuals().error_fg_color,format!("{id} · Mehrere Baustoffnachweise am selben Stab. Zuordnung im jeweiligen Reiter bereinigen."));
             }
+            let alu = aluminium_ids(stand.aluminium.as_ref());
+            if let Some(id) = alu.iter().find(|id| {
+                stand.stahlbau.contains_key(**id)
+                    || stand.stahlbrand.contains_key(**id)
+                    || stand.stahlanschluss.values().any(|q| q.bauteil == **id)
+            }) {
+                ui.colored_label(ui.visuals().error_fg_color,format!("{id} · Aluminium und EC3 wurden gleichzeitig zugeordnet. Zuordnung im entsprechenden Bereich entfernen."));
+            }
             match self.seite {
                 5 => self
                     .stuetzen
                     .zeigen(ui, s, &mut stand.stuetzen, wahl, &key, fem),
-                6 => self
-                    .stahlbau
-                    .zeigen(ui, s, &mut stand.stahlbau, wahl.as_deref(), &key, fem),
+                6 => self.stahlbau.zeigen(
+                    ui,
+                    s,
+                    &mut stand.stahlbau,
+                    &alu,
+                    &verbund_ids(stand.verbund.as_ref()),
+                    wahl.as_deref(),
+                    &key,
+                    fem,
+                ),
                 7 => self
                     .holzbau
                     .zeigen(ui, s, &mut stand.holzbau, wahl.as_deref(), &key, fem),
@@ -1392,17 +1483,52 @@ Fachlich prüfen. Keine Freigabe.",
                 9 => self
                     .gruendung
                     .zeigen(ui, s, &mut stand.gruendung, &key, fem),
+                10 => self
+                    .betonbrand
+                    .zeigen(ui, s, &mut stand.betonbrand, &key, fem),
+                11 => self.holzanschluss.zeigen(
+                    ui,
+                    s,
+                    &mut stand.holzanschluss,
+                    wahl.as_deref(),
+                    &key,
+                    fem,
+                ),
+                12 => self.stahlbrand.zeigen(
+                    ui,
+                    s,
+                    &mut stand.stahlbrand,
+                    &alu,
+                    wahl.as_deref(),
+                    &key,
+                    fem,
+                ),
+                13 => self
+                    .mauerwerk
+                    .zeigen(ui, s, &mut stand.mauerwerk, &key, fem),
+                14 => self.verbund.zeigen(ui, s, &mut stand.verbund, &key, fem),
+                15 => {
+                    self.holzbrand
+                        .zeigen(ui, s, &mut stand.holzbrand, wahl.as_deref(), &key, fem)
+                }
+                16 => self.stahlanschluss.zeigen(
+                    ui,
+                    s,
+                    &mut stand.stahlanschluss,
+                    &alu,
+                    wahl.as_deref(),
+                    &key,
+                    fem,
+                ),
+                17 => self
+                    .aluminium
+                    .zeigen(ui, s, &mut stand.aluminium, &key, fem),
+                18 => self
+                    .knicklast
+                    .zeigen(ui, s, &mut stand.knicklast, &key, fem),
                 _ => unreachable!(),
             }
-            if alt
-                != crate::system::hash(&(
-                    &stand.stuetzen,
-                    &stand.stahlbau,
-                    &stand.holzbau,
-                    &stand.erdbeben,
-                    &stand.gruendung,
-                ))
-            {
+            if alt != fachstand!() {
                 self.geprueft = false;
             }
         }
@@ -1685,17 +1811,36 @@ Fachlich prüfen. Keine Freigabe.",
                 );
                 ui.add(
                     TextEdit::singleline(&mut self.pfad)
-                        .hint_text("Neuer Dateipfad mit .json")
+                        .hint_text("Neuer Dateipfad mit .html oder .json")
                         .desired_width(f32::INFINITY),
                 );
+                let ziel = std::path::Path::new(self.pfad.trim());
+                if ui
+                    .add_enabled(
+                        ziel.extension()
+                            .is_some_and(|x| x.eq_ignore_ascii_case("html")),
+                        Button::new("Druckbericht als HTML speichern"),
+                    )
+                    .clicked()
+                {
+                    self.meldung = p
+                        .aktuell()
+                        .and_then(|_| bericht(stand, p, e, self.geprueft))
+                        .and_then(|d| crate::pruefbericht::speichern(ziel, &d))
+                        .map_or_else(
+                            |e| e,
+                            |_| "Druckbericht gespeichert und wieder gelesen.".into(),
+                        );
+                }
                 for plan in [false, true] {
                     if ui
                         .add_enabled(
-                            !plan || self.geprueft && stand.auftrag.is_some(),
+                            ziel.extension().is_some_and(|x| x == "json")
+                                && (!plan || self.geprueft && stand.auftrag.is_some()),
                             Button::new(if plan {
                                 "Entwurf für PLAN speichern"
                             } else {
-                                "Rechenbericht speichern"
+                                "Rechendaten als JSON speichern"
                             }),
                         )
                         .clicked()
@@ -1762,7 +1907,37 @@ fn spitzen(e: &Ergebnis) -> std::collections::BTreeMap<(String, String), f64> {
     }
     werte
 }
+fn verbund_ids(v: Option<&crate::verbund::Eingabe>) -> std::collections::BTreeSet<&str> {
+    v.into_iter()
+        .flat_map(|e| &e.traeger)
+        .map(|t| t.id.as_str())
+        .filter(|id| !id.trim().is_empty())
+        .collect()
+}
+fn aluminium_ids(alu: Option<&crate::aluminium::Eingabe>) -> std::collections::BTreeSet<&str> {
+    alu.into_iter()
+        .flat_map(|a| &a.staebe)
+        .map(|a| a.id.as_str())
+        .filter(|id| !id.trim().is_empty())
+        .collect()
+}
 fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
+    let alu = aluminium_ids(stand.aluminium.as_ref());
+    for &id in &alu {
+        if stand.stahlbau.contains_key(id)
+            || stand.stahlbrand.contains_key(id)
+            || stand.stahlanschluss.values().any(|q| q.bauteil == id)
+            || stand.stuetzen.contains_key(id)
+            || stand.holzbau.contains_key(id)
+            || stand.holzbrand.contains_key(id)
+            || stand
+                .verbund
+                .as_ref()
+                .is_some_and(|v| v.traeger.iter().any(|q| q.id == id))
+        {
+            return Err(format!("{id} · Aluminium und anderer Baustoff im selben Nachweisstand. Zuerst Materialzuordnung berichtigen."));
+        }
+    }
     let s = &stand.system;
     let a = stand.auftrag.as_ref();
     let stuetzen = &stand.stuetzen;
@@ -1841,7 +2016,11 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
                 json!({"areaM2":a,"IyM4":iy,"IzM4":iz,"torsionConstantM4":j,"shearModulusKNM2":g});
         }
         if let Some(profil) = &t.stahlprofil {
-            member["steelSection"] = json!(profil);
+            if alu.contains(t.id.as_str()) {
+                member["aluminiumSection"] = json!(profil);
+            } else {
+                member["steelSection"] = json!(profil);
+            }
             member["envelopeM"] = member["sectionM"].take();
         }
         if let Some(grenze) = crate::stabschnitt::grenze(t) {
@@ -1890,12 +2069,21 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
             return Err(format!("{id} · Mehrere Baustoffe zur Stabbemessung gewählt. Zuordnung eindeutig festlegen."));
         }
     }
+    // EC4 bemisst Bau- und Endzustand getrennt. Nur auf ausdrückliche Eingabe
+    // auch den nackten Stahlträger unter der vollen Endlast nach EC3 prüfen.
+    let separat = alu
+        .union(&verbund_ids(stand.verbund.as_ref()))
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
     if !stahlbau.is_empty()
-        || s.teile
-            .iter()
-            .any(|t| t.stahlprofil.is_some() && t.rolle == Rolle::Tragend && !t.flaeche)
+        || s.teile.iter().any(|t| {
+            t.stahlprofil.is_some()
+                && t.rolle == Rolle::Tragend
+                && !t.flaeche
+                && !separat.contains(t.id.as_str())
+        })
     {
-        data["steelDesign"] = crate::stahlbau::ausgabe(stahlbau, s, &run, &e.m, &e.l);
+        data["steelDesign"] = crate::stahlbau::fuer_stahl(stahlbau, s, &run, &e.m, &e.l, &separat);
     }
     if !holzbau.is_empty() {
         data["timberDesign"] = crate::holzbau::ausgabe(holzbau, s, &run, &e.m, &e.l);
@@ -1903,11 +2091,66 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
     if let Some(v) = &stand.erdbeben {
         data["seismicDesign"] = crate::erdbeben::ausgabe(v, s, &run, &e.m, &e.l);
     }
+    if let Some(v) = &stand.knicklast {
+        data["elasticBuckling"] = crate::knicklast::ausgabe(v, s, &run, &e.m, &e.l);
+    }
     if let Some(v) = &stand.gruendung {
         data["foundationDesign"] = crate::gruendung::ausgabe(v, s, &run, &e.m, &e.l);
     }
     if !stuetzen.is_empty() {
-        data["columnDesign"] = crate::druckglied::ausgabe(stuetzen, s, &s.stand(p), &e.m, &e.l);
+        data["columnDesign"] = crate::druckglied::ausgabe(stuetzen, s, &run, &e.m, &e.l);
+    }
+    if stand.gruendung.is_some() || !stuetzen.is_empty() {
+        if let (Some(n), Some(modell)) = (
+            &s.norm,
+            a.and_then(|r| r["modelId"].as_str())
+                .or(p.modell.as_deref()),
+        ) {
+            if !p.lokal() {
+                let snap = crate::planauftrag::snapshot(
+                    &p.bezug.projekt_id,
+                    modell,
+                    &p.bezug.revision,
+                    &p.bezug.digest,
+                );
+                let quelle = json!({
+                    "projectId":p.bezug.projekt_id,"modelId":modell,"revisionId":p.bezug.revision,
+                    "snapshotHash":snap,"run":run,"country":n.country,"region":n.region,"generation":n.generation
+                });
+                for fach in ["foundationDesign", "columnDesign"] {
+                    if let Some(f) = data.get_mut(fach) {
+                        f["planReference"] = quelle.clone();
+                    }
+                }
+            }
+        }
+    }
+    if let Some(v) = &stand.mauerwerk {
+        data["masonryDesign"] = crate::mauerwerk::ausgabe(v, s, &run, &e.m, &e.l);
+    }
+    if let Some(v) = &stand.aluminium {
+        data["aluminiumDesign"] = crate::aluminium::ausgabe(v, s, &run, &e.m, &e.l);
+    }
+    if !stand.stahlanschluss.is_empty() {
+        data["steelConnections"] =
+            crate::stahlanschluss::ausgabe(&stand.stahlanschluss, s, &run, &e.m, &e.l);
+    }
+    if !stand.holzbrand.is_empty() {
+        data["timberFireDesign"] = crate::holzbrand::ausgabe(&stand.holzbrand, s, &run, &e.m, &e.l);
+    }
+    if let Some(v) = &stand.verbund {
+        data["compositeDesign"] = crate::verbund::ausgabe(v, s, &run, &e.m, &e.l);
+    }
+    if !stand.stahlbrand.is_empty() {
+        data["steelFireDesign"] =
+            crate::stahlbrand::fuer_stahl(&stand.stahlbrand, s, &run, &e.m, &e.l, &alu);
+    }
+    if !stand.holzanschluss.is_empty() {
+        data["timberConnections"] =
+            crate::holzanschluss::ausgabe(&stand.holzanschluss, s, &run, &e.m, &e.l);
+    }
+    if let Some(v) = &stand.betonbrand {
+        data["concreteFireDesign"] = crate::betonbrand::ausgabe(v, s, &run, &e.m, &e.l);
     }
     crate::schalenexport::schreiben(s, p, a, &e.m, &run, &mut data)?;
     Ok(data)

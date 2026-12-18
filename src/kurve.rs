@@ -224,10 +224,13 @@ pub fn netz(s: &System, p: &Plan, orte: &[[Punkt; 2]]) -> R<Netz> {
     }
     if s.lasten
         .iter()
-        .any(|l| !s.teile.iter().any(|t| t.id == l.id))
+        .any(|l| !l.thermisch && !s.teile.iter().any(|t| t.id == l.id))
     {
         return Err("Lastziel fehlt".into());
     }
+    modell
+        .lasten
+        .extend(s.lasten.iter().filter(|l| l.thermisch).cloned());
     let mut m = modell.linear(p, orte)?;
     for (abschnitt, original) in &ursprung {
         if let Some(wert) = m.querschnitte.remove(abschnitt) {

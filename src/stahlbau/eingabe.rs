@@ -40,7 +40,7 @@ pub fn profil_ui(ui: &mut Ui, t: &mut Körper) {
     if ui
         .checkbox(
             &mut aktiv,
-            "Stahlprofil für Steifigkeit, Eigengewicht und EC3",
+            "Profil für Steifigkeit und Eigengewicht · Stahl oder Aluminium",
         )
         .changed()
     {
@@ -880,6 +880,8 @@ impl Sicht {
         ui: &mut Ui,
         s: &System,
         liste: &mut Liste,
+        alu: &std::collections::BTreeSet<&str>,
+        verbund: &std::collections::BTreeSet<&str>,
         wahl: Option<&str>,
         run: &str,
         fem: Option<(&Netz, &Lauf)>,
@@ -890,7 +892,7 @@ impl Sicht {
         let ids = s
             .teile
             .iter()
-            .filter(|t| !t.flaeche && t.rolle == Rolle::Tragend)
+            .filter(|t| !t.flaeche && t.rolle == Rolle::Tragend && !alu.contains(t.id.as_str()))
             .map(|t| t.id.as_str())
             .collect::<Vec<_>>();
         let mut weg = None;
@@ -912,7 +914,13 @@ impl Sicht {
         let profile = s
             .teile
             .iter()
-            .filter(|t| t.rolle == Rolle::Tragend && !t.flaeche && t.stahlprofil.is_some())
+            .filter(|t| {
+                t.rolle == Rolle::Tragend
+                    && !t.flaeche
+                    && t.stahlprofil.is_some()
+                    && !alu.contains(t.id.as_str())
+                    && (!verbund.contains(t.id.as_str()) || liste.contains_key(&t.id))
+            })
             .collect::<Vec<_>>();
         let offen = profile
             .iter()
@@ -960,6 +968,9 @@ impl Sicht {
                     ui.selectable_value(&mut self.auswahl, id.into(), id);
                 }
             });
+        if verbund.contains(self.auswahl.as_str()) {
+            ui.label("Verbundträger. Bauphase und Nutzung unter Verbundbau prüfen. Der zusätzliche EC3-Nachweis hier belastet den Stahlquerschnitt mit allen ausgewählten Fällen ohne mitwirkende Betonplatte.");
+        }
         if alt != self.auswahl {
             self.filter.clear();
             self.fall.clear();

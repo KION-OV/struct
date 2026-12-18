@@ -379,5 +379,8 @@ mod haus_test;
 #[path = "platten_test.rs"]
 mod platten_test;
 #[cfg(test)]
+#[path = "stuetzen_test.rs"]
+mod stuetzen_test;
+#[cfg(test)]
 #[path = "traeger_test.rs"]
 mod traeger_test;

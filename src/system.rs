@@ -110,6 +110,10 @@ impl Default for Iteration {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Last {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub thermisch: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub brandbeleg: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub modell: Option<Box<crate::lastmodelle::Modell>>,
     pub fall: String,
@@ -452,16 +456,67 @@ impl System {
     }
     pub fn netz(&self, p: &Plan) -> R<Netz> {
         crate::lastmodelle::pruefen(self, p)?;
+        for l in &self.lasten {
+            if !l.thermisch {
+                if !l.brandbeleg.is_empty() {
+                    return Err(format!(
+                        "{} · Brandbegründung an mechanischer Last entfernen",
+                        l.fall
+                    ));
+                }
+                continue;
+            }
+            if !self
+                .norm
+                .as_ref()
+                .and_then(|n| n.aktionen.get(&l.fall))
+                .is_some_and(|a| a.art == crate::norm::Art::Ad)
+                || l.brandbeleg.trim().len() < 8
+                || self.lasten.iter().filter(|x| x.fall == l.fall).count() != 1
+                || !l.id.is_empty()
+                || !l.quelle.is_empty()
+                || l.v != [0.; 3]
+                || l.moment.is_some()
+                || l.punkt.is_some()
+                || l.lokal
+                || l.eigengewicht
+                || l.manuelles_gewicht
+                || l.modell.is_some()
+                || self
+                    .kombinationen
+                    .iter()
+                    .any(|k| k.faktoren.contains_key(&l.fall))
+            {
+                return Err(format!("{} · Reiner Temperaturbrand benötigt eine eigene außergewöhnliche Einwirkung Ad ohne mechanischen Lastanteil sowie eine Begründung zur Behandlung thermischer Zwängungen.",l.fall));
+            }
+        }
         if let Some(a) = &self.norm {
             let design = a.bilden(self)?;
+            for l in self.lasten.iter().filter(|l| l.thermisch) {
+                if !design.iter().any(|k| {
+                    k.kind == "ULS_ACC"
+                        && k.factors.get(&l.fall) == Some(&1.)
+                        && k.factors.iter().any(|(x, f)| {
+                            x != &l.fall && *f != 0. && a.aktionen[x].art != crate::norm::Art::Ad
+                        })
+                }) {
+                    return Err(format!(
+                        "{} · Brand ohne zugehörige mechanische G/Q-Kombination.",
+                        l.fall
+                    ));
+                }
+            }
             let mut s = self.clone();
             s.norm = None;
             s.kombinationen.extend(design.iter().map(|f| f.kombi()));
-            let mut m = s.netz(p)?;
+            let mut m = s.aus_einwirkungen(p)?;
             m.regelstand = hash(&(a, &design, &self.kombinationen));
             m.design = design;
             return Ok(m);
         }
+        self.aus_einwirkungen(p)
+    }
+    fn aus_einwirkungen(&self, p: &Plan) -> R<Netz> {
         crate::ideal::pruefen(self, p)?;
         for t in self.teile.iter().filter(|t| t.rolle == Rolle::Tragend) {
             crate::stabschnitt::pruefen(t)?;
@@ -794,6 +849,11 @@ impl System {
         }
         let mut eigen = BTreeSet::new();
         for l in &self.lasten {
+            // Für Ad ohne direkte Ersatzkraft bleibt der Lastvektor null.
+            // Der Ereignisfaktor gehört trotzdem zur außergewöhnlichen Kombination.
+            if l.thermisch {
+                continue;
+            }
             let t = self
                 .teile
                 .iter()
