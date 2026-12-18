@@ -1,6 +1,6 @@
 //! Eingaben kommen entweder aus dem mitgelieferten Teststand oder aus genau einer .kplan.
 //! Das Original wird nie als Fachentwurf verwendet oder verändert.
-mod bim;
+pub(crate) mod bim;
 mod haus;
 use crate::kplan;
 use serde::{Deserialize, Serialize};
@@ -349,8 +349,11 @@ impl Plan {
                     fach.linie = None;
                     fach.bereich = None;
                     fach.bogen = None;
-                    e.thick = 0.;
+                    fach.bim_faktor = Some(faktor);
                 }
+            }
+            if matches!(kind, "door" | "window") {
+                fach.oeffnungs_id = Some(e.id);
             }
             if let Some(h) = e.sill {
                 fach.bruestung_m = Some(h * faktor);

@@ -21,6 +21,8 @@ pub struct System {
     pub name: String,
     pub revision: String,
     pub teile: Vec<Körper>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub profile: BTreeMap<String, crate::ideal::Profil>,
     pub lager: Vec<Lager>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub arme: Vec<crate::anschluss::Anschluss>,
@@ -416,6 +418,7 @@ impl System {
             .collect()
     }
     pub fn netz(&self, p: &Plan) -> R<Netz> {
+        crate::ideal::pruefen(self, p)?;
         let orte = self.anker()?;
         let mut m = if self
             .teile
@@ -903,6 +906,7 @@ impl System {
         let mut s = System::quelle(neu);
         s.teilung = self.teilung;
         s.arme = self.arme.clone();
+        s.profile = self.profile.clone();
         s.iteration = self.iteration;
         let vorher = Self::quelle(alt);
         // Die Reihenfolge und der Geschossname können sich ändern. Eine lokale
@@ -1059,6 +1063,11 @@ impl System {
                 (Some(_), None) => s
                     .aenderungen
                     .push(format!("{} · entfernt. Lager und Lastpfade prüfen.", k.id)),
+            }
+        }
+        for id in self.profile.keys() {
+            if crate::ideal::quelle(alt, id) != crate::ideal::quelle(neu, id) {
+                s.aenderungen.push(format!("{id} · Profil, Geschoss oder Öffnung geändert. Ersatzflächen neu ableiten oder manuell abgleichen."));
             }
         }
         for (i, arm) in self.arme.iter().enumerate() {

@@ -18,33 +18,33 @@ pub(super) struct Decken {
     liste: BTreeMap<u32, Value>,
 }
 #[derive(Deserialize)]
-struct Decke {
-    id: u32,
-    ebene: usize,
-    unterkante: f64,
-    typ: Typ,
-    kontur: Vec<Pt>,
+pub struct Decke {
+    pub id: u32,
+    pub ebene: usize,
+    pub unterkante: f64,
+    pub typ: Typ,
+    pub kontur: Vec<Pt>,
     #[serde(default)]
-    oeffnungen: Vec<Loch>,
+    pub oeffnungen: Vec<Loch>,
     #[serde(default)]
-    gefaelle: Vec<Value>,
+    pub gefaelle: Vec<Value>,
     #[serde(default)]
-    raender: Vec<Value>,
+    pub raender: Vec<Value>,
 }
 #[derive(Deserialize)]
-struct Typ {
-    schichten: Vec<Schicht>,
+pub struct Typ {
+    pub schichten: Vec<Schicht>,
 }
 #[derive(Deserialize)]
-struct Schicht {
-    rolle: String,
-    stoff: String,
-    dicke: f64,
+pub struct Schicht {
+    pub rolle: String,
+    pub stoff: String,
+    pub dicke: f64,
 }
 #[derive(Deserialize)]
-struct Loch {
-    kontur: Vec<Pt>,
-    schichten: Option<Vec<usize>>,
+pub struct Loch {
+    pub kontur: Vec<Pt>,
+    pub schichten: Option<Vec<usize>>,
 }
 impl Decken {
     pub(super) fn lesen(
@@ -72,6 +72,7 @@ impl Decken {
             }
             let mut fach = Quelle {
                 bim: Some(raw),
+                bim_faktor: Some(f),
                 ..Default::default()
             };
             let token = if let Some(e) = other.iter().find(|e| e.slot == slot) {

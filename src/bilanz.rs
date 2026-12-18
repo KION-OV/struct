@@ -23,6 +23,10 @@ pub enum Rolle {
 pub struct Quelle {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bim: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bim_faktor: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oeffnungs_id: Option<u32>,
     pub linie: Option<[Punkt; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bogen: Option<crate::kurve::Bogen>,

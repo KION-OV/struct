@@ -116,7 +116,8 @@ fn haus_mit_keller_treppe_und_dach() {
     s.teile[j].gesperrt = true;
     s.teile[j].b = 0.23;
     kopf["book"]["house"]["levels"][1]["plate"]["slab"] = json!(0.24);
-    kopf["book"]["volumes"] = json!({"forms":{"1":{"key":"W","lean":0.08}}});
+    kopf["book"]["volumes"] =
+        json!({"forms":{"1":{"key":"W","lean":0.08,"bow":0.1,"end_depth":0.26,"end_height":3.2}}});
     kopf["book"]["decken"] = json!({"liste":{"9":{"id":9,"ebene":1,"unterkante":-0.32,"typ":{"schichten":[{"rolle":"unterdecke","stoff":"P","dicke":0.02},{"rolle":"tragschicht","stoff":"B","dicke":0.2}]},"kontur":plate(0.)["outline"],"oeffnungen":[{"kontur":plate(0.)["outline"],"schichten":[0]},{"kontur":[{"x":1,"y":1},{"x":2,"y":1},{"x":2,"y":2}],"schichten":[1]}]}}});
     schreiben(&kopf, 2);
     assert!(p.aktuell().is_err());
@@ -134,6 +135,7 @@ fn haus_mit_keller_treppe_und_dach() {
     assert!(!v.teile[j].offen.is_empty());
     assert!((v.hoehen["1. UG"] + 3.09).abs() < 1e-8);
     assert!(v.netz(&neu).is_err());
+    crate::ideal::profilfall(&neu);
     kopf["other"][3]["token"] = json!("item/1");
     schreiben(&kopf, 3);
     assert!(Plan::oeffnen(&datei, &stop).is_err());

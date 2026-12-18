@@ -991,6 +991,10 @@ Fachlich prüfen. Keine Freigabe.",
                 }
             });
             let mut uebertragen = false;
+            let profilteil = s
+                .teile
+                .get(self.auswahl)
+                .is_some_and(|t| s.profile.values().any(|g| g.ids.contains(&t.id)));
             if let Some(t) = s.teile.get_mut(self.auswahl) {
                 let quelle = p.index(&t.id);
                 if let Some(i) = quelle {
@@ -1006,7 +1010,9 @@ Fachlich prüfen. Keine Freigabe.",
                     )));
                 }
                 let vorher = t.clone();
-                ui.push_id(self.auswahl, |ui| bauteil(ui, t, quelle.is_some()));
+                ui.push_id(self.auswahl, |ui| {
+                    bauteil(ui, t, quelle.is_some() || profilteil)
+                });
                 if *t != vorher && t.gesperrt == vorher.gesperrt && t.rolle != Rolle::Offen {
                     t.gesperrt = true;
                 }
@@ -1057,10 +1063,16 @@ Fachlich prüfen. Keine Freigabe.",
                 {
                     self.seite = 1;
                 }
-                if quelle.is_none() && ui.button("Lokales Bauteil entfernen").clicked() {
+                if !profilteil
+                    && quelle.is_none()
+                    && ui.button("Lokales Bauteil entfernen").clicked()
+                {
                     s.teile.remove(self.auswahl);
                     *wahl = None;
                 }
+            }
+            if let Some(id) = wahl.clone() {
+                crate::ideal::editor(ui, s, p, &id, wahl, &mut self.meldung);
             }
             if uebertragen {
                 if let Some(q) = s.teile.get(self.auswahl).cloned() {
@@ -1272,7 +1284,11 @@ Fachlich prüfen. Keine Freigabe.",
                 ComboBox::from_id_salt("ergebnis-id")
                     .selected_text(wahl.as_deref().unwrap_or("Bauteil auswählen"))
                     .show_ui(ui, |ui| {
-                        for t in s.teile.iter().filter(|t| t.rolle == Rolle::Tragend) {
+                        for t in s
+                            .teile
+                            .iter()
+                            .filter(|t| t.rolle == Rolle::Tragend || s.profile.contains_key(&t.id))
+                        {
                             ui.selectable_value(wahl, Some(t.id.clone()), &t.id);
                         }
                     });
@@ -1288,7 +1304,22 @@ Fachlich prüfen. Keine Freigabe.",
                     }
                     });
                 }
+                if let Some((id, _)) = s
+                    .profile
+                    .iter()
+                    .find(|(_, g)| wahl.as_ref().is_some_and(|k| g.ids.contains(k)))
+                {
+                    if ui.button(format!("Gesamter PLAN-Körper {id}")).clicked() {
+                        *wahl = Some(id.clone());
+                    }
+                }
                 let id = wahl.as_deref().unwrap_or_default();
+                let gehoert = |key: &String| {
+                    key == id || s.profile.get(id).is_some_and(|g| g.ids.contains(key))
+                };
+                if s.profile.contains_key(id) {
+                    ui.label("Teilflächen haben eigene lokale Achsen. Zum Vergleich globale Tensoren verwenden.");
+                }
                 if let Some([x, y, z]) = e.m.rahmen.get(id) {
                     ui.label(txt(format!(
                         "Flächenachsen in XYZ · x {x:.3?} · y {y:.3?} · n {z:.3?}"
@@ -1296,12 +1327,12 @@ Fachlich prüfen. Keine Freigabe.",
                 }
                 let mut knoten = std::collections::BTreeSet::new();
                 for (a, b, _, _, k) in &e.m.staebe {
-                    if k == id {
+                    if gehoert(k) {
                         knoten.extend([*a, *b]);
                     }
                 }
                 for (q, _, k) in &e.m.schalen {
-                    if k == id {
+                    if gehoert(k) {
                         knoten.extend(q.iter().copied());
                     }
                 }
@@ -1315,7 +1346,7 @@ Fachlich prüfen. Keine Freigabe.",
                     e.m.arme
                         .iter()
                         .enumerate()
-                        .filter(|(_, a)| id.is_empty() || a.id == id || a.ziel == id)
+                        .filter(|(_, a)| id.is_empty() || gehoert(&a.id) || gehoert(&a.ziel))
                 {
                     let kraft = &f.armkraefte[i];
                     ui.strong(format!(
@@ -1397,14 +1428,14 @@ Fachlich prüfen. Keine Freigabe.",
                                 for (k, f) in e.l.faelle.iter().enumerate() {
                                     if flaeche {
                                         for (i, (_, _, ziel)) in e.m.schalen.iter().enumerate() {
-                                            if ziel == id {
+                                            if gehoert(ziel) {
                                                 pruefe(f.mitte[i][j], k, i, "Mitte")
                                             }
                                         }
                                     } else {
                                         for (i, (_, _, _, _, ziel)) in e.m.staebe.iter().enumerate()
                                         {
-                                            if ziel == id {
+                                            if gehoert(ziel) {
                                                 pruefe(-f.enden[i][j], k, i, "A");
                                                 pruefe(f.enden[i][6 + j], k, i, "B");
                                             }
@@ -1436,7 +1467,7 @@ Fachlich prüfen. Keine Freigabe.",
                             ui.monospace(format!("K{k} {:+.5?}", f.u[k]));
                         }
                         for (i, (a, b, _, _, k)) in e.m.staebe.iter().enumerate() {
-                            if k == id {
+                            if gehoert(k) {
                                 ui.label(format!(
                                     "K{a} → K{b} · lokale Endkräfte N Vy Vz Mt My Mz · kN und kNm"
                                 ));
@@ -1446,7 +1477,7 @@ Fachlich prüfen. Keine Freigabe.",
                             }
                         }
                         for (i, (q, _, k)) in e.m.schalen.iter().enumerate() {
-                            if k == id {
+                            if gehoert(k) {
                                 ui.label(format!(
                                     "{q:?} · innere Knotenkräfte {} in kN {:+.4?}",
                                     normal(&e.m, q),
@@ -1455,7 +1486,7 @@ Fachlich prüfen. Keine Freigabe.",
                                 let v = f.mitte[i];
                                 if let Some(&basis) = e.m.basis(i,k) {
                                     let (n, m, q) = global(basis, v);
-                                    if e.m.segmentbasis.contains_key(&i){ui.label(format!("Element {i} · x y n in XYZ {basis:.4?}"));}
+                                    if s.profile.contains_key(id)||e.m.segmentbasis.contains_key(&i){ui.label(format!("Element {i} · x y n in XYZ {basis:.4?}"));}
                                     ui.label(format!("Global · N {n:+.3?} kN/m · M {m:+.3?} kNm/m · Q {q:+.3?} kN/m"));
                                     ui.label(txt("Tensoren XX YY ZZ XY XZ YZ · Querkraft XYZ"));
                                 }
@@ -1578,14 +1609,31 @@ fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool
     for (i, b) in e.m.staebe.iter().enumerate() {
         referenzen.entry(b.4.clone()).or_default().push(i);
     }
-    let max = spitzen(e);
+    let mut max = spitzen(e);
     let mut flaechen = std::collections::BTreeMap::<String, Vec<usize>>::new();
     for (i, (_, _, id)) in e.m.schalen.iter().enumerate() {
         flaechen.entry(id.clone()).or_default().push(i);
     }
+    for (id, g) in &s.profile {
+        let indices: Vec<_> =
+            e.m.schalen
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (_, _, k))| g.ids.contains(k).then_some(i))
+                .collect();
+        flaechen.insert(id.clone(), indices);
+        for fall in &e.m.faelle {
+            let wert = g
+                .ids
+                .iter()
+                .filter_map(|k| max.get(&(k.clone(), fall.clone())).copied())
+                .fold(0., f64::max);
+            max.insert((id.clone(), fall.clone()), wert);
+        }
+    }
     let objektwerte:Vec<_>=s.teile.iter().map(|t|{
         let faelle:Vec<_>=e.m.faelle.iter().map(|fall|json!({"case":fall,"maxDisplacementMm":max.get(&(t.id.clone(),fall.clone()))})).collect();
-        json!({"objectId":t.id,"localReference":t.id.starts_with("lokal/"),"rigidLinkIndices":e.m.arme.iter().enumerate().filter_map(|(i,a)|(a.id==t.id||a.ziel==t.id).then_some(i)).collect::<Vec<_>>(),"sourceRevision":p.bezug.revision,"role":t.rolle,"replacement":t.ersatz,"barIndices":referenzen.get(&t.id),"faceIndices":flaechen.get(&t.id),"cases":faelle,"run":run,"designApproved":false})
+        json!({"objectId":t.id,"profileParts":s.profile.get(&t.id).map(|g|&g.ids),"planParent":s.profile.iter().find(|(_,g)|g.ids.contains(&t.id)).map(|(id,_)|id),"localReference":t.id.starts_with("lokal/")||p.index(&t.id).is_none(),"rigidLinkIndices":e.m.arme.iter().enumerate().filter_map(|(i,a)|(a.id==t.id||a.ziel==t.id).then_some(i)).collect::<Vec<_>>(),"sourceRevision":p.bezug.revision,"role":t.rolle,"replacement":t.ersatz,"barIndices":referenzen.get(&t.id),"faceIndices":flaechen.get(&t.id),"cases":faelle,"run":run,"designApproved":false})
     }).collect();
     let members:Vec<_>=s.teile.iter().filter_map(|t|{
  let bars=referenzen.get(&t.id)?;

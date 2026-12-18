@@ -11,6 +11,7 @@ mod design;
 mod entwurf;
 mod fach;
 mod fem;
+mod ideal;
 mod kplan;
 mod kurve;
 mod last;

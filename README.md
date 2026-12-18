@@ -82,3 +82,5 @@ Die [Entwicklungsanleitung](docs/Entwicklung.md) beschreibt die Codebereiche, de
 Internes KIONOV-Projekt. Die mitgelieferten Schriften und Symbole behalten ihre jeweiligen [Lizenzhinweise](assets/).
 
 Für einseitige Lager, Zug- oder Druckstäbe und Balken II. Ordnung siehe [Lastschritte und Eingabegrenzen](docs/Fachstand.md#lastschritte-und-einseitige-wirkung). Dort ist auch die manuelle Klärung von PLAN-Profilwänden und Schichtdecken beschrieben.
+
+[PLAN-Profile in bearbeitbare Mittelflächen überführen](docs/Fachstand.md#plan-wandprofile-und-schichtdecken) beschreibt die Vorschau, die Zuordnung zur Geschossplatte, die Material- und Lastübernahme und den Ergebnisbezug.
