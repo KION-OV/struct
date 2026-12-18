@@ -20,6 +20,7 @@ mod planauftrag;
 mod polygon;
 mod profil;
 mod schnitt;
+mod stabschnitt;
 mod system;
 
 use eframe::egui;
@@ -30,6 +31,7 @@ fn main() -> Result<(), String> {
     let mut beispiel = false;
     let mut ausgabe = None;
     let mut entwurf = None;
+    let mut laden = None;
     let mut pruefen = false;
     let mut grat = false;
     let mut netz = None;
@@ -37,6 +39,12 @@ fn main() -> Result<(), String> {
     let mut size = [1440., 900.];
     while let Some(a) = args.next() {
         match a.to_str() {
+            Some("--entwurf") => {
+                if laden.is_some() {
+                    return Err("Nur einen Entwurf öffnen.".into());
+                }
+                laden = Some(PathBuf::from(args.next().ok_or("Fachentwurf fehlt")?));
+            }
             Some("--rechnen") => {
                 entwurf = Some(PathBuf::from(args.next().ok_or("Fachentwurf fehlt")?))
             }
@@ -72,7 +80,7 @@ fn main() -> Result<(), String> {
                 size = [w as f32, h as f32]
             }
             Some("--help" | "-h") => {
-                println!("{} [Projekt.kplan] [--beispiel] [--check] [--rechnen Entwurf.json] [--vorschlag Entwurf.json] [--fem 2|4|6] [--grat] [--size 1440x900] [--capture Ausgabe.png]",profil::NAME);
+                println!("{} [Projekt.kplan] [--beispiel] [--check] [--entwurf Entwurf.json] [--rechnen Entwurf.json] [--vorschlag Entwurf.json] [--fem 2|4|6] [--grat] [--size 1440x900] [--capture Ausgabe.png]",profil::NAME);
                 return Ok(());
             }
             _ if pfad.is_none()
@@ -84,6 +92,16 @@ fn main() -> Result<(), String> {
             }
             _ => return Err("Unbekannter Parameter. --help zeigt die Optionen.".into()),
         }
+    }
+    if laden.is_some()
+        && (pfad.is_none()
+            || beispiel
+            || pruefen
+            || netz.is_some()
+            || ausgabe.is_some()
+            || entwurf.is_some())
+    {
+        return Err("--entwurf benötigt die zugehörige .kplan und öffnet die Oberfläche.".into());
     }
     if let Some(path) = entwurf {
         if netz.is_some() || ausgabe.is_some() || pruefen || bild.is_some() || beispiel {
@@ -138,6 +156,9 @@ fn main() -> Result<(), String> {
         );
         return Ok(());
     }
+    let stand = laden
+        .map(|path| entwurf::lesen(&path, &quelle))
+        .transpose()?;
     let capture = bild.is_some();
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size(size)
@@ -166,7 +187,11 @@ fn main() -> Result<(), String> {
             if capture {
                 cc.egui_ctx.set_pixels_per_point(1.)
             }
-            Ok(Box::new(app::App::neu(&cc.egui_ctx, quelle, grat, bild)))
+            let mut app = app::App::neu(&cc.egui_ctx, quelle, grat, bild);
+            if let Some(s) = stand {
+                app.wiederherstellen(s);
+            }
+            Ok(Box::new(app))
         }),
     )
     .map_err(|e| e.to_string())

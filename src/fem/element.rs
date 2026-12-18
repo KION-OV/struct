@@ -1,11 +1,7 @@
 //! Lokale Steifigkeitsmatrizen für Stäbe und Rechteckschalen. Einheiten kN und m.
-use super::{abzug, kreuz, norm, Punkt};
+use super::{abzug, norm, Punkt};
 pub type Matrix = Vec<Vec<f64>>;
 
-fn einheit(x: Punkt) -> Punkt {
-    let l = norm(x);
-    x.map(|v| v / l)
-}
 pub fn stab(
     a: Punkt,
     b: Punkt,
@@ -20,14 +16,7 @@ pub fn stab(
     let gmod = em / (2. * (1. + nu));
     let delta = abzug(b, a);
     let laenge = norm(delta);
-    let x = einheit(delta);
-    let oben = if x[2].abs() > 0.95 {
-        [1., 0., 0.]
-    } else {
-        [0., 0., 1.]
-    };
-    let z = einheit(kreuz(x, kreuz(oben, x)));
-    let t = [x, kreuz(z, x), z];
+    let t = crate::stabschnitt::achsen(delta);
     let d = w.min(h);
     let e = w.max(h);
     let j = e * d.powi(3) * (1. / 3. - 0.21 * (d / e) * (1. - (d / e).powi(4) / 12.));

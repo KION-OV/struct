@@ -374,3 +374,7 @@ mod tests {
 #[cfg(test)]
 #[path = "plan/haus_test.rs"]
 mod haus_test;
+
+#[cfg(test)]
+#[path = "traeger_test.rs"]
+mod traeger_test;

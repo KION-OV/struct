@@ -258,6 +258,24 @@ impl App {
             false,
         );
     }
+    pub fn wiederherstellen(&mut self, s: Stand) {
+        self.platz.wechsel(None);
+        self.stand = s.clone();
+        self.gesichert = s;
+        self.datei_bestaetigt = true;
+        self.historie.clear();
+        self.wieder.clear();
+        self.wahl = self
+            .stand
+            .markierung
+            .clone()
+            .or_else(|| startziel(&self.plan));
+        if let Some(v) = self.auswahl() {
+            self.plan.aktiv = v.geschoss;
+        }
+        self.weg(Seite::Arbeit);
+        self.melden("Entwurf zum aktuellen PLAN-Stand geöffnet.", false)
+    }
     fn neuer_stand(&mut self, p: Plan) {
         let seite = if p.bezug.beispiel || p.lokal() {
             Seite::Arbeit
@@ -361,22 +379,7 @@ impl App {
                         if let Some(p) = lokal {
                             self.neuer_stand(p)
                         }
-                        self.platz.wechsel(None);
-                        self.stand = s.clone();
-                        self.gesichert = s;
-                        self.datei_bestaetigt = true;
-                        self.historie.clear();
-                        self.wieder.clear();
-                        self.wahl = self
-                            .stand
-                            .markierung
-                            .clone()
-                            .or_else(|| startziel(&self.plan));
-                        if let Some(v) = self.auswahl() {
-                            self.plan.aktiv = v.geschoss;
-                        }
-                        self.weg(Seite::Arbeit);
-                        self.melden("Entwurf zum aktuellen PLAN-Stand geöffnet.", false)
+                        self.wiederherstellen(s);
                     }
                     Err(e) => self.melden(e, true),
                 }

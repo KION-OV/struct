@@ -86,3 +86,9 @@ Für einseitige Lager, Zug- oder Druckstäbe und Balken II. Ordnung siehe [Lasts
 [PLAN-Profile in bearbeitbare Mittelflächen überführen](docs/Fachstand.md#plan-wandprofile-und-schichtdecken) beschreibt die Vorschau, die Zuordnung zur Geschossplatte, die Material- und Lastübernahme und den Ergebnisbezug.
 
 [Dachgebundene Wandköpfe](docs/Fachstand.md#dachgebundene-wandköpfe) erläutert die automatische Dachunterseite, manuelle Höhenstationen und die optionale starre Kopplung.
+
+### Fachentwurf direkt öffnen
+
+`kionov-struct.exe Traeger.kplan --entwurf Tragwerk.json` öffnet die bearbeitbare Fachansicht mit dem gespeicherten Stand. Beim Öffnen gelten dieselben Prüfungen wie beim manuellen Laden. Eine abweichende Revision wird abgewiesen. Es startet keine automatische Rechnung oder Freigabe.
+
+`kionov-struct.exe Traeger.kplan --rechnen Tragwerk.json` berechnet einen bestätigten Stand erneut und schreibt den JSON-Bericht auf die Standardausgabe. [Stabschnitte und Übergabe an REBAR](docs/Fachstand.md#stabschnitte-und-übergabe-an-rebar) erläutert Stationsraster, Schnittufer und Geltungsbereich.

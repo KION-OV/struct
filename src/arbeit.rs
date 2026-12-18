@@ -22,6 +22,7 @@ struct Ergebnis {
 }
 #[derive(Default)]
 pub struct Platz {
+    schnitte: crate::stabschnitt::Anzeige,
     pub ebene: usize,
     pub meldung: String,
     auswahl: usize,
@@ -298,6 +299,9 @@ fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
         if t.verhalten.is_some() {
             ui.label(txt("Unter Netz und Lauf Lastschritte aktivieren. Axialstäbe mit beiden Biegegelenken und ohne Linienlast. II. Ordnung ohne Endfreigaben, Teilung ab 2."));
         }
+    }
+    if t.rolle == Rolle::Tragend {
+        crate::stabschnitt::eingabe(ui, t);
     }
     ui.label(txt("Begründung und Annahmen"));
     ui.add(
@@ -1016,6 +1020,8 @@ Fachlich prüfen. Keine Freigabe.",
                 ui.push_id(self.auswahl, |ui| {
                     bauteil(ui, t, quelle.is_some() || profilteil)
                 });
+                let mut vorher = vorher;
+                vorher.raster = t.raster.clone();
                 if *t != vorher && t.gesperrt == vorher.gesperrt && t.rolle != Rolle::Offen {
                     t.gesperrt = true;
                 }
@@ -1414,7 +1420,14 @@ Fachlich prüfen. Keine Freigabe.",
                             self.fall = j;
                         }
                     }
-                    ui.collapsing("Schnittgrößen · maßgebende Fälle", |ui| {
+                    if let Some(t) = s
+                        .teile
+                        .iter()
+                        .find(|t| t.id == id && !t.flaeche && t.rolle == Rolle::Tragend)
+                    {
+                        self.schnitte.zeigen(ui, t, &e.m, &e.l, &mut self.fall);
+                    }
+                    ui.collapsing("Elementenden und Schalenmitten · Betragsmaxima", |ui| {
                         for flaeche in [false, true] {
                             let namen: &[&str] = if flaeche {
                                 &["Nx", "Ny", "Nxy", "Mx", "My", "Mxy", "Qx", "Qy"]
@@ -1546,7 +1559,8 @@ Fachlich prüfen. Keine Freigabe.",
                         .clicked()
                     {
                         let data = bericht(s, p, e, stand.auftrag.as_ref(), self.geprueft);
-                        self.meldung = export(p, stand.auftrag.as_ref(), plan, data)
+                        self.meldung = data
+                            .and_then(|data| export(p, stand.auftrag.as_ref(), plan, data))
                             .and_then(|v| schreiben(&self.pfad, &v))
                             .map_or_else(|e| e, |_| "Datei gespeichert und wieder gelesen.".into());
                     }
@@ -1606,7 +1620,37 @@ fn spitzen(e: &Ergebnis) -> std::collections::BTreeMap<(String, String), f64> {
     }
     werte
 }
-fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool) -> Value {
+fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool) -> R<Value> {
+    if let Some(req) = a {
+        let b = &p.bezug;
+        let model = req["modelId"]
+            .as_str()
+            .filter(|x| !x.trim().is_empty())
+            .ok_or("PLAN-Modell fehlt")?;
+        let mut focus = std::collections::BTreeSet::new();
+        for entry in req["focus"].as_array().ok_or("PLAN-Fokus fehlt")? {
+            let key = entry.as_str().ok_or("PLAN-Kennung fehlt")?;
+            if !focus.insert(key) || p.index(key).is_none() {
+                return Err(format!("PLAN-Fokus {key} fehlt oder ist doppelt"));
+            }
+        }
+        if req["schemaVersion"] != "kionov.plan-handoff/1"
+            || req["source"] != "KIONOV.plan"
+            || req["operationId"]
+                .as_str()
+                .is_none_or(|x| x.trim().is_empty())
+            || req["projectId"] != b.projekt_id
+            || req["revisionId"] != b.revision
+            || req["appId"] != "struct"
+            || req["scope"] != "wholeBuilding"
+            || req["tool"] != "deriveSystem"
+            || p.modell.as_ref().is_some_and(|x| x != model)
+            || req["snapshotHash"]
+                != crate::planauftrag::snapshot(&b.projekt_id, model, &b.revision, &b.digest)
+        {
+            return Err("PLAN-Auftrag und Rechenstand stimmen nicht überein".into());
+        }
+    }
     let run = s.stand(p);
     let mut referenzen = std::collections::BTreeMap::<String, Vec<usize>>::new();
     for (i, b) in e.m.staebe.iter().enumerate() {
@@ -1638,10 +1682,27 @@ fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool
         let faelle:Vec<_>=e.m.faelle.iter().map(|fall|json!({"case":fall,"maxDisplacementMm":max.get(&(t.id.clone(),fall.clone()))})).collect();
         json!({"objectId":t.id,"profileParts":s.profile.get(&t.id).map(|g|&g.ids),"planParent":s.profile.iter().find(|(_,g)|g.ids.contains(&t.id)).map(|(id,_)|id),"localReference":t.id.starts_with("lokal/")||p.index(&t.id).is_none(),"rigidLinkIndices":e.m.arme.iter().enumerate().filter_map(|(i,a)|(a.id==t.id||a.ziel==t.id).then_some(i)).collect::<Vec<_>>(),"sourceRevision":p.bezug.revision,"role":t.rolle,"replacement":t.ersatz,"barIndices":referenzen.get(&t.id),"faceIndices":flaechen.get(&t.id),"cases":faelle,"run":run,"designApproved":false})
     }).collect();
-    let members:Vec<_>=s.teile.iter().filter_map(|t|{
- let bars=referenzen.get(&t.id)?;
- Some(json!({"memberId":t.id,"projectId":p.bezug.projekt_id,"modelId":a.map(|r|&r["modelId"]),"revisionId":p.bezug.revision,"snapshotHash":a.map(|r|&r["snapshotHash"]),"curveM":t.bogen,"axisM":t.punkte,"offsetM":t.versatz,"sectionM":[t.b,t.h],"elementIndices":bars,"run":run,"release":null,"designApproved":false}))
- }).collect();
+    let mut members = vec![];
+    let mut anzahl = 0;
+    for t in &s.teile {
+        let Some(bars) = referenzen.get(&t.id) else {
+            continue;
+        };
+        let mut member = json!({"memberId":t.id,"projectId":p.bezug.projekt_id,"modelId":a.map(|r|&r["modelId"]),"revisionId":p.bezug.revision,"snapshotHash":a.map(|r|&r["snapshotHash"]),"curveM":t.bogen,"axisM":t.punkte,"offsetM":t.versatz,"sectionM":[t.b,t.h],"elementIndices":bars,"run":run,"release":null,"designApproved":false});
+        if let Some(grenze) = crate::stabschnitt::grenze(t) {
+            member["sectionLimit"] = json!(grenze);
+        } else {
+            let reihe = crate::stabschnitt::auswerten(t, &e.m, &e.l, bars)?;
+            anzahl += reihe.cases.iter().map(|c| c.samples.len()).sum::<usize>();
+            if anzahl > 500000 {
+                return Err(
+                    "Mehr als 500000 Schnittwerte · Fallzahl oder Auflösung reduzieren".into(),
+                );
+            }
+            reihe.ausgabe(&mut member);
+        }
+        members.push(member);
+    }
     let globalwerte: Vec<_> =
         e.l.faelle
             .iter()
@@ -1653,7 +1714,9 @@ fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool
                     .collect::<Vec<_>>()
             })
             .collect();
-    json!({"analysis":if s.iteration.is_some(){"incremental"}else{"linear"},"storeys":p.geschosse,"rigidLinks":e.m.arme,"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","drehung":"rad","armkraefte":"arm on node XYZ [kN, kN, kN, kNm, kNm, kNm]","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}})
+    Ok(
+        json!({"analysis":if s.iteration.is_some(){"incremental"}else{"linear"},"storeys":p.geschosse,"rigidLinks":e.m.arme,"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","drehung":"rad","armkraefte":"arm on node XYZ [kN, kN, kN, kNm, kNm, kNm]","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}}),
+    )
 }
 fn export(p: &Plan, a: Option<&Value>, an_plan: bool, data: Value) -> R<Value> {
     p.aktuell()?;
@@ -1679,13 +1742,7 @@ pub fn erneut(p: &Plan, stand: &Stand) -> R<Value> {
     let m = s.netz(p)?;
     let l = fem::rechnen(&m, false)?;
     p.aktuell()?;
-    Ok(bericht(
-        s,
-        p,
-        &Ergebnis { m, l },
-        stand.auftrag.as_ref(),
-        false,
-    ))
+    bericht(s, p, &Ergebnis { m, l }, stand.auftrag.as_ref(), false)
 }
 
 #[test]

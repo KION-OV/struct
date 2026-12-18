@@ -41,6 +41,8 @@ pub struct System {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Körper {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raster: Option<crate::stabschnitt::Raster>,
     pub id: String,
     pub geschoss: String,
     pub rolle: Rolle,
@@ -419,6 +421,9 @@ impl System {
     }
     pub fn netz(&self, p: &Plan) -> R<Netz> {
         crate::ideal::pruefen(self, p)?;
+        for t in self.teile.iter().filter(|t| t.rolle == Rolle::Tragend) {
+            crate::stabschnitt::pruefen(t)?;
+        }
         let orte = self.anker()?;
         let mut m = if self
             .teile
@@ -663,19 +668,7 @@ impl System {
                         t.id
                     ));
                 }
-                let x = einheit(d);
-                let z = einheit(kreuz(
-                    x,
-                    kreuz(
-                        if x[2].abs() > 0.95 {
-                            [1., 0., 0.]
-                        } else {
-                            [0., 0., 1.]
-                        },
-                        x,
-                    ),
-                ));
-                achsen.insert(&t.id, [x, kreuz(z, x), z]);
+                achsen.insert(&t.id, crate::stabschnitt::achsen(d));
                 let mut schnitt = vec![0., 1.];
                 {
                     schnitt.extend(
@@ -1040,6 +1033,7 @@ impl System {
                         let t = &mut s.teile[j];
                         let alt = &altvorschlag.teile[i];
                         t.verhalten = k.verhalten;
+                        t.raster = k.raster.clone();
                         if k.verhalten.is_some() {
                             t.gelenke = k.gelenke;
                         }
