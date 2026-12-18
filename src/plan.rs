@@ -387,6 +387,26 @@ impl Plan {
             }
             Vec::new()
         };
+        for t in &mut teile {
+            let Some(v) = t.fach.bim.as_ref() else {
+                continue;
+            };
+            if v["head"].is_null() {
+                continue;
+            }
+            let key = &v["head"]["roof"];
+            let mut treffer = h.book.volumes.bodies.iter().filter(|b| &b["id"] == key);
+            let dach = match (treffer.next(), treffer.next()) {
+                (Some(b), None)
+                    if key.as_str().is_some_and(|s| !s.trim().is_empty())
+                        && b["kind"] == "roof" =>
+                {
+                    b.clone()
+                }
+                _ => serde_json::json!({"error":"Bezugsdach fehlt oder ist nicht eindeutig"}),
+            };
+            t.fach.bezugsdach = Some(dach);
+        }
         if let Some(id) = formen.keys().next() {
             return Err(format!("BIM-10 · Wand {id} fehlt im PLAN-Stand"));
         }

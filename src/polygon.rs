@@ -26,6 +26,15 @@ fn auf(a: XY, b: XY, p: XY) -> bool {
     cross(a, b, p).abs() <= EPS * dist(a, b)
         && (0..2).all(|j| p[j] >= a[j].min(b[j]) - EPS && p[j] <= a[j].max(b[j]) + EPS)
 }
+pub(crate) fn pruefe_ring_xy(r: &[Punkt]) -> R<()> {
+    pruefe(&r.iter().map(|p| [p[0], p[1]]).collect::<Vec<_>>())
+}
+pub(crate) fn innen_xy(r: &[Punkt], p: Punkt) -> bool {
+    drin(
+        &r.iter().map(|a| [a[0], a[1]]).collect::<Vec<_>>(),
+        [p[0], p[1]],
+    )
+}
 fn drin(r: &[XY], p: XY) -> bool {
     let mut innen = false;
     for (a, b) in kanten(r) {

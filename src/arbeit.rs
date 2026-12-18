@@ -1002,6 +1002,9 @@ Fachlich prüfen. Keine Freigabe.",
                     if let Some(b) = &q.fach.bim {
                         ui.collapsing("PLAN · Originalprofil und Schichten", |ui| {
                             ui.monospace(serde_json::to_string_pretty(b).unwrap_or_default());
+                            if let Some(d) = &q.fach.bezugsdach {
+                                ui.monospace(serde_json::to_string_pretty(d).unwrap_or_default());
+                            }
                         });
                     }
                     ui.label(txt(format!(

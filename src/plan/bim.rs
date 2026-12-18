@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 #[derive(Default, Deserialize)]
 pub(super) struct Volumen {
     #[serde(default)]
+    pub bodies: Vec<Value>,
+    #[serde(default)]
     pub forms: BTreeMap<u32, Value>,
 }
 #[derive(Default, Deserialize)]

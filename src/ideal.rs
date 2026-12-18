@@ -9,6 +9,9 @@ use crate::{
 use eframe::egui::{pos2, vec2, DragValue, Rect, Sense, Shape, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[path = "dach.rs"]
+mod dach;
+use dach::Dach;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,6 +21,12 @@ pub struct Profil {
     fuss: f64,
     kopf: f64,
     ende: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    hoehen: Vec<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    ziel: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    kanten: Vec<[Punkt; 2]>,
     pub ids: Vec<String>,
     stand: String,
     parameter: String,
@@ -30,6 +39,9 @@ impl Default for Profil {
             fuss: 0.,
             kopf: 0.,
             ende: None,
+            hoehen: vec![],
+            ziel: String::new(),
+            kanten: vec![],
             ids: vec![],
             stand: String::new(),
             parameter: String::new(),
@@ -46,6 +58,9 @@ pub fn quelle(p: &Plan, id: &str) -> String {
         .iter()
         .filter(|x| x.bezug.as_deref() == Some(id))
         .collect();
+    if let Some(b) = &t.fach.bezugsdach {
+        return hash(&(t, p.geschosse.get(t.geschoss), o, dach::datum(p, b)));
+    }
     hash(&(t, p.geschosse.get(t.geschoss), o))
 }
 fn feld(t: &Körper, rand: Vec<Punkt>, b: f64, code: &str) -> Körper {
@@ -78,7 +93,12 @@ fn punkt(v: &Value, k: &str) -> R<Pt> {
 }
 impl Profil {
     fn key(&self) -> String {
-        hash(&(self.teilung, self.toleranz, self.fuss, self.kopf, self.ende))
+        let basis = (self.teilung, self.toleranz, self.fuss, self.kopf, self.ende);
+        if self.hoehen.is_empty() && self.ziel.is_empty() {
+            hash(&basis)
+        } else {
+            hash(&(basis, &self.hoehen, &self.ziel))
+        }
     }
     fn bauen(&self, p: &Plan, t: &Körper) -> R<(Vec<Körper>, f64)> {
         if !(1..=24).contains(&self.teilung) || !(0.00001..=1.).contains(&self.toleranz) {
@@ -128,10 +148,25 @@ impl Profil {
         if c < 0.04 || w.abs() > 0.49 * c || lean.abs() > 0.65 {
             return Err("Wandachse, Stich oder Neigung prüfen".into());
         }
-        if !v["head"].is_null() && self.ende.is_none() {
+        let gebunden = !v["head"].is_null();
+        if gebunden && (self.kopf != 0. || self.ende.is_some()) {
             return Err(
-                "Dachanschluss · Wandhöhe am Ende manuell bestätigen und Kopfverlauf prüfen".into(),
+                "Bisherige pauschale Kopfhöhen entfernen oder eigenes Profil eingeben".into(),
             );
+        }
+        let dach = if gebunden && self.hoehen.is_empty() {
+            Some(Dach::lesen(p, q)?)
+        } else {
+            None
+        };
+        if !self.hoehen.is_empty()
+            && (self.hoehen.len() < 2
+                || self.hoehen.len() > 256
+                || self.hoehen[0][0] != 0.
+                || self.hoehen.last().unwrap()[0] != 1.
+                || self.hoehen.windows(2).any(|w| w[1][0] <= w[0][0]))
+        {
+            return Err("Kopfprofil mit aufsteigenden Stationen von 0 bis 1 eingeben".into());
         }
         let d0 = q.dicke;
         let d1 = v["end_depth"].as_f64().map_or(d0, |x| x * f);
@@ -140,7 +175,7 @@ impl Profil {
             .ende
             .unwrap_or_else(|| v["end_height"].as_f64().map_or(q.hoehe, |x| x * f))
             + self.kopf;
-        if d0.min(d1) <= 0. || h0.min(h1) <= self.fuss {
+        if d0.min(d1) <= 0. || (!gebunden && h0.min(h1) <= self.fuss) {
             return Err("Wanddicke oder obere Kote prüfen".into());
         }
         let r = 8. * w / (c * c + 4. * w * w);
@@ -168,6 +203,53 @@ impl Profil {
             let y = y + lean * h * k;
             [q.a.x + dx * x - dy * y, q.a.y + dy * x + dx * y, z + h]
         };
+        let normal = |u: f64| {
+            let (s, k) = ((u - 0.5) * l * r).sin_cos();
+            [dx * s - dy * k, dy * s + dx * k, 0.]
+        };
+        let kopf = |u: f64, seite: f64| {
+            if let Some(d) = &dach {
+                let n = normal(u);
+                let a = plus(ort(u, 0.), n.map(|x| x * seite * (d0 + (d1 - d0) * u)));
+                d.hoehe(a, n, lean) + self.kopf
+            } else if !self.hoehen.is_empty() {
+                let k = self.hoehen.windows(2).find(|k| k[1][0] >= u).unwrap();
+                k[0][1] + (k[1][1] - k[0][1]) * (u - k[0][0]) / (k[1][0] - k[0][0]) + self.kopf
+            } else {
+                h0 + (h1 - h0) * u
+            }
+        };
+        let n = (l / 0.025).ceil() as usize;
+        if n > 100000
+            || dach
+                .as_ref()
+                .is_some_and(|d| n.saturating_mul(d.ring.len()) > 3000000)
+        {
+            return Err("Dachkontur für Anschluss zu komplex".into());
+        }
+        let pruefe = |u: f64| -> R<()> {
+            for seite in [-0.5, 0., 0.5] {
+                let h = kopf(u, seite);
+                if !h.is_finite() || h <= self.fuss || !(0.05..=100.).contains(&h) {
+                    return Err(format!("Ungültige Kopfhöhe bei {:.3} m", l * u));
+                }
+                if let Some(d) = &dach {
+                    d.pruefen(
+                        plus(
+                            ort(u, h),
+                            normal(u).map(|x| x * seite * (d0 + (d1 - d0) * u)),
+                        ),
+                        u * l,
+                    )?;
+                }
+            }
+            Ok(())
+        };
+        if gebunden {
+            for i in 0..=n {
+                pruefe(i as f64 / n as f64)?;
+            }
+        }
         if let Some(laibungen) = v["openings"].as_object() {
             for key in laibungen.keys() {
                 if !p.teile.iter().any(|o| {
@@ -181,6 +263,7 @@ impl Profil {
         let mut schnitt: Vec<_> = (0..=self.teilung)
             .map(|i| i as f64 / self.teilung as f64)
             .collect();
+        schnitt.extend(self.hoehen.iter().map(|p| p[0]));
         let mut loch = vec![];
         for o in p.teile.iter().filter(|o| {
             o.bezug.as_ref() == Some(&q.token) && matches!(o.art.as_str(), "Tür" | "Fenster")
@@ -197,7 +280,15 @@ impl Profil {
                 || a >= b
                 || unten < 0.
                 || oben <= unten
-                || oben > (h0 + (h1 - h0) * a).min(h0 + (h1 - h0) * b)
+                || oben > kopf(a, 0.).min(kopf(b, 0.))
+                || (0..=n).any(|i| {
+                    let u = a + (b - a) * i as f64 / n as f64;
+                    oben > kopf(u, 0.)
+                })
+                || self
+                    .hoehen
+                    .iter()
+                    .any(|x| x[0] > a && x[0] < b && oben > kopf(x[0], 0.))
             {
                 return Err(format!("Öffnungsrand {} außerhalb der Wand", o.token));
             }
@@ -211,6 +302,9 @@ impl Profil {
         for ab in schnitt.windows(2) {
             let (a, b) = (ab[0], ab[1]);
             let u = (a + b) / 2.;
+            pruefe(a)?;
+            pruefe(b)?;
+            pruefe(u)?;
             let mut aus: Vec<_> = loch
                 .iter()
                 .filter(|o| o.0 < u && o.1 > u)
@@ -219,8 +313,8 @@ impl Profil {
             aus.sort_by(|x, y| x.0.total_cmp(&y.0));
             let mut unten = self.fuss;
             for (limit, weiter) in aus.into_iter().chain([(f64::INFINITY, 0.)]) {
-                let ha = limit.min(h0 + (h1 - h0) * a);
-                let hb = limit.min(h0 + (h1 - h0) * b);
+                let ha = limit.min(kopf(a, 0.));
+                let hb = limit.min(kopf(b, 0.));
                 if ha.min(hb) < unten - 1e-8 {
                     return Err("Öffnungen überlagern sich oder Fuß liegt zu hoch".into());
                 }
@@ -245,7 +339,7 @@ impl Profil {
                     }
                     for (h, left, right) in [
                         (unten, x, y),
-                        ((ha + hb) / 2., z2, z1),
+                        (limit.min(kopf(u, 0.)), z2, z1),
                         ((unten + hb) / 2., x, z1),
                     ] {
                         max = max.max(norm(minus(ort(u, h), plus(left, right).map(|x| x / 2.))));
@@ -518,6 +612,23 @@ fn einsetzen(s: &mut System, p: &Plan, id: &str, mut g: Profil, teile: Vec<Körp
     if teile.is_empty() {
         return Err("Keine Teilflächen".into());
     }
+    g.kanten.clear();
+    if let Some(i) = p.index(id) {
+        if let Ok(d) = Dach::lesen(p, &p.teile[i]) {
+            if g.hoehen.is_empty() {
+                for t in &teile {
+                    for (&a, &b) in t.kontur.iter().zip(t.kontur.iter().cycle().skip(1)) {
+                        if [a, b]
+                            .iter()
+                            .all(|&x| (x[2] - d.uk(x) + d.gap).abs() < 1e-7)
+                        {
+                            g.kanten.push([a, b]);
+                        }
+                    }
+                }
+            }
+        }
+    }
     let ids: Vec<_> = teile.iter().map(|t| t.id.clone()).collect();
     if ids
         .iter()
@@ -684,7 +795,7 @@ pub fn editor(
             "Höhenkorrektur"
         });
         ui.add(DragValue::new(&mut g.fuss).speed(0.005).suffix(" m"));
-        if q.art == "Wand" {
+        if q.art == "Wand" && q.fach.bim.as_ref().is_none_or(|v| v["head"].is_null()) {
             ui.label("Kopfversatz");
             ui.add(DragValue::new(&mut g.kopf).speed(0.005).suffix(" m"));
             let mut an = g.ende.is_some();
@@ -702,6 +813,128 @@ pub fn editor(
             }
         }
     });
+    let gebunden = q.art == "Wand" && q.fach.bim.as_ref().is_some_and(|v| !v["head"].is_null());
+    if gebunden {
+        if let Some(eb) = p.geschosse.get(q.geschoss) {
+            if ui.button("Nur Wandfuß an Plattenmitte").clicked() {
+                g.fuss = eb.mitte - eb.ffb;
+            }
+        }
+        let dach = Dach::lesen(p, q);
+        match &dach {
+            Ok(d) => {
+                ui.label(d.text());
+            }
+            Err(e) => {
+                ui.label(e);
+            }
+        }
+        if !g.ids.is_empty() && g.stand != quelle(p, id) {
+            ui.strong("Geänderter Dach- oder Wandbezug · alte Flächen mit Vorschau abgleichen.");
+        }
+        let mut manuell = !g.hoehen.is_empty();
+        if ui
+            .checkbox(
+                &mut manuell,
+                "Eigenes Kopfprofil · Station 0 bis 1 und Höhe über FFB in m",
+            )
+            .changed()
+        {
+            g.hoehen = if manuell {
+                vec![[0., 0.], [1., 0.]]
+            } else {
+                vec![]
+            };
+            g.ziel.clear();
+            g.ende = None;
+            g.kopf = 0.;
+        }
+        if manuell {
+            let mut weg = None;
+            let mut neu = None;
+            let n = g.hoehen.len();
+            for (i, k) in g.hoehen.iter_mut().enumerate() {
+                ui.push_id(("station", i), |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_enabled(
+                            i > 0 && i + 1 < n,
+                            DragValue::new(&mut k[0]).speed(0.001).range(0.0..=1.),
+                        );
+                        ui.add(DragValue::new(&mut k[1]).speed(0.005).suffix(" m"));
+                        if i + 1 < n && n < 256 && ui.button("Danach einfügen").clicked() {
+                            neu = Some(i);
+                        }
+                        if i > 0 && i + 1 < n && ui.button("Entfernen").clicked() {
+                            weg = Some(i);
+                        }
+                    })
+                });
+            }
+            if let Some(i) = weg {
+                g.hoehen.remove(i);
+            } else if let Some(i) = neu {
+                g.hoehen.insert(
+                    i + 1,
+                    std::array::from_fn(|j| (g.hoehen[i][j] + g.hoehen[i + 1][j]) / 2.),
+                );
+            }
+            ui.label("Manuelle Ersatzgeometrie · Anschluss und Öffnungen separat prüfen.");
+        } else if let Ok(d) = dach {
+            if g.kopf != 0. || g.ende.is_some() {
+                if ui
+                    .button("Frühere Höhenkorrektur entfernen und PLAN-Dach verwenden")
+                    .clicked()
+                {
+                    g.kopf = 0.;
+                    g.ende = None;
+                }
+            }
+            if d.gap == 0. && g.kopf == 0. {
+                ui.label("Optional starr an die Dachmittelfläche koppeln. Einspannung und übrige Dachflächen fachlich prüfen.");
+                eframe::egui::ComboBox::from_id_salt(("dachziel", id))
+                    .selected_text(if g.ziel.is_empty() {
+                        "Nur Geometrie"
+                    } else {
+                        &g.ziel
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut g.ziel, String::new(), "Nur Geometrie");
+                        for a in &s.teile {
+                            if a.id != id
+                                && a.rolle == Rolle::Tragend
+                                && a.flaeche
+                                && !g.ids.contains(&a.id)
+                            {
+                                ui.selectable_value(&mut g.ziel, a.id.clone(), &a.id);
+                            }
+                        }
+                    });
+                match d.schale(&t.geschoss) {
+                    Ok(k) if !s.teile.iter().any(|a| a.id == k.id) => {
+                        if ui
+                            .button(format!(
+                                "{} als lokale Dachseite anlegen und starr anbinden",
+                                k.id
+                            ))
+                            .clicked()
+                        {
+                            g.ziel = k.id.clone();
+                            s.teile.push(k);
+                        }
+                    }
+                    Err(e) => {
+                        ui.label(e);
+                    }
+                    _ => {}
+                }
+            } else {
+                ui.label("Kein automatischer Kraftschluss bei Abstand oder Kopfkorrektur.");
+                if !g.ziel.is_empty() && ui.button("Dachkopplung lösen").clicked() {
+                    g.ziel.clear();
+                }
+            }
+        }
+    }
     s.profile.insert(id.into(), g.clone());
     if g.ids.is_empty() && ui.button("Vorschau schließen").clicked() {
         s.profile.remove(id);
@@ -713,6 +946,45 @@ pub fn editor(
         }
         Ok((teile, max)) => {
             bild(ui, &teile);
+            if gebunden {
+                let band = |v: &[&Körper]| {
+                    let mut z: Vec<_> = v
+                        .iter()
+                        .flat_map(|k| {
+                            k.kontur
+                                .iter()
+                                .map(|a| a[2] + k.versatz.unwrap_or_default()[2])
+                        })
+                        .collect();
+                    z.sort_by(f64::total_cmp);
+                    z.last().copied()
+                };
+                if let Some(z) = band(&teile.iter().collect::<Vec<_>>()) {
+                    ui.label(format!("Höchste Kote der Vorschau {z:.5} m"));
+                    if let Some(alt) = band(
+                        &s.teile
+                            .iter()
+                            .filter(|k| g.ids.contains(&k.id))
+                            .collect::<Vec<_>>(),
+                    ) {
+                        ui.label(format!(
+                            "Bisher {alt:.5} m · Δ Maximum {:+.2} mm",
+                            (z - alt) * 1000.
+                        ));
+                    }
+                }
+                if let Ok(d) = Dach::lesen(p, q) {
+                    let mut werte: Vec<_> = teile
+                        .iter()
+                        .flat_map(|k| k.kontur.iter().copied())
+                        .filter(|a| (a[2] - d.uk(*a) + d.gap).abs() < 1e-7)
+                        .collect();
+                    werte.sort_by(|a, b| a[2].total_cmp(&b[2]));
+                    if let (Some(a), Some(b)) = (werte.first(), werte.last()) {
+                        ui.label(format!("PLAN-Kopfkoten {:.5} bis {:.5} m", a[2], b[2]));
+                    }
+                }
+            }
             ui.label(format!("{} Flächen · größte Stichprobe an Kantenmitte oder Dicke {:.3} mm · Material und Anschlüsse prüfen",teile.len(),max*1000.));
             match konflikte(p, s, id, &teile.iter().collect::<Vec<_>>()) {
                 Ok(v) if !v.is_empty() => {
@@ -753,6 +1025,7 @@ pub fn editor(
         return;
     }
     if g.stand != quelle(p, id)
+        && g.ziel.is_empty()
         && g.key() == g.parameter
         && ui
             .button("Bestehende Teilflächen nach manuellem Quellenvergleich behalten")
@@ -942,4 +1215,189 @@ pub fn profilfall(p: &Plan) {
         .as_array()
         .unwrap()
         .is_empty());
+}
+
+fn anschluss(s: &System, p: &Plan, id: &str, g: &Profil) -> R<Dach> {
+    let d = Dach::lesen(p, &p.teile[p.index(id).ok_or("Dachbezug fehlt")?])?;
+    if d.gap != 0. || g.kopf != 0. || !g.hoehen.is_empty() || g.kanten.is_empty() {
+        return Err(format!("{id} · starre Dachbindung nur bei direktem PLAN-Kontakt ohne Spalt oder manuelle Korrektur"));
+    }
+    let t = s
+        .teile
+        .iter()
+        .find(|t| t.id == g.ziel && t.rolle == Rolle::Tragend && t.flaeche && t.bogen.is_none())
+        .ok_or_else(|| format!("{id} · Dachschale {} fehlt", g.ziel))?;
+    if (t.b - d.dicke).abs() > 1e-7
+        || ringe(t)?
+            .iter()
+            .flatten()
+            .any(|&a| (a[2] - d.uk(a) - d.tiefe / 2.).abs() > 1e-7)
+    {
+        return Err(format!(
+            "{id} · Dachschale {} stimmt in Dicke oder Lage nicht mit PLAN überein",
+            g.ziel
+        ));
+    }
+    for [a, b] in &g.kanten {
+        if !s
+            .teile
+            .iter()
+            .filter(|t| g.ids.contains(&t.id))
+            .any(|t| t.versatz == Some([0.; 3]) && t.kontur.contains(a) && t.kontur.contains(b))
+        {
+            return Err(format!("{id} · Wandkopf verändert, Dachbindung neu prüfen"));
+        }
+    }
+    Ok(d)
+}
+pub fn dachlinien(
+    s: &System,
+    p: &Plan,
+    anker: &mut Vec<Punkt>,
+    linien: &mut Vec<[Punkt; 2]>,
+) -> R<()> {
+    for (id, g) in &s.profile {
+        if g.ziel.is_empty() {
+            continue;
+        }
+        let d = anschluss(s, p, id, g)?;
+        let hub = [0., 0., d.tiefe / 2.];
+        let basis = anker.clone();
+        for &[a, b] in &g.kanten {
+            let [x, y] = [a, b].map(|v| plus(v, hub));
+            linien.push([x, y]);
+            anker.extend([x, y]);
+            for &k in &basis {
+                if crate::polygon::parameter(a, b, k).is_some() {
+                    anker.push(plus(k, hub));
+                }
+                if crate::polygon::parameter(x, y, k).is_some() {
+                    anker.push(minus(k, hub));
+                }
+            }
+        }
+        if anker.len() > 100000 {
+            return Err("Zu viele Dachanschlüsse".into());
+        }
+    }
+    Ok(())
+}
+pub fn dacharme(s: &System, p: &Plan, m: &mut Netz) -> R<()> {
+    for (id, g) in &s.profile {
+        if g.ziel.is_empty() {
+            continue;
+        }
+        let d = anschluss(s, p, id, g)?;
+        let vektor = [0., 0., d.tiefe / 2.];
+        let mut verbunden = std::collections::BTreeSet::new();
+        let mut knoten = std::collections::BTreeMap::new();
+        for (q, _, k) in &m.schalen {
+            if g.ids.contains(k) {
+                for &i in q {
+                    knoten.insert(i, k.clone());
+                }
+            }
+        }
+        for &[a, b] in &g.kanten {
+            let mut anzahl = 0;
+            for (&bezug, k) in &knoten {
+                let x = m.punkte[bezug];
+                if norm(minus(a, x)) > 1e-8
+                    && norm(minus(b, x)) > 1e-8
+                    && crate::polygon::parameter(a, b, x).is_none()
+                {
+                    continue;
+                }
+                anzahl += 1;
+                if !verbunden.insert(bezug) {
+                    continue;
+                }
+                let ziel = plus(x, vektor);
+                let ende=m.punkte.iter().position(|&y|norm(minus(y,ziel))<1e-8).filter(|i|m.schalen.iter().any(|(q,_,k)|k==&g.ziel&&q.contains(i))).ok_or_else(||format!("{id} · kein passender Dachknoten bei {ziel:.5?} auf {}. Aussparungen und Netz prüfen.",g.ziel))?;
+                if !m.arme.iter().any(|r| r.bezug == bezug && r.ende == ende) {
+                    m.arme.push(crate::fem::Arm {
+                        id: g.ziel.clone(),
+                        ziel: k.clone(),
+                        bezug,
+                        ende,
+                        vektor: minus(m.punkte[ende], x),
+                    });
+                }
+            }
+            if anzahl < s.teilung + 1 {
+                return Err(format!("{id} · unterbrochene Kopfkante"));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn dachfall(p: &Plan) -> System {
+    use crate::{
+        entwurf,
+        system::{Lager, Last},
+    };
+    let mut s = System::quelle(p);
+    for a in &mut s.teile {
+        a.rolle = Rolle::Nichttragend;
+        a.offen.clear();
+    }
+    let i = p.index("item/1").unwrap();
+    let d = Dach::lesen(p, &p.teile[i]).unwrap();
+    let mut g = Profil::default();
+    let k = d.schale("EG").unwrap();
+    g.ziel = k.id.clone();
+    s.teile.push(k);
+    let (teile, _) = g.bauen(p, &s.teile[i]).unwrap();
+    let h = 0.25 + 0.2 + 0.25 - 0.2 * 1.0625_f64.sqrt();
+    assert!((teile[0].kontur[3][2] - h).abs() < 1e-8);
+    assert!((teile[0].kontur[2][2] - h - 1.5).abs() < 1e-8);
+    for &ort in &teile[0].kontur[..2] {
+        s.lager.push(Lager {
+            ort,
+            fix: [true; 6],
+            ..Default::default()
+        });
+    }
+    s.lasten.push(Last {
+        fall: "Dach".into(),
+        id: g.ziel.clone(),
+        v: [0., 0., -2.],
+        ..Default::default()
+    });
+    einsetzen(&mut s, p, "item/1", g, teile).unwrap();
+    for a in &mut s.teile {
+        a.offen.clear();
+        a.material = "Test".into();
+        a.e_gpa = 30.;
+        a.nu = Some(0.2);
+    }
+    s.pruefer = "Softwaretest".into();
+    s.bestaetigt = s.stand(p);
+    let mut stand = entwurf::Stand::neu(p);
+    stand.system = s.clone();
+    let path = std::env::temp_dir().join(format!("dach-{}.json", Plan::neu().bezug.projekt_id));
+    entwurf::speichern(&path, p, &stand).unwrap();
+    let gelesen = entwurf::lesen(&path, p).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let bericht = crate::arbeit::erneut(p, &gelesen).unwrap();
+    assert_eq!(bericht["rigidLinks"].as_array().unwrap().len(), 3);
+    assert!(
+        (bericht["results"][0]["reaktion"][2].as_f64().unwrap() - 64. * 1.0625_f64.sqrt()).abs()
+            < 1e-5
+    );
+    s
+}
+#[cfg(test)]
+pub fn spaltfall(p: &Plan) {
+    let s = System::quelle(p);
+    let i = p.index("item/1").unwrap();
+    let mut g = Profil::default();
+    let (teile, _) = g.bauen(p, &s.teile[i]).unwrap();
+    assert!((teile[0].kontur[3][2] - (0.70 - 0.2 * 1.0625_f64.sqrt() - 0.08)).abs() < 1e-8);
+    g.hoehen = vec![[0., 3.], [0.4, 4.], [1., 3.5]];
+    let (teile, _) = g.bauen(p, &s.teile[i]).unwrap();
+    assert_eq!(teile.len(), 2);
+    assert!((teile[0].kontur[2][2] - p.geschosse[0].ffb - 4.).abs() < 1e-8);
 }

@@ -429,6 +429,7 @@ impl System {
         } else {
             self.linear(p, &orte)?
         };
+        crate::ideal::dacharme(self, p, &mut m)?;
         self.koppeln(&mut m, &orte)?;
         for t in self.teile.iter().filter(|t| t.verhalten.is_some()) {
             if t.flaeche || t.bogen.is_some() || t.rolle != Rolle::Tragend {
@@ -633,7 +634,8 @@ impl System {
                 }
             }
         }
-        let linien = crate::schnitt::sammeln(&ringe, &anschluesse, &mut anker)?;
+        let mut linien = crate::schnitt::sammeln(&ringe, &anschluesse, &mut anker)?;
+        crate::ideal::dachlinien(self, p, &mut anker, &mut linien)?;
         for (t, a, b) in aktiv {
             let weights = anteile.entry(t.id.clone()).or_default();
             let d = minus(b, a);
@@ -1067,7 +1069,7 @@ impl System {
         }
         for id in self.profile.keys() {
             if crate::ideal::quelle(alt, id) != crate::ideal::quelle(neu, id) {
-                s.aenderungen.push(format!("{id} · Profil, Geschoss oder Öffnung geändert. Ersatzflächen neu ableiten oder manuell abgleichen."));
+                s.aenderungen.push(format!("{id} · Profil, Dachbindung, Geschoss oder Öffnung geändert. Ersatzflächen neu ableiten oder manuell abgleichen."));
             }
         }
         for (i, arm) in self.arme.iter().enumerate() {
