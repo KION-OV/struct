@@ -10,6 +10,8 @@ use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicBool, Ordering},
 };
+#[path = "bebenraum.rs"]
+pub(crate) mod bebenraum;
 pub(crate) mod modal;
 mod sicht;
 pub use sicht::Sicht;

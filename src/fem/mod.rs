@@ -2,6 +2,7 @@
 mod arm;
 pub use arm::Arm;
 mod dreieck;
+pub(crate) use dreieck::eckwerte;
 mod element;
 mod netz;
 mod solver;

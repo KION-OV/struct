@@ -243,6 +243,7 @@ impl Wand {
             .ok_or("Tragende Schale auswählen")?;
         if !t.flaeche
             || t.gesperrt
+            || s.schichtplatten.contains_key(&t.id)
             || t.rolle != Rolle::Tragend
             || t.bogen.is_some()
             || t.stahlprofil.is_some()

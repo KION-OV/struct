@@ -481,6 +481,10 @@ impl Sicht {
                 }
             }
         }
+        if v.erforderlich == Some(true) && v.vertikal == Some(true) {
+            ui.label("Die gemeinsamen Grundlagen werden in der räumlichen Berechnung mit dem Vertikalspektrum geprüft.");
+            return;
+        }
         if let Err(e) = v.basispruefung(s) {
             ui.colored_label(crate::design::WARNUNG, e);
             return;

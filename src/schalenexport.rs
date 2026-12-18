@@ -60,6 +60,12 @@ pub fn schreiben(
             zeile["basisXYZ"] = json!(m.rahmen[&t.id]);
             zeile["ringsM"] = json!(crate::polygon::ringe(t)?);
         }
+        if let Some(c) = m.orthotrop.get(&t.id) {
+            zeile["materialSystem"] = json!("CLT");
+            zeile["orthotropicStiffness"] = json!(c);
+            zeile["blocked"] =
+                json!("Brettsperrholz mit Schichtsteifigkeit. Keine Stahlbetonfläche.");
+        }
         teile.push(zeile);
     }
     if !gruppen.is_empty() {

@@ -6,6 +6,69 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 type XY = [f64; 2];
+#[cfg(test)]
+mod netzanschluss {
+    use super::*;
+    #[test]
+    fn fensterwand_und_decke_mit_durchgehender_anschlusslinie() {
+        let (w, d) = (String::from("W"), String::from("D"));
+        let rechteck = |a, b, u, v| vec![[a, 0., u], [b, 0., u], [b, 0., v], [a, 0., v]];
+        let mut wand = vec![rechteck(0., 12., 0., 3.08)];
+        for [a, b] in [[0.8, 2.8], [4.4, 6.4], [8., 11.2]] {
+            wand.push(rechteck(a, b, 1.12, 2.47));
+        }
+        let decke = vec![vec![
+            [0., 0., 3.08],
+            [12., 0., 3.08],
+            [12., 3., 3.08],
+            [0., 3., 3.08],
+        ]];
+        let ring = BTreeMap::from([(&w, wand), (&d, decke)]);
+        let linien = ring
+            .values()
+            .flatten()
+            .flat_map(|r| {
+                r.iter()
+                    .zip(r.iter().cycle().skip(1))
+                    .map(|(&a, &b)| [a, b])
+            })
+            .collect::<Vec<_>>();
+        for h in [None, Some(0.75), Some(0.4)] {
+            let mut anker = linien.iter().map(|l| l[0]).collect::<Vec<_>>();
+            anker.push([3.76, 0., 3.08]);
+            let v = gemeinsam(&ring, &mut anker, &linien, h).unwrap();
+            assert!((v[&w].netto - (12. * 3.08 - 7.2 * 1.35)).abs() < 1e-8);
+            assert!((v[&d].netto - 36.).abs() < 1e-8);
+            let kante = |r: &Rand| {
+                let mut k = BTreeSet::new();
+                for t in &r.dreiecke {
+                    let p = t.map(|i| r.punkte[i]);
+                    let a = norm(kreuz(minus(p[1], p[0]), minus(p[2], p[0])));
+                    for j in 0..3 {
+                        let [u, v] = [p[j], p[(j + 1) % 3]];
+                        assert!(norm(minus(v, u)).powi(2) / a <= 60. + EPS);
+                        if [u, v]
+                            .iter()
+                            .all(|q| q[1].abs() < EPS && (q[2] - 3.08).abs() < EPS)
+                        {
+                            let mut x = [u, v].map(|q| (q[0] * 1e6).round() as i64);
+                            x.sort_unstable();
+                            k.insert(x);
+                            if let Some(h) = h {
+                                assert!(norm(minus(v, u)) <= h + EPS);
+                            }
+                        }
+                    }
+                }
+                k
+            };
+            let k = kante(&v[&w]);
+            assert_eq!(k, kante(&v[&d]));
+            assert_eq!(k.iter().map(|x| x[1] - x[0]).sum::<i64>(), 12_000_000);
+            assert!(k.iter().any(|x| x[0] == 3_760_000));
+        }
+    }
+}
 const EPS: f64 = 1e-8;
 pub fn dot(a: Punkt, b: Punkt) -> f64 {
     a.into_iter().zip(b).map(|(x, y)| x * y).sum()
@@ -248,8 +311,227 @@ pub struct Rand {
     pub dreiecke: Vec<[usize; 3]>,
     pub netto: f64,
 }
+// Die Formzahl ist das Verhältnis der längsten Kante zu ihrer Höhe.
+// Nur bei zu schlanken Zellen wird der bestehende Anschlussplan verbessert.
+fn form(t: [usize; 3], xy: &[XY]) -> f64 {
+    let [a, b, c] = t.map(|j| xy[j]);
+    let twice = cross(a, b, c);
+    if twice < 1e-10 {
+        return f64::INFINITY;
+    }
+    dist(a, b).max(dist(b, c)).max(dist(c, a)).powi(2) / twice
+}
+fn drehen(tris: &mut [[usize; 3]], xy: &[XY], fest: &BTreeSet<(usize, usize)>, alle: bool) {
+    if !alle && tris.iter().all(|&t| form(t, xy) <= 60.) {
+        return;
+    }
+    // Je Durchgang jedes Dreieck höchstens einmal. Tausch nur bei konvexem
+    // Viereck, freier Diagonale und strikt besserer schlechtester Formzahl.
+    for _ in 0..64 {
+        let mut kanten = BTreeMap::new();
+        let mut benutzt = BTreeSet::new();
+        for i in 0..tris.len() {
+            let t = tris[i];
+            for j in 0..3 {
+                let [u, v, w] = [t[j], t[(j + 1) % 3], t[(j + 2) % 3]];
+                if fest.contains(&(u.min(v), u.max(v))) {
+                    continue;
+                }
+                let Some((k, z)) = kanten.remove(&(v, u)) else {
+                    kanten.insert((u, v), (i, w));
+                    continue;
+                };
+                if benutzt.contains(&k) || !schneidet(xy[u], xy[v], xy[w], xy[z]) {
+                    continue;
+                }
+                let (a, b) = ([w, u, z], [w, z, v]);
+                let vorher = form(t, xy).max(form(tris[k], xy));
+                let nachher = form(a, xy).max(form(b, xy));
+                if nachher < vorher * (1. - 1e-9) {
+                    tris[i] = a;
+                    tris[k] = b;
+                    benutzt.extend([i, k]);
+                    break;
+                }
+            }
+        }
+        if benutzt.is_empty() || !alle && tris.iter().all(|&t| form(t, xy) <= 60.) {
+            break;
+        }
+    }
+}
+// Zerlege jede räumliche Verbindung an den bestehenden Anschlüssen und
+// verwende danach in allen angrenzenden Flächen identische neue Knoten.
+fn randpunkte(
+    ringe: &BTreeMap<&String, Vec<Vec<Punkt>>>,
+    linien: &[[Punkt; 2]],
+    anker: &mut Vec<Punkt>,
+    h: f64,
+) -> R<()> {
+    if !(0.001..=500.).contains(&h) {
+        return Err("Zielweite zwischen 0,001 und 500 m wählen.".into());
+    }
+    let mut neu = BTreeMap::<[i64; 3], Punkt>::new();
+    let umrandung = ringe.values().flatten().flat_map(|r| {
+        r.iter()
+            .zip(r.iter().cycle().skip(1))
+            .map(|(&p, &q)| [p, q])
+    });
+    let mut aufwand = 0usize;
+    for [a, b] in umrandung.chain(linien.iter().copied()) {
+        let d = minus(b, a);
+        let l = norm(d);
+        if l <= h * (1. + EPS) {
+            continue;
+        }
+        aufwand = aufwand.saturating_add(anker.len());
+        if aufwand > 80_000_000 {
+            return Err("Zu viele Kanten für die gewählte flächige Netzverdichtung.".into());
+        }
+        let mut t = vec![0., 1.];
+        t.extend(anker.iter().filter_map(|&p| parameter(a, b, p)));
+        t.sort_by(f64::total_cmp);
+        t.dedup_by(|a, b| (*a - *b).abs() * l < 1e-8);
+        for w in t.windows(2) {
+            let n = (((w[1] - w[0]) * l / h) - 1e-8).ceil() as usize;
+            if n > 6000 {
+                return Err("Mehr als 6000 Teilungen an einer Kante. Zielweite vergrößern.".into());
+            }
+            for i in 1..n {
+                let u = w[0] + (w[1] - w[0]) * i as f64 / n as f64;
+                let p = plus(a, d.map(|x| x * u));
+                neu.entry(p.map(|x| (x * 1e8).round() as i64)).or_insert(p);
+            }
+        }
+        if neu.len() > 30000 {
+            return Err("Mehr als 30000 zusätzliche Randpunkte. Zielweite vergrößern.".into());
+        }
+    }
+    anker.extend(neu.into_values());
+    Ok(())
+}
+fn randdist(p: XY, a: XY, b: XY) -> f64 {
+    let (u, v) = (b[0] - a[0], b[1] - a[1]);
+    let t = (((p[0] - a[0]) * u + (p[1] - a[1]) * v) / (u * u + v * v).max(1e-24)).clamp(0., 1.);
+    dist(p, [a[0] + t * u, a[1] + t * v])
+}
+/// Regelmäßige Innenseeds mit versetzten Reihen. Auf den Schalenrändern
+/// und Schnittlinien existieren bereits globale, gemeinsam genutzte Punkte.
+fn innenpunkte(
+    ringe: &[Vec<XY>],
+    zwang: &[(XY, XY)],
+    xy: &mut Vec<XY>,
+    punkte: &mut Vec<Punkt>,
+    [o, x, y]: [Punkt; 3],
+    h: f64,
+) -> R<()> {
+    let grenze = |i: usize| {
+        ringe[0]
+            .iter()
+            .map(|q| q[i])
+            .fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], v| {
+                [a.min(v), b.max(v)]
+            })
+    };
+    let ([x0, x1], [y0, y1]) = (grenze(0), grenze(1));
+    let dy = h * 3f64.sqrt() / 2.;
+    if (x1 - x0) * (y1 - y0) / (h * dy) > 18000.
+        || (y1 - y0) / dy > 30000.
+        || (x1 - x0) / h > 30000.
+    {
+        return Err("Zielweite für die Schale zu klein. Gröber vernetzen.".into());
+    }
+    let kanten: Vec<_> = ringe
+        .iter()
+        .flat_map(|r| kanten(r))
+        .chain(zwang.iter().copied())
+        .collect();
+    let n = ((y1 - y0) / dy).round().max(1.) as usize;
+    let m = ((x1 - x0) / h).round().max(1.) as usize;
+    let dx = (x1 - x0) / m as f64;
+    let dy = (y1 - y0) / n as f64;
+    for j in 1..n {
+        let yp = y0 + j as f64 * dy;
+        for i in 0..m {
+            let xp = x0 + (i as f64 + if j % 2 == 1 { 0.5 } else { 0. }) * dx;
+            let q = [xp, yp];
+            if !drin(&ringe[0], q)
+                || ringe[1..].iter().any(|r| drin(r, q))
+                || kanten.iter().any(|&(a, b)| randdist(q, a, b) < 0.42 * h)
+                || xy.iter().any(|&a| dist(q, a) < 0.48 * h)
+            {
+                continue;
+            }
+            xy.push(q);
+            punkte.push(plus(o, plus(x.map(|a| a * xp), y.map(|a| a * yp))));
+            if xy.len() > 6000 {
+                return Err("Mehr als 6000 Knoten in einer Fläche. Zielweite vergrößern.".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Im Bedarfsfall lange Ränder teilen. Neue Punkte immer allen Schalen und
+/// Stäben gleichzeitig vorlegen, damit keine einseitigen Zwischenknoten entstehen.
+pub fn gemeinsam<'a>(
+    ringe: &BTreeMap<&'a String, Vec<Vec<Punkt>>>,
+    anker: &mut Vec<Punkt>,
+    linien: &[[Punkt; 2]],
+    zielweite: Option<f64>,
+) -> R<BTreeMap<&'a String, Rand>> {
+    if let Some(h) = zielweite.filter(|_| !ringe.is_empty()) {
+        randpunkte(ringe, linien, anker, h)?;
+    }
+    for runde in 0..=8 {
+        let mut bereit = BTreeMap::new();
+        let mut weiter = vec![];
+        let mut meldung = String::new();
+        for (&id, ring) in ringe {
+            let vorher = weiter.len();
+            match Rand::versuch(ring, anker, linien, &mut weiter, zielweite) {
+                Ok(r) => {
+                    bereit.insert(id, r);
+                }
+                Err(e) if weiter.len() > vorher => {
+                    meldung = format!("{id} · {e}");
+                }
+                Err(e) => return Err(format!("{id} · {e}")),
+            }
+        }
+        if weiter.is_empty() {
+            return Ok(bereit);
+        }
+        if runde == 8 {
+            return Err(meldung);
+        }
+        let vorher = anker.len();
+        for q in weiter {
+            if !anker.iter().any(|&a| norm(minus(a, q)) < EPS) {
+                anker.push(q);
+                if anker.len() > 100000 || anker.len() - vorher > 6000 {
+                    return Err("Netzverdichtung überschreitet die Knotengrenze.".into());
+                }
+            }
+        }
+        if vorher == anker.len() {
+            return Err(meldung);
+        }
+    }
+    unreachable!()
+}
+
 impl Rand {
     pub fn neu(ringe: &[Vec<Punkt>], anker: &[Punkt], linien: &[[Punkt; 2]]) -> R<Self> {
+        Self::versuch(ringe, anker, linien, &mut vec![], None)
+    }
+    fn versuch(
+        ringe: &[Vec<Punkt>],
+        anker: &[Punkt],
+        linien: &[[Punkt; 2]],
+        weiter: &mut Vec<Punkt>,
+        zielweite: Option<f64>,
+    ) -> R<Self> {
         let rand = &ringe[0];
         let o = rand[0];
         let x = minus(rand[1], o);
@@ -331,10 +613,19 @@ impl Rand {
                 return Err("Zu viele Anschlüsse in einer Fläche".into());
             }
         }
+        if let Some(h) = zielweite {
+            let zuege: Vec<_> = linien
+                .iter()
+                .filter(|[a, b]| abstand(*a) <= EPS && abstand(*b) <= EPS)
+                .map(|&[a, b]| (proj(a), proj(b)))
+                .collect();
+            innenpunkte(&umrisse, &zuege, &mut xy, &mut punkte, [o, x, y], h)?;
+        }
         // Earcut darf kollineare Randpunkte entfernen. Auch diese wieder einfügen.
         for i in 0..xy.len() {
             teilen(&mut dreiecke, &xy, i);
         }
+        let mut fest = BTreeSet::new();
         for &[a, b] in linien {
             if abstand(a) > EPS || abstand(b) > EPS {
                 continue;
@@ -347,18 +638,34 @@ impl Rand {
                 let m = std::array::from_fn(|k| (xy[i][k] + xy[j][k]) / 2.);
                 if drin(&umrisse[0], m) && !umrisse.iter().skip(1).any(|r| drin(r, m)) {
                     erzwingen(&mut dreiecke, &xy, i, j)?;
+                    fest.insert((i.min(j), i.max(j)));
                 }
             }
         }
+        drehen(&mut dreiecke, &xy, &fest, zielweite.is_some());
+        let mut eng = None;
         let mut sum = 0.;
         for t in &dreiecke {
             let [a, b, c] = t.map(|j| xy[j]);
             let twice = cross(a, b, c);
             let l = dist(a, b).max(dist(b, c)).max(dist(c, a));
             if twice < 1e-10 || l * l / twice > 60. {
-                return Err(format!(
-                    "Zu schmales Dreieck bei {:?} · Kanten und Anschlüsse prüfen",
-                    punkte[t[0]]
+                let p = t.map(|i| punkte[i]);
+                let j = (0..3)
+                    .max_by(|&u, &v| {
+                        norm(minus(p[u], p[(u + 1) % 3]))
+                            .total_cmp(&norm(minus(p[v], p[(v + 1) % 3])))
+                    })
+                    .unwrap();
+                if twice >= 1e-10 && l > 1e-5 {
+                    let start = p[j];
+                    let d = minus(p[(j + 1) % 3], start);
+                    let u = dot(minus(p[(j + 2) % 3], start), d) / (l * l);
+                    let k = if (0.15..=0.85).contains(&u) { u } else { 0.5 };
+                    weiter.push(plus(start, d.map(|x| x * k)));
+                }
+                eng = Some(format!(
+                    "Zu schmales Dreieck zwischen {p:.5?} · Kanten und Anschlüsse prüfen"
                 ));
             }
             let center = std::array::from_fn(|j| (a[j] + b[j] + c[j]) / 3.);
@@ -366,6 +673,9 @@ impl Rand {
                 return Err("Netzzelle außerhalb der Nutzfläche".into());
             }
             sum += twice / 2.;
+        }
+        if let Some(e) = eng {
+            return Err(e);
         }
         if (sum - netto).abs() > 1e-7 * netto {
             return Err("Netzfläche weicht von der Nettokontur ab".into());

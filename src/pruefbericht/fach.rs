@@ -3,6 +3,7 @@ use super::*;
 // Ausnutzungen aus unterschiedlichen Verfahren verrechnet noch Freigaben ergänzt.
 const BEREICHE: &[(&str, &str, &str)] = &[
     ("loadDerivations", "EC1 · Lastableitung", ""),
+    ("lineSupports", "Modell · Linienlager", "lines"),
     (
         "elasticBuckling",
         "Gesamtmodell · Kritischer Lastfaktor",
@@ -28,6 +29,7 @@ const BEREICHE: &[(&str, &str, &str)] = &[
     ("timberConnections", "EC5 · Holzanschlüsse", "joints"),
     ("timberFloorDesign", "EC5 · Holzdecken", "floors"),
     ("timberWallDesign", "EC5 · Holztafelwände", "walls"),
+    ("timberCltDesign", "EC5 · Brettsperrholz", "panels"),
     (
         "timberDetails",
         "EC5 · Ausklinkungen, Durchbrüche und Querzug",
@@ -35,7 +37,9 @@ const BEREICHE: &[(&str, &str, &str)] = &[
     ),
     ("masonryDesign", "EC6 · Mauerwerk", "walls"),
     ("foundationDesign", "EC7 · Gründung", "foundations"),
+    ("retainingWallDesign", "EC7 · Stützwand", "walls"),
     ("pileFoundationDesign", "EC7 · Pfahlgruppen", "foundations"),
+    ("steelFatigueDesign", "EC3 · Ermüdung", "members"),
     (
         "plateBedding",
         "Bodenplatte · Federkräfte, Druck und Setzung",

@@ -438,6 +438,7 @@ impl Wand {
             .ok_or("Wand fehlt im aktuellen Tragwerk.")?;
         if !t.flaeche
             || t.gesperrt
+            || s.schichtplatten.contains_key(&t.id)
             || t.rolle != Rolle::Tragend
             || t.bogen.is_some()
             || t.stahlprofil.is_some()

@@ -60,7 +60,10 @@ impl Element {
         }
         b
     }
-    fn material(&self, v: [f64; 8]) -> [f64; 8] {
+    fn material(&self, v: [f64; 8], orthotrop: Option<&[[f64; 8]; 8]>) -> [f64; 8] {
+        if let Some(c) = orthotrop {
+            return c.map(|row| row.iter().zip(v).map(|(x, y)| x * y).sum());
+        }
         let mut f = [0.; 8];
         for (i, d) in [(0, self.d), (3, self.d.powi(3) / 12.)] {
             let c = self.e * d / (1. - self.nu * self.nu);
@@ -74,7 +77,13 @@ impl Element {
         f
     }
 }
-pub fn matrix(p: [Punkt; 3], basis: [Punkt; 3], d: f64, mat: [f64; 2]) -> Matrix {
+pub fn matrix(
+    p: [Punkt; 3],
+    basis: [Punkt; 3],
+    d: f64,
+    mat: [f64; 2],
+    orthotrop: Option<&[[f64; 8]; 8]>,
+) -> Matrix {
     let element = Element::neu(p, basis, d, mat);
     let mut k = vec![vec![0.; 18]; 18];
     for i in 0..3 {
@@ -82,7 +91,7 @@ pub fn matrix(p: [Punkt; 3], basis: [Punkt; 3], d: f64, mat: [f64; 2]) -> Matrix
         n[i] = 0.;
         let b = element.b(n);
         for j in 0..18 {
-            let db = element.material(std::array::from_fn(|r| b[r][j]));
+            let db = element.material(std::array::from_fn(|r| b[r][j]), orthotrop);
             for l in 0..=j {
                 let v = (0..8).map(|r| b[r][l] * db[r]).sum::<f64>() * element.area / 3.;
                 k[l][j] += v;
@@ -92,11 +101,38 @@ pub fn matrix(p: [Punkt; 3], basis: [Punkt; 3], d: f64, mat: [f64; 2]) -> Matrix
     }
     k
 }
-pub fn mitte(p: [Punkt; 3], basis: [Punkt; 3], d: f64, mat: [f64; 2], u: [f64; 18]) -> [f64; 8] {
+pub fn mitte(
+    p: [Punkt; 3],
+    basis: [Punkt; 3],
+    d: f64,
+    mat: [f64; 2],
+    u: [f64; 18],
+    orthotrop: Option<&[[f64; 8]; 8]>,
+) -> [f64; 8] {
     let element = Element::neu(p, basis, d, mat);
     element.material(
         element
             .b([1. / 3.; 3])
             .map(|row| row.iter().zip(u).map(|(x, y)| x * y).sum()),
+        orthotrop,
     )
+}
+/// Die Schubverzerrung ist affin. Alle Extremwerte im Dreieck liegen an seinen Ecken.
+pub(crate) fn eckwerte(
+    p: [Punkt; 3],
+    basis: [Punkt; 3],
+    c: &[[f64; 8]; 8],
+    u: [f64; 18],
+) -> [[f64; 8]; 3] {
+    let element = Element::neu(p, basis, 0., [0.; 2]);
+    std::array::from_fn(|i| {
+        let mut n = [0.; 3];
+        n[i] = 1.;
+        element.material(
+            element
+                .b(n)
+                .map(|row| row.iter().zip(u).map(|(x, y)| x * y).sum()),
+            Some(c),
+        )
+    })
 }

@@ -215,6 +215,7 @@ struct Membran<'a> {
     achsen: [Punkt; 3],
     dicke: f64,
     material: [f64; 2],
+    orthotrop: Option<&'a [[f64; 8]; 8]>,
 }
 impl Membran<'_> {
     fn kraefte(&self, grad: &[[f64; 2]], f: &Fall) -> Punkt {
@@ -228,6 +229,9 @@ impl Membran<'_> {
             ex += dx * u;
             ey += dy * v;
             gamma += dy * u + dx * v;
+        }
+        if let Some(c) = self.orthotrop {
+            return std::array::from_fn(|i| c[i][0] * ex + c[i][1] * ey + c[i][2] * gamma);
         }
         let [e, nu] = self.material;
         let c = self.dicke * e / (1. - nu * nu);
@@ -286,6 +290,7 @@ impl Modell {
                     achsen,
                     dicke: *d,
                     material,
+                    orthotrop: m.orthotrop.get(id),
                 };
                 let xy = [a, b, c].map(|j| {
                     let v = minus(m.punkte[j], m.punkte[a]);
@@ -329,6 +334,7 @@ impl Modell {
                     achsen,
                     dicke: *d,
                     material,
+                    orthotrop: m.orthotrop.get(id),
                 };
                 pl.pruefen(i, &rechteck(a, b, 0., 0.), f)?;
                 let mut kraefte = Vec::new();

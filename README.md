@@ -6,6 +6,7 @@
 
 Die Bemessungsbereiche beziehen sich jeweils auf denselben bestätigten Gebäudelauf. Die Hinweise im jeweiligen Fachbereich erläutern die anwendbare Normgeneration, erforderliche nationale Projektangaben und offene Nachweise.
 
+- [PLAN-Gebäude gemeinsam berechnen und Netze vergleichen](docs/Gebaeude.md)
 - [Einwirkungskatalog und Kombinationen](docs/Einwirkung.md)
 - [Streckenlasten, Eigengewicht und Flächenbettung](docs/Bettung.md)
 - [Kritischer Lastfaktor und Eigenformen des Gebäudes](docs/Knicklast.md)
@@ -16,14 +17,18 @@ Die Bemessungsbereiche beziehen sich jeweils auf denselben bestätigten Gebäude
 - [Spannbeton mit nachträglichem Verbund](docs/Vorspannung.md)
 - [Stahlprofile, Stabstabilität und Verformungen](docs/Stahlbau.md)
 - [Blechträger, wirksame Querschnitte, Querlast und Schubbeulen](docs/Blech.md)
+- [Ermüdung von Stahlbauteilen](docs/Stahlermuedung.md)
 - [Stützenfüße und Verankerung in Beton](docs/Stuetzenfuss.md)
 - [Holzbau mit Nutzungsklassen, Lastdauer und Kriechen](docs/Holzbau.md)
 - [Ausklinkungen, Durchbrüche und Querzug im Holzbau](docs/Holzdetails.md)
 - [Schwingungen und Verformungen von Holzdecken](docs/Holzdecke.md)
 - [Holztafelwände mit Beplankung und Verankerung](docs/Holztafel.md)
+- [Brettsperrholz mit Schichtaufbau und Linienlagern](docs/Brettsperrholz.md)
 - [Erdbeben und Antwortspektrum](docs/Erdbeben.md)
+- [Vertikalanteil, räumliches Spektrum und Geschossdrift](docs/Bebenraum.md)
 - [Einzelfundamente und Baugrund](docs/Gruendung.md)
 - [Pfahlgruppen mit starrer Kopfplatte](docs/Pfahlgruppe.md)
+- [Stützwände, Erddruck und Wasser](docs/Stuetzwand.md)
 - [Setzungen, Differenzverdrehungen und Grundwasser](docs/Baugrund.md)
 - [Platten und Wände an KIONOV.rebar übergeben](docs/Schalenuebergabe.md)
 - [Verbundträger und Bauzustände](docs/Verbund.md)

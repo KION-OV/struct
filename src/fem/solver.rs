@@ -315,8 +315,13 @@ fn assemblieren(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergeb
                     normal[i] = Some(basis[2]);
                 }
             }
-            let k =
-                super::dreieck::matrix([a, b, c].map(|i| m.punkte[i]), basis, *t, material(id)?);
+            let k = super::dreieck::matrix(
+                [a, b, c].map(|i| m.punkte[i]),
+                basis,
+                *t,
+                material(id)?,
+                m.orthotrop.get(id),
+            );
             let nr = q.iter().flat_map(|i| 6 * i..6 * i + 6).collect();
             teile.push(Teil {
                 nr,
@@ -324,6 +329,11 @@ fn assemblieren(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergeb
                 lokal: None,
             });
             continue;
+        }
+        if m.orthotrop.contains_key(id) {
+            return Err(format!(
+                "{id} · Schichtsteifigkeit erfordert ebene Dreieckselemente."
+            ));
         }
         for &i in q {
             gekoppelt[i] = true;
@@ -677,6 +687,7 @@ fn linear(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergebnis<La
                         *d,
                         material(id)?,
                         std::array::from_fn(|r| u[t.nr[r]]),
+                        m.orthotrop.get(id),
                     ));
                     schalen.push(
                         (0..3)

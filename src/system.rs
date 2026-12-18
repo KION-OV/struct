@@ -25,16 +25,24 @@ pub struct System {
     pub teile: Vec<Körper>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub profile: BTreeMap<String, crate::ideal::Profil>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub schichtplatten: BTreeMap<String, crate::brettsperrholz::Aufbau>,
     pub lager: Vec<Lager>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub linienlager: Vec<crate::linienlager::Linie>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub arme: Vec<crate::anschluss::Anschluss>,
     pub lasten: Vec<Last>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuetzwand: Option<crate::stuetzwand::Eingabe>,
     pub kombinationen: Vec<Kombination>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub norm: Option<crate::norm::Ansatz>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub iteration: Option<Iteration>,
     pub teilung: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zielweite: Option<f64>,
     pub annahmen: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub aenderungen: Vec<String>,
@@ -415,7 +423,7 @@ impl System {
                 }
             }
         }
-        if self.lager.is_empty() {
+        if self.lager.is_empty() && self.linienlager.is_empty() {
             let tief = self
                 .teile
                 .iter()
@@ -486,6 +494,7 @@ impl System {
         self.lasten
             .iter()
             .map(|l| l.fall.clone())
+            .chain(self.stuetzwand.iter().flat_map(|v| v.faelle()))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -493,6 +502,9 @@ impl System {
     pub fn netz(&self, p: &Plan) -> R<Netz> {
         self.modell(p, None)?;
         crate::lastmodelle::pruefen(self, p)?;
+        if let Some(v) = &self.stuetzwand {
+            v.pruefen(self)?;
+        }
         for t in &self.teile {
             if let Some(q) = &t.planpunkt {
                 q.pruefen(t, p)?
@@ -665,6 +677,7 @@ impl System {
         } else if self.iteration.is_some() {
             return Err("Kein einseitiger Kontakt oder Sonderstab definiert. Lastschritte deaktivieren oder Verhalten wählen.".into());
         }
+        crate::brettsperrholz::einsetzen(self, &mut m)?;
         Ok(m)
     }
     pub(crate) fn linear(&self, p: &Plan, orte: &[[Punkt; 2]]) -> R<Netz> {
@@ -724,6 +737,7 @@ impl System {
         }
         let mut anker: Vec<_> = orte.iter().flatten().copied().collect();
         let mut ringe = BTreeMap::new();
+        crate::linienlager::anker(self, &mut anker)?;
         for l in &self.lager {
             anker.push(l.ort)
         }
@@ -808,12 +822,14 @@ impl System {
         }
         let mut linien = crate::schnitt::sammeln(&ringe, &anschluesse, &mut anker)?;
         crate::ideal::dachlinien(self, p, &mut anker, &mut linien)?;
+        let mut vorab = crate::polygon::gemeinsam(&ringe, &mut anker, &linien, self.zielweite)?;
         for (t, a, b) in aktiv {
             let weights = anteile.entry(t.id.clone()).or_default();
             let d = minus(b, a);
             if t.flaeche {
-                let rand = crate::polygon::Rand::neu(&ringe[&t.id], &anker, &linien)
-                    .map_err(|e| format!("{} · {e}", t.id))?;
+                let rand = vorab
+                    .remove(&t.id)
+                    .ok_or("Schale fehlt im gemeinsamen Grundnetz.")?;
                 for (id, alt) in &flaechen {
                     if crate::polygon::ueberlappung(alt, &rand) {
                         return Err(format!("{} und {id} · Schalen überlappen sich", t.id));
@@ -904,6 +920,7 @@ impl System {
             m.fix.insert(i, l.fix);
             m.federn.insert(i, l.feder);
         }
+        crate::linienlager::einsetzen(self, &mut m)?;
         for t in &self.teile {
             if let Some(b) = &t.bettung {
                 b.anschliessen(
@@ -1021,6 +1038,9 @@ impl System {
                 }
             }
         }
+        if let Some(v) = &self.stuetzwand {
+            v.aufbringen(self, &mut m, &basis)?;
+        }
         if (m.punkte.len() + m.schalen.len() + m.staebe.len()) * m.faelle.len() > 1_000_000 {
             return Err("Über eine Million Netzobjekte × Fälle · Fallzahl oder Netz prüfen".into());
         }
@@ -1098,9 +1118,20 @@ impl System {
     pub fn fortschreiben(&self, alt: &Plan, neu: &Plan) -> Self {
         let mut s = System::quelle(neu);
         s.teilung = self.teilung;
+        s.zielweite = self.zielweite;
         s.arme = self.arme.clone();
         s.norm = self.norm.clone();
+        s.stuetzwand = self.stuetzwand.clone();
         s.profile = self.profile.clone();
+        s.linienlager = self.linienlager.clone();
+        if !self.linienlager.is_empty() {
+            s.aenderungen
+                .push("Linienlager mit den neuen Schalenrändern abgleichen.".into());
+        }
+        s.schichtplatten = self.schichtplatten.clone();
+        for id in self.schichtplatten.keys() {
+            s.aenderungen.push(format!("{id} · Aufbau und Faserrichtung der Schichtplatte anhand der neuen PLAN-Revision prüfen."));
+        }
         s.iteration = self.iteration;
         let vorher = Self::quelle(alt);
         // Die Reihenfolge und der Geschossname können sich ändern. Eine lokale
@@ -1132,7 +1163,10 @@ impl System {
         let mut altvorschlag = vorher.clone();
         altvorschlag.hoehen = self.hoehen.clone();
         altvorschlag.regeln(alt);
-        s.lager = if !self.lager.is_empty() && self.lager == altvorschlag.lager {
+        s.lager = if self.linienlager.is_empty()
+            && !self.lager.is_empty()
+            && self.lager == altvorschlag.lager
+        {
             vorschlag.lager.clone()
         } else {
             self.lager.clone()

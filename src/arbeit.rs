@@ -22,6 +22,7 @@ struct Ergebnis {
 }
 #[derive(Default)]
 pub struct Platz {
+    gebaeude: crate::gebaeude::Sicht,
     stuetzen: crate::druckglied::Sicht,
     stahlbau: crate::stahlbau::Sicht,
     holzbau: crate::holzbau::Sicht,
@@ -34,10 +35,14 @@ pub struct Platz {
     stuetzenfuss: crate::stuetzenfuss::Sicht,
     blech: crate::blech::Sicht,
     erdbeben: crate::erdbeben::Sicht,
+    bebenraum: crate::bebenraum::Sicht,
     knicklast: crate::knicklast::Sicht,
     gruendung: crate::gruendung::Sicht,
     baugrund: crate::baugrund::Sicht,
     pfahlgruppe: crate::pfahlgruppe::Sicht,
+    stahlermuedung: crate::stahlermuedung::Sicht,
+    brettsperrholz: crate::brettsperrholz::Sicht,
+    stuetzwand: crate::stuetzwand::Sicht,
     aluminium: crate::aluminium::Sicht,
     stahlanschluss: crate::stahlanschluss::Sicht,
     holzbrand: crate::holzbrand::Sicht,
@@ -69,7 +74,8 @@ pub struct Platz {
         String,
         std::collections::BTreeMap<(String, String), f64>,
     )>,
-    studien: Vec<(String, usize, Vec<f64>)>,
+    studien: Vec<crate::netzpruefung::Studie>,
+    netzform: crate::netzpruefung::Kennwerte,
     blick: crate::fach::Fach,
 }
 impl Drop for Platz {
@@ -711,6 +717,7 @@ fn lager(ui: &mut Ui, s: &mut System) {
     if let Some(i) = weg {
         s.lager.remove(i);
     }
+    crate::linienlager::zeigen(ui, s);
     if ui.button("Lager hinzufügen").clicked() {
         s.lager.push(Default::default());
     }
@@ -1108,11 +1115,13 @@ Fachlich prüfen. Keine Freigabe.",
         ui.separator();
         if self.seite == 0 {
             if p.pfad.is_some() {
+                self.gebaeude
+                    .zeigen(ui, p, s, &mut stand.gebaeude, wahl, &vor);
                 if p.modell.is_none() && stand.auftrag.is_none() {
                     ui.horizontal_wrapped(|ui|{
                         ui.label("Modellkennung für REBAR");
                         ui.add(TextEdit::singleline(&mut s.modellkennung).desired_width(210.).hint_text("wie in PLAN").char_limit(255));
-                        ui.label("ⓘ").on_hover_text("Die Datei enthält keine Modellkennung. Trage die Kennung aus PLAN ein, um den Bericht lokal zu übergeben. So entsteht kein Auftrag und keine Freigabe. Ein verknüpfter Auftrag liefert sie selbst.");
+                        ui.small("Hilfe").on_hover_text("Die Datei enthält keine Modellkennung. Trage die Kennung aus PLAN ein, um den Bericht lokal zu übergeben. So entsteht kein Auftrag und keine Freigabe. Ein verknüpfter Auftrag liefert sie selbst.");
                     });
                 }
                 ui.collapsing("Geschosshöhen für Astra · PLAN-Wände",|ui|{
@@ -1303,6 +1312,31 @@ Fachlich prüfen. Keine Freigabe.",
                 ui.label("Teilung je Rasterintervall");
                 ui.add(DragValue::new(&mut s.teilung).range(1..=24));
             });
+            if s.teile
+                .iter()
+                .any(|t| t.rolle == Rolle::Tragend && t.flaeche)
+            {
+                ui.horizontal_wrapped(|ui| {
+                    let mut aktiv = s.zielweite.is_some();
+                    if ui
+                        .checkbox(&mut aktiv, "Schalennetz mit Zielweite")
+                        .changed()
+                    {
+                        s.zielweite = aktiv.then_some(1.);
+                    }
+                    if let Some(h) = &mut s.zielweite {
+                        ui.add(
+                            DragValue::new(h)
+                                .range(0.001..=500.)
+                                .speed(0.02)
+                                .suffix(" m"),
+                        );
+                    }
+                });
+                if s.zielweite.is_some() {
+                    ui.small("Gemeinsame Zwischenknoten an Rändern und Anschlüssen. Die Zielweite steuert das Grundnetz. Die Rasterteilung verfeinert anschließend jedes Dreieck. Zuerst mit Teilung 1 beginnen.");
+                }
+            }
             let mut an = s.iteration.is_some();
             if ui
                 .checkbox(
@@ -1340,7 +1374,10 @@ Fachlich prüfen. Keine Freigabe.",
             if ui.button("Gesamtes Netz prüfen").clicked() {
                 self.meldung.clear();
                 match p.aktuell().and_then(|_| s.netz(p)) {
-                    Ok(m) => self.netz = Some((s.stand(p), Arc::new(m))),
+                    Ok(m) => {
+                        self.netzform = crate::netzpruefung::qualitaet(&m);
+                        self.netz = Some((s.stand(p), Arc::new(m)));
+                    }
                     Err(e) => {
                         self.netz = None;
                         self.meldung = e
@@ -1369,14 +1406,8 @@ Fachlich prüfen. Keine Freigabe.",
                         if let Err(err) = p.aktuell() {
                             self.meldung = err
                         } else {
-                            let mut basis = s.clone();
-                            basis.teilung = 0;
-                            basis.bestaetigt.clear();
-                            self.studien.push((
-                                hash(&basis),
-                                s.teilung,
-                                e.l.faelle.iter().map(|f| f.spitze().1).collect(),
-                            ));
+                            crate::netzpruefung::Studie::neu(s, p, &e.m, &e.l)
+                                .aufnehmen(&mut self.studien);
                             self.fertig = Some((key.clone(), e));
                             self.meldung = "Gebäudelauf abgeschlossen. Ergebnisse prüfen.".into();
                             self.seite = 4;
@@ -1411,6 +1442,7 @@ Fachlich prüfen. Keine Freigabe.",
                     m.schalen.len(),
                     m.faelle.len()
                 ));
+                self.netzform.zeigen(ui, m);
                 crate::fach::zeichne(ui, m, None, &mut self.blick, wahl, false);
                 if !m.arme.is_empty() {
                     ui.label(txt("Orange · starrer Anschluss, Kreis am Bezug"));
@@ -1485,10 +1517,13 @@ Fachlich prüfen. Keine Freigabe.",
                     crate::system::hash(&(
                         (
                             &stand.erdbeben,
+                            &stand.bebenraum,
                             &stand.gruendung,
                             &stand.knicklast,
                             &stand.baugrund,
                             &stand.pfahlgruppe,
+                            &stand.stahlermuedung,
+                            &stand.brettsperrholz,
                         ),
                         (
                             &stand.stuetzen,
@@ -1574,7 +1609,33 @@ Fachlich prüfen. Keine Freigabe.",
                 7 => self
                     .holzbau
                     .zeigen(ui, s, &mut stand.holzbau, wahl.as_deref(), &key, fem),
-                8 => self.erdbeben.zeigen(ui, s, &mut stand.erdbeben, &key, fem),
+                8 => {
+                    self.erdbeben.zeigen(ui, s, &mut stand.erdbeben, &key, fem);
+                    if stand
+                        .erdbeben
+                        .as_ref()
+                        .is_some_and(|v| v.erforderlich == Some(true) && v.vertikal == Some(true))
+                    {
+                        self.bebenraum.zeigen(
+                            ui,
+                            s,
+                            &mut stand.bebenraum,
+                            &key,
+                            fem,
+                            stand.erdbeben.as_ref(),
+                        );
+                    } else {
+                        self.bebenraum = Default::default();
+                        if stand.bebenraum.is_some() {
+                            ui.small("Räumliche Eingaben sind gespeichert und bei ausgeschaltetem Vertikalanteil inaktiv.");
+                            ui.collapsing("Räumlichen Ansatz entfernen", |ui| {
+                                if ui.button("Gespeicherte XYZ-Eingaben verwerfen").clicked() {
+                                    stand.bebenraum = None;
+                                }
+                            });
+                        }
+                    }
+                }
                 9 => self
                     .gruendung
                     .zeigen(ui, s, &mut stand.gruendung, &key, fem),
@@ -1656,6 +1717,13 @@ Fachlich prüfen. Keine Freigabe.",
                 27 => self
                     .holztafel
                     .zeigen(ui, s, &mut stand.holztafel, &key, fem),
+                29 => self
+                    .stahlermuedung
+                    .zeigen(ui, s, &mut stand.stahlermuedung, &key, fem),
+                31 => self
+                    .brettsperrholz
+                    .zeigen(ui, s, &mut stand.brettsperrholz, &key, fem),
+                32 => self.stuetzwand.zeigen(ui, s, &key, fem),
                 28 => self
                     .pfahlgruppe
                     .zeigen(ui, s, &mut stand.pfahlgruppe, &key, fem),
@@ -1918,26 +1986,14 @@ Fachlich prüfen. Keine Freigabe.",
                     |ui| {
                         ui.label(format!("Last {:+.4?}", f.last));
                         ui.label(format!("Reaktion {:+.4?}", f.reaktion));
+                        crate::linienlager::ergebnis(ui, s, &e.m, f);
                         for (i, v) in e.m.lager.iter().zip(&f.lager) {
                             ui.label(format!("K{i} {v:+.4?}"));
                         }
                     },
                 );
-                ui.collapsing("Netzvergleich · maximaler Knotenbetrag", |ui| {
-                    let mut basis = s.clone();
-                    basis.teilung = 0;
-                    basis.bestaetigt.clear();
-                    let id = hash(&basis);
-                    let mut vorher = None;
-                    for (_, n, v) in self.studien.iter().filter(|(k, _, _)| *k == id) {
-                        let u = v[self.fall];
-                        let diff = vorher
-                            .filter(|a: &f64| *a > 0.)
-                            .map(|a| format!("{:+.2} %", 100. * (u / a - 1.)))
-                            .unwrap_or_default();
-                        ui.label(format!("Teilung {n} · {u:.5} mm · {diff}"));
-                        vorher = Some(u);
-                    }
+                ui.collapsing("Netzvergleich · Verformungen und Schnittgrößen", |ui| {
+                    crate::netzpruefung::vergleich(ui, &self.studien, s, p, &e.m.faelle[self.fall]);
                 });
                 ui.checkbox(
                     &mut self.geprueft,
@@ -2187,6 +2243,10 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
             })
             .collect();
     let mut data = json!({"analysis":if s.iteration.is_some(){"incremental"}else{"linear"},"storeys":p.geschosse,"rigidLinks":e.m.arme,"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","drehung":"rad","armkraefte":"arm on node XYZ [kN, kN, kN, kNm, kNm, kNm]","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}});
+    data["meshQuality"] = json!(crate::netzpruefung::Studie::neu(s, p, &e.m, &e.l));
+    if !s.linienlager.is_empty() {
+        data["lineSupports"] = crate::linienlager::ausgabe(s, &e.m, &e.l, &run)?;
+    }
     if let Some(id) = modell_id {
         data["sourceModel"] = json!({"modelId":id,"snapshotHash":snapshot,"origin":if a.is_some(){"plan-request"}else if p.modell.is_some(){"plan-file"}else{"struct-input"}});
     }
@@ -2230,7 +2290,15 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
         data["timberDesign"] = crate::holzbau::ausgabe(holzbau, s, &run, &e.m, &e.l);
     }
     if let Some(v) = &stand.erdbeben {
-        data["seismicDesign"] = crate::erdbeben::ausgabe(v, s, &run, &e.m, &e.l);
+        data["seismicDesign"] = if v.erforderlich == Some(true) && v.vertikal == Some(true) {
+            if let Some(r) = &stand.bebenraum {
+                crate::bebenraum::ausgabe(r, s, &run, &e.m, &e.l, Some(v))
+            } else {
+                json!({"schema":"kionov.ec8-spatial/1","block":"Vertikalanteil erforderlich. Raumansatz in der Erdbebenbemessung ergänzen.","run":run,"basis":v,"designApproved":false})
+            }
+        } else {
+            crate::erdbeben::ausgabe(v, s, &run, &e.m, &e.l)
+        };
     }
     if let Some(v) = &stand.knicklast {
         data["elasticBuckling"] = crate::knicklast::ausgabe(v, s, &run, &e.m, &e.l);
@@ -2259,8 +2327,17 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
     if let Some(v) = &stand.holztafel {
         data["timberWallDesign"] = crate::holztafel::ausgabe(v, s, &run, &e.m, &e.l);
     }
+    if let Some(v) = &s.stuetzwand {
+        data["retainingWallDesign"] = crate::stuetzwand::ausgabe(v, s, &run, &e.m, &e.l);
+    }
     if let Some(v) = &stand.pfahlgruppe {
         data["pileFoundationDesign"] = crate::pfahlgruppe::ausgabe(v, s, &run, &e.m, &e.l);
+    }
+    if let Some(v) = &stand.stahlermuedung {
+        data["steelFatigueDesign"] = crate::stahlermuedung::ausgabe(v, s, &run, &e.m, &e.l);
+    }
+    if let Some(v) = &stand.brettsperrholz {
+        data["timberCltDesign"] = crate::brettsperrholz::ausgabe(v, s, &run, &e.m, &e.l);
     }
     if let Some(v) = &stand.gruendung {
         data["foundationDesign"] = crate::gruendung::ausgabe(v, s, &run, &e.m, &e.l);
@@ -2285,6 +2362,9 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
         || stand.stuetzenfuss.is_some()
         || stand.holztafel.is_some()
         || stand.pfahlgruppe.is_some()
+        || stand.stahlermuedung.is_some()
+        || stand.brettsperrholz.is_some()
+        || s.stuetzwand.is_some()
     {
         if let (Some(n), Some(modell)) = (&s.norm, modell_id) {
             if !p.lokal() {
@@ -2306,7 +2386,10 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
                     "prestressDesign",
                     "steelColumnBases",
                     "timberWallDesign",
+                    "retainingWallDesign",
                     "pileFoundationDesign",
+                    "steelFatigueDesign",
+                    "timberCltDesign",
                 ] {
                     if let Some(f) = data.get_mut(fach) {
                         f["planReference"] = quelle.clone();

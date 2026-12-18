@@ -14,6 +14,8 @@ const LIMIT: u64 = 16 * 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Stand {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gebaeude: Option<crate::gebaeude::Eingabe>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub stuetzen: crate::druckglied::Liste,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -25,6 +27,8 @@ pub struct Stand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub erdbeben: Option<crate::erdbeben::Eingabe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bebenraum: Option<crate::bebenraum::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knicklast: Option<crate::knicklast::Eingabe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gruendung: Option<crate::gruendung::Eingabe>,
@@ -32,6 +36,8 @@ pub struct Stand {
     pub baugrund: Option<crate::baugrund::Eingabe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pfahlgruppe: Option<crate::pfahlgruppe::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stahlermuedung: Option<crate::stahlermuedung::Eingabe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aluminium: Option<crate::aluminium::Eingabe>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -64,6 +70,8 @@ pub struct Stand {
     pub holzdecke: Option<crate::holzdecke::Eingabe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holztafel: Option<crate::holztafel::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brettsperrholz: Option<crate::brettsperrholz::Eingabe>,
     #[serde(default)]
     pub system: crate::system::System,
     #[serde(default)]

@@ -70,6 +70,8 @@ pub struct Netz {
     pub faelle: Vec<String>,
     pub linien: HashMap<String, Vec<Punkt>>,
     pub material: HashMap<String, [f64; 2]>,
+    /// Lokale Membran-, Biege- und Schubsteifigkeit je ebener Schale in kN, m.
+    pub orthotrop: HashMap<String, [[f64; 8]; 8]>,
     /// [A, Iy, Iz, J, G] in m², m⁴ und kN/m². Ohne Eintrag gilt das
     /// isotrope Vollrechteck mit den im Element gespeicherten Abmessungen.
     pub querschnitte: HashMap<String, [f64; 5]>,

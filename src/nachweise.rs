@@ -34,8 +34,8 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
             (
                 8,
                 "Erdbeben",
-                "EC8 Spektrum Eigenschwingung CQC 1998",
-                s.erdbeben.is_some(),
+                "EC8 Spektrum Eigenschwingung CQC 1998 Vertikalanteil XYZ Drift P-Delta Duktilität",
+                s.erdbeben.is_some()||s.bebenraum.is_some(),
             ),
             (
                 18,
@@ -49,6 +49,7 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
                 "EC7 Einzelfundament Sohle Baugrund Grundbruch 1997",
                 s.gruendung.is_some(),
             ),
+            (32,"Stützwand","EC7 EC2 Erddruck Wasser Winkelstützwand Grundbruch",s.system.stuetzwand.is_some()),
             (28,"Pfahlgruppen","EC7 Tiefgründung Pfahl Bohrpfahl Zugpfahl Block Interaktion 1997",s.pfahlgruppe.is_some()),
             (24,"Setzungen und Grundwasser","EC7 Baugrund Schichten Setzung Differenzverdrehung UPL HYD Auftrieb Grundbruch 1997",s.baugrund.is_some()),
         ],
@@ -87,6 +88,12 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
                 !s.stahlbau.is_empty(),
             ),
             (
+                29,
+                "Stahlermüdung",
+                "EC3 1993 Kerbfall Rainflow Lastkollektiv Miner Schadenssumme",
+                s.stahlermuedung.is_some(),
+            ),
+            (
                 22,
                 "Blechträger",
                 "EC3 Beulen Klasse 4 Steg Schubbeulen Gurt Querlast 1993",
@@ -109,6 +116,12 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
                 "Holztafelwände",
                 "EC5 Scheiben Wand Holzrahmen Anker Platten Beplankung 1995",
                 s.holztafel.is_some(),
+            ),
+            (
+                31,
+                "Brettsperrholz",
+                "EC5 Holzplatte CLT BSP Schichtaufbau Rollschub Orthotropie 1995",
+                s.brettsperrholz.is_some() || !s.system.schichtplatten.is_empty(),
             ),
             (
                 13,

@@ -8,6 +8,7 @@ const Z: Punkt = [0., 0., 1.];
 pub(super) fn masse(a: &Körper, s: &System) -> R<[f64; 3]> {
     if a.rolle != Rolle::Tragend
         || a.gesperrt
+        || s.schichtplatten.contains_key(&a.id)
         || !a.flaeche
         || a.bogen.is_some()
         || a.stahlprofil.is_some()

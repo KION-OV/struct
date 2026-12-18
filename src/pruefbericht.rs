@@ -139,6 +139,27 @@ fn kopf(d: &V, out: &mut String) -> R<()> {
 fn modell(d: &V, out: &mut String) -> R<()> {
     let s = &d["system"];
     titel(out, "modell", "Tragmodell und Lagerung");
+    let q = &d["meshQuality"]["gesamt"];
+    if q["triangles"].as_u64().unwrap_or_default() > 0 {
+        tabelle(
+            out,
+            "Dreiecke|Netto m²|Kanten min. / max. m|Winkel min. °|Element|Formzahl max.|Element",
+        );
+        zeile(
+            out,
+            &[
+                txt(&q["triangles"]),
+                txt(&q["areaM2"]),
+                format!("{} / {}", txt(&q["minEdgeM"]), txt(&q["maxEdgeM"])),
+                txt(&q["minAngleDeg"]),
+                txt(&q["smallestAngleFace"]),
+                txt(&q["maxAspect"]),
+                txt(&q["worstFace"]),
+            ],
+        );
+        ende(out);
+        out.push_str("<p>Formzahl = längste Kante geteilt durch die zugehörige Höhe. Elementnummern beginnen bei null. Die Netzangaben belegen keine Konvergenz. Last- und Lagerspitzen sind lokal zu untersuchen.</p>");
+    }
     out.push_str("<p>Abmessungen in m, E in GPa, Wichte in kN/m³. Die Ausgangsgeometrie und die Zuordnung aller Knoten sind im JSON-Bericht enthalten.</p>");
     tabelle(
         out,
