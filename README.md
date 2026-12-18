@@ -92,3 +92,7 @@ Für einseitige Lager, Zug- oder Druckstäbe und Balken II. Ordnung siehe [Lasts
 `kionov-struct.exe Traeger.kplan --entwurf Tragwerk.json` öffnet die bearbeitbare Fachansicht mit dem gespeicherten Stand. Beim Öffnen gelten dieselben Prüfungen wie beim manuellen Laden. Eine abweichende Revision wird abgewiesen. Es startet keine automatische Rechnung oder Freigabe.
 
 `kionov-struct.exe Traeger.kplan --rechnen Tragwerk.json` berechnet einen bestätigten Stand erneut und schreibt den JSON-Bericht auf die Standardausgabe. [Stabschnitte und Übergabe an REBAR](docs/Fachstand.md#stabschnitte-und-übergabe-an-rebar) erläutert Stationsraster, Schnittufer und Geltungsbereich.
+
+### Einwirkungen und Kombinationen
+
+Unter „Lasten“ lassen sich Hochbaukombinationen für DE und AT aus Basisfällen erzeugen und vor dem Gesamtlauf prüfen. Nationale Faktoren und Lastwerte brauchen projektbezogene Fundstellen. [Bedienung, Rechenbereich und Bericht](docs/Fachstand.md#einwirkungen-im-hochbau) erläutern die Voraussetzungen und Grenzen.

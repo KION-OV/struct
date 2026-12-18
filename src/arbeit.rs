@@ -40,7 +40,11 @@ pub struct Platz {
     seite: usize,
     pfad: String,
     geprueft: bool,
-    zuvor: Option<(String, std::collections::BTreeMap<(String, String), f64>)>,
+    zuvor: Option<(
+        String,
+        String,
+        std::collections::BTreeMap<(String, String), f64>,
+    )>,
     studien: Vec<(String, usize, Vec<f64>)>,
     blick: crate::fach::Fach,
 }
@@ -633,7 +637,11 @@ impl Platz {
         platz
     }
     pub fn wechsel(&mut self, revision: Option<String>) {
-        let vorher = revision.and_then(|r| self.fertig.as_ref().map(|(_, e)| (r, spitzen(e))));
+        let vorher = revision.and_then(|r| {
+            self.fertig
+                .as_ref()
+                .map(|(_, e)| (r, e.m.regelstand.clone(), spitzen(e)))
+        });
         let mut neu = Self::default();
         neu.zuvor = vorher;
         neu.port = self.port;
@@ -1099,7 +1107,8 @@ Fachlich prüfen. Keine Freigabe.",
             arme(ui, s, wahl);
             lager(ui, s)
         } else if self.seite == 2 {
-            lasten(ui, s)
+            lasten(ui, s);
+            crate::norm::eingabe(ui, s);
         } else if self.seite == 3 {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Teilung je Rasterintervall");
@@ -1287,6 +1296,12 @@ Fachlich prüfen. Keine Freigabe.",
                         ui.selectable_value(&mut self.fall, i, name);
                     }
                 });
+                if !e.m.design.is_empty() {
+                    ui.strong(format!("Hüllwerte innerhalb {}", e.m.familie(self.fall)));
+                    if let Some(f) = e.m.design.iter().find(|f| f.case == e.m.faelle[self.fall]) {
+                        ui.label(f.text());
+                    }
+                }
                 let f = &e.l.faelle[self.fall];
                 crate::fach::zeichne(ui, &e.m, Some(f), &mut self.blick, wahl, true);
                 self.blick.anzeige(ui);
@@ -1301,9 +1316,10 @@ Fachlich prüfen. Keine Freigabe.",
                             ui.selectable_value(wahl, Some(t.id.clone()), &t.id);
                         }
                     });
-                if let Some((revision, werte)) = &self.zuvor {
+                if let Some((revision, regelstand, werte)) = &self.zuvor {
                     ui.collapsing("Vergleich mit vorigem Gesamtlauf",|ui|{
-                    ui.label(txt(format!("Vorher {revision} · maximaler Verschiebungsbetrag in mm · gleicher Fall, ggf. anderes Netz")));
+                    if regelstand!=&e.m.regelstand{ui.label("Andere Kombinationsgrundlage · Vergleich gesperrt");return;}
+ ui.label(txt(format!("Vorher {revision} · maximaler Verschiebungsbetrag in mm · gleicher Fall, ggf. anderes Netz")));
                     for ((teil,fall),wert) in spitzen(e){
                         if fall==e.m.faelle[self.fall]{
                             if let Some(alt)=werte.get(&(teil.clone(),fall)){
@@ -1407,6 +1423,7 @@ Fachlich prüfen. Keine Freigabe.",
                         .faelle
                         .iter()
                         .enumerate()
+                        .filter(|(k, _)| e.m.familie(*k) == e.m.familie(self.fall))
                         .flat_map(|(j, f)| knoten.iter().map(move |&i| (fem::norm(f.u[i]), i, j)))
                         .max_by(|a, b| a.0.total_cmp(&b.0))
                     {
@@ -1442,6 +1459,9 @@ Fachlich prüfen. Keine Freigabe.",
                                     }
                                 };
                                 for (k, f) in e.l.faelle.iter().enumerate() {
+                                    if e.m.familie(k) != e.m.familie(self.fall) {
+                                        continue;
+                                    }
                                     if flaeche {
                                         for (i, (_, _, ziel)) in e.m.schalen.iter().enumerate() {
                                             if gehoert(ziel) {
@@ -1699,7 +1719,7 @@ fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool
                     "Mehr als 500000 Schnittwerte · Fallzahl oder Auflösung reduzieren".into(),
                 );
             }
-            reihe.ausgabe(&mut member);
+            reihe.ausgabe(&mut member, &e.m);
         }
         members.push(member);
     }
@@ -1714,9 +1734,19 @@ fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool
                     .collect::<Vec<_>>()
             })
             .collect();
-    Ok(
-        json!({"analysis":if s.iteration.is_some(){"incremental"}else{"linear"},"storeys":p.geschosse,"rigidLinks":e.m.arme,"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","drehung":"rad","armkraefte":"arm on node XYZ [kN, kN, kN, kNm, kNm, kNm]","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}}),
-    )
+    let mut data = json!({"analysis":if s.iteration.is_some(){"incremental"}else{"linear"},"storeys":p.geschosse,"rigidLinks":e.m.arme,"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","drehung":"rad","armkraefte":"arm on node XYZ [kN, kN, kN, kNm, kNm, kNm]","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}});
+    if let Some(a) = &s.norm {
+        data["designBasis"] = json!({"schema":"kionov.design-basis/1","country":a.country,"region":a.region,"generation":a.generation,"basis":a.basis,"run":run,"combinations":e.m.design});
+        data["syntheticAssumptions"] = json!(a.probe);
+        data["combinationRules"] = json!(e
+            .m
+            .design
+            .iter()
+            .map(|f| (&f.case, f.formel))
+            .collect::<std::collections::BTreeMap<_, _>>());
+        data["designScope"]=json!("Einwirkungskombinationen. Geltung, Lastansätze, Widerstände, Stabilität und Gebrauchstauglichkeit gesondert prüfen.");
+    }
+    Ok(data)
 }
 fn export(p: &Plan, a: Option<&Value>, an_plan: bool, data: Value) -> R<Value> {
     p.aktuell()?;

@@ -15,6 +15,7 @@ mod ideal;
 mod kplan;
 mod kurve;
 mod last;
+mod norm;
 mod plan;
 mod planauftrag;
 mod polygon;

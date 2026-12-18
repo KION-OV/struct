@@ -209,6 +209,135 @@ fn rechnen() {
         serde_json::to_vec_pretty(&r).unwrap(),
     )
     .unwrap();
+    for (land, region, basis) in [
+        (
+            "DE",
+            "Bayern",
+            "DIN EN 1990:2010-12 + DIN EN 1990/NA:2010-12 + A1:2024-05",
+        ),
+        (
+            "AT",
+            "Tirol",
+            "ÖNORM EN 1990:2013-03-15 + ÖNORM B 1990-1:2013-01-01",
+        ),
+    ] {
+        use crate::norm::{Aktion, Ansatz, Art};
+        let mut neu = geladen.clone();
+        let s = &mut neu.system;
+        s.kombinationen.clear();
+        let quelle="Synthetische Prüfannahme UZ-04 · EN 1990 §6.4.3 und §6.5.3 · keine bestätigten nationalen Werte".to_string();
+        s.norm = Some(Ansatz {
+            country: land.into(),
+            region: region.into(),
+            generation: 1,
+            basis: basis.into(),
+            geltung: "Nur Softwaretest · Hochbau 6.10 · keine bauaufsichtliche Geltung".into(),
+            probe: true,
+            aktionen: BTreeMap::from([
+                (
+                    "G".into(),
+                    Aktion {
+                        art: Art::G,
+                        kategorie: "EN 1991-1-1 · ständige Ausbaulast".into(),
+                        quelle: quelle.clone(),
+                        gamma: [1., 1.35],
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "Q".into(),
+                    Aktion {
+                        art: Art::Q,
+                        kategorie: "EN 1991-1-1 · Nutzung A, synthetische Punktlast".into(),
+                        quelle,
+                        gamma: [0., 1.5],
+                        psi: Some([0.7, 0.5, 0.3]),
+                        alpha: 1.,
+                        ..Default::default()
+                    },
+                ),
+            ]),
+            ..Default::default()
+        });
+        s.bestaetigt = s.stand(&p);
+        let path = dir.join(format!("{land}.json"));
+        entwurf::speichern(&path, &p, &neu).unwrap();
+        let mut neu = entwurf::lesen(&path, &p).unwrap();
+        let b = arbeit::erneut(&p, &neu).unwrap();
+        assert_eq!(b["designBasis"]["run"], b["run"]);
+        assert_eq!(b["designBasis"]["country"], land);
+        let cases = b["designBasis"]["combinations"].as_array().unwrap();
+        assert_eq!(cases.len(), 10);
+        for (art, w) in [
+            ("ULS_STR", 1.5),
+            ("SLS_CHAR", 1.),
+            ("SLS_FREQ", 0.5),
+            ("SLS_QP", 0.3),
+        ] {
+            let g = if art == "ULS_STR" { 1.35 } else { 1. };
+            let c = cases
+                .iter()
+                .find(|c| c["kind"] == art && c["factors"]["G"] == g && c["factors"]["Q"] == w)
+                .unwrap();
+            let j = b["cases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|v| v == &c["case"])
+                .unwrap();
+            let samples = b["memberResults"][0]["sectionForces"]["cases"][j]["samples"]
+                .as_array()
+                .unwrap();
+            nah(
+                samples[0]["values"][2].as_f64().unwrap(),
+                -60. * g - 20. * w,
+            );
+            nah(
+                samples.last().unwrap()["values"][2].as_f64().unwrap(),
+                60. * g + 10. * w,
+            );
+            if art == "ULS_STR" {
+                let min = &b["memberResults"][0]["sectionExtremesByFamily"][art]["My"]["min"];
+                assert_eq!(min["case"], c["case"]);
+                nah(min["sample"]["values"][4].as_f64().unwrap(), -512. / 3.);
+            }
+        }
+        neu.system
+            .norm
+            .as_mut()
+            .unwrap()
+            .aktionen
+            .get_mut("Q")
+            .unwrap()
+            .alpha = 0.9;
+        assert!(arbeit::erneut(&p, &neu).is_err());
+        if let Some(ziel) = std::env::var_os("STRUCT_BEMESSUNG_ORDNER") {
+            let ziel = Path::new(&ziel);
+            assert_eq!(
+                fs::read(ziel.parent().unwrap().join("Traeger.kplan")).unwrap(),
+                fs::read(dir.join("Traeger.kplan")).unwrap()
+            );
+            let ziel = ziel.join(land);
+            fs::create_dir_all(&ziel).unwrap();
+            for (name, data) in [
+                (
+                    "Traeger.kplan",
+                    fs::read(dir.join("Traeger.kplan")).unwrap(),
+                ),
+                ("Tragwerk.json", fs::read(&path).unwrap()),
+                ("Bericht.json", serde_json::to_vec_pretty(&b).unwrap()),
+            ] {
+                fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(ziel.join(name))
+                    .unwrap()
+                    .write_all(&data)
+                    .unwrap();
+            }
+        }
+        fs::remove_file(path).unwrap();
+    }
     geladen.auftrag.as_mut().unwrap()["modelId"] = json!("falsch");
     assert!(arbeit::erneut(&p, &geladen).is_err());
 }

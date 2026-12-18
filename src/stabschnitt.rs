@@ -219,11 +219,14 @@ pub fn achsen(d: Punkt) -> [Punkt; 3] {
     [x, kreuz(z, x), z]
 }
 impl Reihe {
-    fn grenzen(&self, j: usize) -> [(usize, usize); 2] {
-        let mut min = (0, 0);
+    fn grenzen(&self, j: usize, m: &Netz, start: usize) -> [(usize, usize); 2] {
+        let mut min = (start, 0);
         let mut max = min;
         let wert = |(k, i): (usize, usize)| self.cases[k].samples[i].values[j];
         for (k, c) in self.cases.iter().enumerate() {
+            if m.familie(k) != m.familie(start) {
+                continue;
+            }
             for (i, p) in c.samples.iter().enumerate() {
                 if p.values[j] < wert(min) {
                     min = (k, i)
@@ -235,17 +238,28 @@ impl Reihe {
         }
         [min, max]
     }
-    pub fn ausgabe(&self, v: &mut Value) {
+    pub fn ausgabe(&self, v: &mut Value, m: &Netz) {
         v["sectionForces"] = json!(self);
         v["localAxesXYZ"] = json!(self.basis);
-        let mut h = json!({});
-        for (j, name) in NAMEN.iter().enumerate() {
-            let [min, max] = self
-                .grenzen(j)
-                .map(|(k, i)| json!({"case":self.cases[k].case,"sample":self.cases[k].samples[i]}));
-            h[*name] = json!({"min":min,"max":max});
+        let mut familien = std::collections::BTreeSet::new();
+        for start in 0..m.faelle.len() {
+            let gruppe = m.familie(start);
+            if !familien.insert(gruppe) {
+                continue;
+            }
+            let mut h = json!({});
+            for (j, name) in NAMEN.iter().enumerate() {
+                let [min, max] = self.grenzen(j, m, start).map(
+                    |(k, i)| json!({"case":self.cases[k].case,"sample":self.cases[k].samples[i]}),
+                );
+                h[*name] = json!({"min":min,"max":max});
+            }
+            if m.design.is_empty() {
+                v["sectionExtremes"] = h;
+            } else {
+                v["sectionExtremesByFamily"][gruppe] = h;
+            }
         }
-        v["sectionExtremes"] = h;
     }
 }
 
@@ -333,7 +347,7 @@ impl Anzeige {
         });
         self.wert = Some(j);
         let unit = if j < 3 { "kN" } else { "kNm" };
-        let [min, max] = r.grenzen(j);
+        let [min, max] = r.grenzen(j, m, *fall);
         let mut wechsel = None;
         for (name, (k, i)) in [("Minimum", min), ("Maximum", max)] {
             let c = &r.cases[k];
@@ -456,6 +470,9 @@ impl Anzeige {
         ));
         let mut h = [*fall; 2];
         for (k, c) in r.cases.iter().enumerate() {
+            if m.familie(k) != m.familie(*fall) {
+                continue;
+            }
             let y = c.samples[self.probe].values[j];
             if y < r.cases[h[0]].samples[self.probe].values[j] {
                 h[0] = k

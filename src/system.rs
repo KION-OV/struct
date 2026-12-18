@@ -29,6 +29,8 @@ pub struct System {
     pub lasten: Vec<Last>,
     pub kombinationen: Vec<Kombination>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub norm: Option<crate::norm::Ansatz>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub iteration: Option<Iteration>,
     pub teilung: usize,
     pub annahmen: String,
@@ -420,6 +422,16 @@ impl System {
             .collect()
     }
     pub fn netz(&self, p: &Plan) -> R<Netz> {
+        if let Some(a) = &self.norm {
+            let design = a.bilden(self)?;
+            let mut s = self.clone();
+            s.norm = None;
+            s.kombinationen.extend(design.iter().map(|f| f.kombi()));
+            let mut m = s.netz(p)?;
+            m.regelstand = hash(&(a, &design, &self.kombinationen));
+            m.design = design;
+            return Ok(m);
+        }
         crate::ideal::pruefen(self, p)?;
         for t in self.teile.iter().filter(|t| t.rolle == Rolle::Tragend) {
             crate::stabschnitt::pruefen(t)?;
@@ -552,6 +564,7 @@ impl System {
             if k.name.trim().is_empty()
                 || m.faelle.contains(&k.name)
                 || k.faktoren.keys().any(|x| !basis.contains(x))
+                || k.faktoren.values().any(|x| !x.is_finite())
                 || !k.faktoren.values().any(|v| *v != 0.)
             {
                 return Err(format!(
@@ -561,8 +574,8 @@ impl System {
             }
             m.faelle.push(k.name.clone());
         }
-        if m.faelle.len() > 32 {
-            return Err("Höchstens 32 Lastfälle einschließlich Kombinationen".into());
+        if m.faelle.len() > 512 {
+            return Err("Höchstens 512 Lastfälle einschließlich Kombinationen".into());
         }
         let mut anker: Vec<_> = orte.iter().flatten().copied().collect();
         let mut ringe = BTreeMap::new();
@@ -826,6 +839,9 @@ impl System {
                 }
             }
         }
+        if (m.punkte.len() + m.schalen.len() + m.staebe.len()) * m.faelle.len() > 1_000_000 {
+            return Err("Über eine Million Netzobjekte × Fälle · Fallzahl oder Netz prüfen".into());
+        }
         Ok(m)
     }
 }
@@ -901,6 +917,7 @@ impl System {
         let mut s = System::quelle(neu);
         s.teilung = self.teilung;
         s.arme = self.arme.clone();
+        s.norm = self.norm.clone();
         s.profile = self.profile.clone();
         s.iteration = self.iteration;
         let vorher = Self::quelle(alt);
