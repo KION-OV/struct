@@ -2,6 +2,13 @@
 use super::{abzug, norm, Punkt};
 pub type Matrix = Vec<Vec<f64>>;
 
+pub fn rechteck(w: f64, h: f64) -> [f64; 4] {
+    let d = w.min(h);
+    let e = w.max(h);
+    let j = e * d.powi(3) * (1. / 3. - 0.21 * (d / e) * (1. - (d / e).powi(4) / 12.));
+    [w * h, w * h.powi(3) / 12., h * w.powi(3) / 12., j]
+}
+
 pub fn stab(
     a: Punkt,
     b: Punkt,
@@ -12,25 +19,25 @@ pub fn stab(
     linien: &[Punkt],
     axial: Option<bool>,
     normal: f64,
+    querschnitt: Option<[f64; 5]>,
 ) -> (Matrix, Matrix, Vec<[f64; 12]>, Vec<[f64; 12]>) {
-    let gmod = em / (2. * (1. + nu));
+    let [ea, iy, iz, j, gmod] = if let Some([a, iy, iz, j, g]) = querschnitt {
+        [em * a, iy, iz, j, g]
+    } else {
+        let [_, iy, iz, j] = rechteck(w, h);
+        [em * w * h, iy, iz, j, em / (2. * (1. + nu))]
+    };
     let delta = abzug(b, a);
     let laenge = norm(delta);
     let t = crate::stabschnitt::achsen(delta);
-    let d = w.min(h);
-    let e = w.max(h);
-    let j = e * d.powi(3) * (1. / 3. - 0.21 * (d / e) * (1. - (d / e).powi(4) / 12.));
     let mut k = vec![vec![0.; 12]; 12];
-    for (i, c) in [(0, em * w * h / laenge), (3, gmod * j / laenge)] {
+    for (i, c) in [(0, ea / laenge), (3, gmod * j / laenge)] {
         k[i][i] = c;
         k[i + 6][i + 6] = c;
         k[i][i + 6] = -c;
         k[i + 6][i] = -c;
     }
-    for (ids, tr, l) in [
-        ([1, 5, 7, 11], h * w.powi(3) / 12., laenge),
-        ([2, 4, 8, 10], w * h.powi(3) / 12., -laenge),
-    ] {
+    for (ids, tr, l) in [([1, 5, 7, 11], iz, laenge), ([2, 4, 8, 10], iy, -laenge)] {
         let sub = [
             [12., 6. * l, -12., 6. * l],
             [6. * l, 4. * l * l, -6. * l, 2. * l * l],
@@ -234,6 +241,7 @@ mod tests {
             &[],
             None,
             0.,
+            None,
         );
         for m in [
             k,

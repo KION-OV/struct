@@ -13,7 +13,10 @@ pub(super) struct Eintrag {
 }
 impl Eintrag {
     pub fn gebaeudeteil(&self) -> bool {
+        // Registrierte Schichtdecken werden separat in bim::Decken::lesen
+        // geprüft. Sie sind keine fehlenden Geschossplatten des Hauses.
         matches!(self.kind.as_str(), "SLAB" | "STAIR" | "ROOF" | "COVERING")
+            && !(self.kind == "SLAB" && self.slot.starts_with("decke/"))
     }
 }
 #[derive(Deserialize)]

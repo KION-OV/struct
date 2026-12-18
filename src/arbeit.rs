@@ -23,6 +23,10 @@ struct Ergebnis {
 #[derive(Default)]
 pub struct Platz {
     stuetzen: crate::druckglied::Sicht,
+    stahlbau: crate::stahlbau::Sicht,
+    holzbau: crate::holzbau::Sicht,
+    erdbeben: crate::erdbeben::Sicht,
+    gruendung: crate::gruendung::Sicht,
     schnitte: crate::stabschnitt::Anzeige,
     pub ebene: usize,
     pub meldung: String,
@@ -268,6 +272,16 @@ fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
         if let Some(v) = &mut t.versatz {
             punkt(ui, "Verschiebung der Achse oder Fläche · m", v);
         }
+        if !t.flaeche {
+            crate::stahlbau::profil_ui(ui, t);
+        } else if (t.g_gpa.is_some() || t.stahlprofil.is_some())
+            && ui
+                .button("Stabprofil und gesonderten Schubmodul für Schale entfernen")
+                .clicked()
+        {
+            t.g_gpa = None;
+            t.stahlprofil = None;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label("Baustoff");
             ui.add(TextEdit::singleline(&mut t.material).desired_width(110.));
@@ -276,6 +290,31 @@ fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
             option(ui, "ν", &mut t.nu);
             option(ui, "Wichte · kN/m³", &mut t.wichte);
         });
+        if !t.flaeche {
+            ui.horizontal_wrapped(|ui| {
+                option(ui, "Schubmodul G für Torsion · GPa", &mut t.g_gpa);
+                if t.g_gpa.is_none() {
+                    ui.weak("Aus E und ν bestimmt");
+                }
+            });
+            if t.stahlprofil.is_some() || t.g_gpa.is_some() {
+                match t.stabwerte() {
+                    Ok([a, iy, iz, j, g]) => {
+                        ui.label(format!(
+                            "A {:.3} cm² · Iy {:.2} cm⁴ · Iz {:.2} cm⁴ · J {:.2} cm⁴ · G {:.4} GPa",
+                            a * 1e4,
+                            iy * 1e8,
+                            iz * 1e8,
+                            j * 1e8,
+                            g / 1e6
+                        ));
+                    }
+                    Err(e) => {
+                        ui.colored_label(ui.visuals().error_fg_color, e);
+                    }
+                }
+            }
+        }
         ui.horizontal_wrapped(|ui| {
             let mut v = t.gelenke.is_some();
             if ui.checkbox(&mut v, "Gemeinsame Knoten").changed() {
@@ -944,6 +983,10 @@ Fachlich prüfen. Keine Freigabe.",
                 "Netz und Lauf",
                 "Ergebnis",
                 "Stützen",
+                "Stahlbau",
+                "Holzbau",
+                "Erdbeben",
+                "Gründung",
             ]
             .iter()
             .enumerate()
@@ -1309,16 +1352,57 @@ Fachlich prüfen. Keine Freigabe.",
                 }
             }
         }
-        if self.seite == 5 {
+        if (5..=9).contains(&self.seite) {
             let fem = self
                 .fertig
                 .as_ref()
-                .filter(|(k, _)| k == &key)
+                .filter(|(k, _)| k == &key && s.bestaetigt == key)
                 .map(|(_, e)| (&e.m, &e.l));
-            let alt = crate::system::hash(&stand.stuetzen);
-            self.stuetzen
-                .zeigen(ui, s, &mut stand.stuetzen, wahl, &key, fem);
-            if alt != crate::system::hash(&stand.stuetzen) {
+            let alt = crate::system::hash(&(
+                &stand.stuetzen,
+                &stand.stahlbau,
+                &stand.holzbau,
+                &stand.erdbeben,
+                &stand.gruendung,
+            ));
+            if let Some(id) = stand
+                .holzbau
+                .keys()
+                .find(|id| stand.stuetzen.contains_key(*id) || stand.stahlbau.contains_key(*id))
+                .or_else(|| {
+                    stand
+                        .stahlbau
+                        .keys()
+                        .find(|id| stand.stuetzen.contains_key(*id))
+                })
+            {
+                ui.colored_label(ui.visuals().error_fg_color,format!("{id} · Mehrere Baustoffnachweise am selben Stab. Zuordnung im jeweiligen Reiter bereinigen."));
+            }
+            match self.seite {
+                5 => self
+                    .stuetzen
+                    .zeigen(ui, s, &mut stand.stuetzen, wahl, &key, fem),
+                6 => self
+                    .stahlbau
+                    .zeigen(ui, s, &mut stand.stahlbau, wahl.as_deref(), &key, fem),
+                7 => self
+                    .holzbau
+                    .zeigen(ui, s, &mut stand.holzbau, wahl.as_deref(), &key, fem),
+                8 => self.erdbeben.zeigen(ui, s, &mut stand.erdbeben, &key, fem),
+                9 => self
+                    .gruendung
+                    .zeigen(ui, s, &mut stand.gruendung, &key, fem),
+                _ => unreachable!(),
+            }
+            if alt
+                != crate::system::hash(&(
+                    &stand.stuetzen,
+                    &stand.stahlbau,
+                    &stand.holzbau,
+                    &stand.erdbeben,
+                    &stand.gruendung,
+                ))
+            {
                 self.geprueft = false;
             }
         }
@@ -1616,14 +1700,7 @@ Fachlich prüfen. Keine Freigabe.",
                         )
                         .clicked()
                     {
-                        let data = bericht(
-                            s,
-                            p,
-                            e,
-                            stand.auftrag.as_ref(),
-                            self.geprueft,
-                            &stand.stuetzen,
-                        );
+                        let data = bericht(stand, p, e, self.geprueft);
                         self.meldung = data
                             .and_then(|data| export(p, stand.auftrag.as_ref(), plan, data))
                             .and_then(|v| schreiben(&self.pfad, &v))
@@ -1685,14 +1762,12 @@ fn spitzen(e: &Ergebnis) -> std::collections::BTreeMap<(String, String), f64> {
     }
     werte
 }
-fn bericht(
-    s: &System,
-    p: &Plan,
-    e: &Ergebnis,
-    a: Option<&Value>,
-    geprueft: bool,
-    stuetzen: &crate::druckglied::Liste,
-) -> R<Value> {
+fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
+    let s = &stand.system;
+    let a = stand.auftrag.as_ref();
+    let stuetzen = &stand.stuetzen;
+    let stahlbau = &stand.stahlbau;
+    let holzbau = &stand.holzbau;
     if let Some(req) = a {
         let b = &p.bezug;
         let model = req["modelId"]
@@ -1761,6 +1836,14 @@ fn bericht(
             continue;
         };
         let mut member = json!({"memberId":t.id,"projectId":p.bezug.projekt_id,"modelId":a.map(|r|&r["modelId"]),"revisionId":p.bezug.revision,"snapshotHash":a.map(|r|&r["snapshotHash"]),"curveM":t.bogen,"axisM":t.punkte,"offsetM":t.versatz,"sectionM":[t.b,t.h],"elementIndices":bars,"run":run,"release":null,"designApproved":false});
+        if let Some([a, iy, iz, j, g]) = e.m.querschnitte.get(&t.id) {
+            member["stiffness"] =
+                json!({"areaM2":a,"IyM4":iy,"IzM4":iz,"torsionConstantM4":j,"shearModulusKNM2":g});
+        }
+        if let Some(profil) = &t.stahlprofil {
+            member["steelSection"] = json!(profil);
+            member["envelopeM"] = member["sectionM"].take();
+        }
         if let Some(grenze) = crate::stabschnitt::grenze(t) {
             member["sectionLimit"] = json!(grenze);
         } else {
@@ -1801,9 +1884,32 @@ fn bericht(
     if s.lasten.iter().any(|l| l.modell.is_some()) {
         data["loadDerivations"] = crate::lastmodelle::bericht(s, p)?;
     }
+    let mut zugeordnet = std::collections::BTreeSet::new();
+    for id in stuetzen.keys().chain(stahlbau.keys()).chain(holzbau.keys()) {
+        if !zugeordnet.insert(id) {
+            return Err(format!("{id} · Mehrere Baustoffe zur Stabbemessung gewählt. Zuordnung eindeutig festlegen."));
+        }
+    }
+    if !stahlbau.is_empty()
+        || s.teile
+            .iter()
+            .any(|t| t.stahlprofil.is_some() && t.rolle == Rolle::Tragend && !t.flaeche)
+    {
+        data["steelDesign"] = crate::stahlbau::ausgabe(stahlbau, s, &run, &e.m, &e.l);
+    }
+    if !holzbau.is_empty() {
+        data["timberDesign"] = crate::holzbau::ausgabe(holzbau, s, &run, &e.m, &e.l);
+    }
+    if let Some(v) = &stand.erdbeben {
+        data["seismicDesign"] = crate::erdbeben::ausgabe(v, s, &run, &e.m, &e.l);
+    }
+    if let Some(v) = &stand.gruendung {
+        data["foundationDesign"] = crate::gruendung::ausgabe(v, s, &run, &e.m, &e.l);
+    }
     if !stuetzen.is_empty() {
         data["columnDesign"] = crate::druckglied::ausgabe(stuetzen, s, &s.stand(p), &e.m, &e.l);
     }
+    crate::schalenexport::schreiben(s, p, a, &e.m, &run, &mut data)?;
     Ok(data)
 }
 fn export(p: &Plan, a: Option<&Value>, an_plan: bool, data: Value) -> R<Value> {
@@ -1830,14 +1936,7 @@ pub fn erneut(p: &Plan, stand: &Stand) -> R<Value> {
     let m = s.netz(p)?;
     let l = fem::rechnen(&m, false)?;
     p.aktuell()?;
-    bericht(
-        s,
-        p,
-        &Ergebnis { m, l },
-        stand.auftrag.as_ref(),
-        false,
-        &stand.stuetzen,
-    )
+    bericht(stand, p, &Ergebnis { m, l }, false)
 }
 
 #[test]

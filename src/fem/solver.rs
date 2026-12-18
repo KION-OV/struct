@@ -260,6 +260,7 @@ fn linear(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergebnis<La
                 .unwrap_or_default(),
             z.axial.get(&i).copied(),
             z.normal.get(&i).copied().unwrap_or_default(),
+            m.querschnitte.get(id).copied(),
         );
         let nr: Vec<usize> = [*a, *b]
             .into_iter()

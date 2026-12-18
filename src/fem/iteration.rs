@@ -86,8 +86,11 @@ pub(super) fn iterieren(m: &Netz, it: Iteration, stop: &AtomicBool) -> Ergebnis<
                     let (a, b, w, h, id) = &m.staebe[i];
                     let d = abzug(m.punkte[*b], m.punkte[*a]);
                     let v = abzug(f.u[*b], f.u[*a]);
-                    let probe = crate::polygon::dot(d, v) * m.material[id][0] * w * h
-                        / (1000. * norm(d).powi(2));
+                    let ea = m
+                        .querschnitte
+                        .get(id)
+                        .map_or_else(|| m.material[id][0] * w * h, |q| m.material[id][0] * q[0]);
+                    let probe = crate::polygon::dot(d, v) * ea / (1000. * norm(d).powi(2));
                     let wert = if m.verhalten[&i] == Verhalten::NurZug {
                         probe
                     } else {

@@ -187,6 +187,7 @@ impl Eingabe {
     fn geometrie(&self, t: &Körper) -> R<Geometrie> {
         if t.flaeche
             || t.bogen.is_some()
+            || t.stahlprofil.is_some()
             || t.verhalten.is_some()
             || t.rolle != crate::bilanz::Rolle::Tragend
         {

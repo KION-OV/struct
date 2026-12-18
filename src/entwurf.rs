@@ -16,6 +16,14 @@ const LIMIT: u64 = 16 * 1024 * 1024;
 pub struct Stand {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub stuetzen: crate::druckglied::Liste,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub stahlbau: crate::stahlbau::Liste,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub holzbau: crate::holzbau::Liste,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erdbeben: Option<crate::erdbeben::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gruendung: Option<crate::gruendung::Eingabe>,
     #[serde(default)]
     pub system: crate::system::System,
     #[serde(default)]
@@ -53,8 +61,8 @@ pub fn lokal(path: &Path) -> Option<Plan> {
     (p.lokal() && p.bezug.digest == crate::system::hash(&p.bezug.projekt_id)).then_some(p)
 }
 fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
-    if s.stuetzen.len() > 4096 {
-        return Err("Zu viele Stützenzuordnungen.".into());
+    if s.stuetzen.len() + s.stahlbau.len() + s.holzbau.len() > 16384 {
+        return Err("Zu viele Zuordnungen für Stabnachweise.".into());
     }
     if s.notiz.len() > 60_000 || s.vorschlag.as_ref().is_some_and(|s| s.len() > 60_000) {
         return Err("Der Text umfasst mehr als 60.000 Bytes.".into());

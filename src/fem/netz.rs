@@ -70,12 +70,18 @@ pub struct Netz {
     pub faelle: Vec<String>,
     pub linien: HashMap<String, Vec<Punkt>>,
     pub material: HashMap<String, [f64; 2]>,
+    /// [A, Iy, Iz, J, G] in m², m⁴ und kN/m². Ohne Eintrag gilt das
+    /// isotrope Vollrechteck mit den im Element gespeicherten Abmessungen.
+    pub querschnitte: HashMap<String, [f64; 5]>,
     pub frei: HashMap<usize, [bool; 2]>,
     pub fix: HashMap<usize, [bool; 6]>,
     pub federn: HashMap<usize, [f64; 6]>,
     index: HashMap<[i64; 3], usize>,
 }
 impl Netz {
+    pub fn rechteck(b: f64, h: f64) -> [f64; 4] {
+        super::element::rechteck(b, h)
+    }
     pub fn basis(&self, i: usize, id: &str) -> Option<&[Punkt; 3]> {
         self.segmentbasis.get(&i).or_else(|| self.rahmen.get(id))
     }

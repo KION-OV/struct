@@ -63,6 +63,10 @@ pub struct Körper {
     pub h: f64,
     pub material: String,
     pub e_gpa: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub g_gpa: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stahlprofil: Option<crate::stahlbau::Profil>,
     pub nu: Option<f64>,
     pub wichte: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -139,6 +143,29 @@ pub(crate) fn einheit(a: Punkt) -> Punkt {
     a.map(|x| x / l)
 }
 impl Körper {
+    pub fn stabwerte(&self) -> R<[f64; 5]> {
+        if self.flaeche {
+            return Err("Für Schalen sind keine Stabprofile zulässig.".into());
+        }
+        let [a, iy, iz, j] = match &self.stahlprofil {
+            Some(p) => p.fem(self.b, self.h)?,
+            None => Netz::rechteck(self.b, self.h),
+        };
+        let g = match self.g_gpa {
+            Some(g) => g * 1e6,
+            None => self.e_gpa * 1e6 / (2. * (1. + self.nu.ok_or("Querdehnzahl fehlt.")?)),
+        };
+        if ![a, iy, iz, j, g].iter().all(|v| v.is_finite() && *v > 0.)
+            || a > self.b * self.h * (1. + 1e-8)
+            || iy > a * self.h.powi(2) / 4.
+            || iz > a * self.b.powi(2) / 4.
+            || j > (iy + iz) * (1. + 1e-6)
+        {
+            return Err("Fläche, Trägheitsmomente, Torsionskonstante und Schubmodul mit dem Profil abgleichen.".into());
+        }
+        Ok([a, iy, iz, j, g])
+    }
+
     pub fn grenzen(&self) -> Option<[Punkt; 2]> {
         if self.kontur.is_empty() {
             return self.punkte;
@@ -611,13 +638,22 @@ impl System {
                 return Err(format!("{} · Kopplung der Freiheitsgrade prüfen", t.id));
             }
             if t.material.trim().is_empty()
+                || !t.e_gpa.is_finite()
                 || t.e_gpa <= 0.
                 || !t.nu.is_some_and(|v| (-0.99..0.5).contains(&v))
             {
                 return Err(format!("{} · Material, E oder ν fehlen", t.id));
             }
-            if t.b <= 0. || (!t.flaeche && t.h <= 0.) || norm(minus(a, b)) < 1e-6 {
+            if !t.b.is_finite()
+                || t.b <= 0.
+                || (!t.flaeche && (!t.h.is_finite() || t.h <= 0.))
+                || norm(minus(a, b)) < 1e-6
+            {
                 return Err(format!("{} · Querschnitt oder Abmessungen prüfen", t.id));
+            }
+            if t.stahlprofil.is_some() || t.g_gpa.is_some() {
+                let q = t.stabwerte().map_err(|e| format!("{} · {e}", t.id))?;
+                m.querschnitte.insert(t.id.clone(), q);
             }
             m.material
                 .insert(t.id.clone(), [t.e_gpa * 1e6, t.nu.unwrap()]);
@@ -784,7 +820,11 @@ impl System {
                     .wichte
                     .filter(|x| *x > 0.)
                     .ok_or_else(|| format!("{} · Wichte fehlt", t.id))?;
-                v[2] = -gamma * t.b * if t.flaeche { 1. } else { t.h };
+                v[2] = if let Some(q) = m.querschnitte.get(&t.id) {
+                    -gamma * q[0]
+                } else {
+                    -gamma * t.b * if t.flaeche { 1. } else { t.h }
+                };
             }
             let mut moment = l.moment.unwrap_or_default();
             if l.moment.is_some() && (l.punkt.is_none() || l.manuelles_gewicht || l.eigengewicht) {

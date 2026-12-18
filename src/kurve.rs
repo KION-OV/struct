@@ -229,6 +229,14 @@ pub fn netz(s: &System, p: &Plan, orte: &[[Punkt; 2]]) -> R<Netz> {
         return Err("Lastziel fehlt".into());
     }
     let mut m = modell.linear(p, orte)?;
+    for (abschnitt, original) in &ursprung {
+        if let Some(wert) = m.querschnitte.remove(abschnitt) {
+            m.querschnitte.insert(original.clone(), wert);
+        }
+        if let Some(wert) = m.material.remove(abschnitt) {
+            m.material.insert(original.clone(), wert);
+        }
+    }
     for (i, (_, _, _, _, id)) in m.staebe.iter_mut().enumerate() {
         if let Some(original) = ursprung.get(id) {
             if let Some(q) = m.linien.get(id) {
