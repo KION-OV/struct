@@ -19,6 +19,8 @@ pub fn hash<T: Serialize>(v: &T) -> String {
 #[serde(default, deny_unknown_fields)]
 pub struct System {
     pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub modellkennung: String,
     pub revision: String,
     pub teile: Vec<Körper>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -43,6 +45,8 @@ pub struct System {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Körper {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bettung: Option<crate::bettung::Bettung>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raster: Option<crate::stabschnitt::Raster>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -128,6 +132,10 @@ pub struct Last {
     pub eigengewicht: bool,
     pub manuelles_gewicht: bool,
     pub quelle: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linie: Option<crate::streckenlast::Linie>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gewichtshoehe: Option<[f64; 2]>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -448,6 +456,32 @@ impl System {
         s.bestaetigt.clear();
         hash(&("struct-linear-3", &p.bezug, s))
     }
+    /// Für Quelldateien ohne eingebettete Modellkennung. Eine lokale Eingabe
+    /// darf die Kennung eines bestehenden Auftrags oder einer Datei nie ersetzen.
+    pub fn modell<'a>(
+        &'a self,
+        p: &'a Plan,
+        auftrag: Option<&'a serde_json::Value>,
+    ) -> R<Option<&'a str>> {
+        let fest = auftrag
+            .and_then(|a| a["modelId"].as_str())
+            .or(p.modell.as_deref());
+        let id = self.modellkennung.as_str();
+        if id.is_empty() {
+            return Ok(fest);
+        }
+        if p.pfad.is_none()
+            || p.bezug.beispiel
+            || id != id.trim()
+            || id.len() > 255
+            || id.chars().any(char::is_control)
+            || fest.is_some_and(|s| s != id)
+            || p.modell.as_deref().is_some_and(|s| s != id)
+        {
+            return Err("Die lokale Modellkennung muss zur geöffneten PLAN-Datei und zum verknüpften Auftrag passen.".into());
+        }
+        Ok(Some(id))
+    }
     pub fn faelle(&self) -> Vec<String> {
         self.lasten
             .iter()
@@ -457,6 +491,7 @@ impl System {
             .collect()
     }
     pub fn netz(&self, p: &Plan) -> R<Netz> {
+        self.modell(p, None)?;
         crate::lastmodelle::pruefen(self, p)?;
         for t in &self.teile {
             if let Some(q) = &t.planpunkt {
@@ -464,6 +499,24 @@ impl System {
             }
         }
         for l in &self.lasten {
+            if l.gewichtshoehe.is_some()
+                && (!l.eigengewicht
+                    || l.thermisch
+                    || l.modell.is_some()
+                    || !self.teile.iter().any(|t| t.id == l.id && t.flaeche))
+            {
+                return Err(
+                    "Eine Höhenbegrenzung ist nur beim Eigengewicht einer Schale zulässig.".into(),
+                );
+            }
+            if let Some(q) = &l.linie {
+                let t = self
+                    .teile
+                    .iter()
+                    .find(|t| t.id == l.id)
+                    .ok_or("Schale der Streckenlast fehlt.")?;
+                q.pruefen(l, t)?;
+            }
             if !l.thermisch {
                 if !l.brandbeleg.is_empty() {
                     return Err(format!(
@@ -851,6 +904,17 @@ impl System {
             m.fix.insert(i, l.fix);
             m.federn.insert(i, l.feder);
         }
+        for t in &self.teile {
+            if let Some(b) = &t.bettung {
+                b.anschliessen(
+                    t,
+                    &mut m,
+                    anteile
+                        .get(&t.id)
+                        .ok_or("Flächenbettung ohne tragende Platte.")?,
+                )?;
+            }
+        }
         if m.lager.is_empty() {
             return Err("Keine Lager definiert".into());
         }
@@ -926,7 +990,14 @@ impl System {
                 }
                 continue;
             }
-            let zonen = crate::lastmodelle::verteilt(l, t, &m, w)?;
+            let zonen = if let Some(b) = l.gewichtshoehe {
+                Some(crate::streckenlast::band(&m, t, l, b)?)
+            } else if let Some(q) = &l.linie {
+                q.pruefen(l, t)?;
+                Some(q.anteile(&m, &t.id)?)
+            } else {
+                crate::lastmodelle::verteilt(l, t, &m, w)?
+            };
             for (&i, &a) in zonen.as_ref().unwrap_or(w) {
                 if punkt.is_some_and(|k| k != i) {
                     continue;

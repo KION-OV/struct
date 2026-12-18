@@ -19,7 +19,7 @@ const PROJEKT: &str = "STRUCT-REBAR-WAND";
 const DE: &str = "DIN EN 1992-1-1:2011-01 + A1:2015-03 + NA:2013-04 + NA/A1:2015-12";
 const AT: &str = "ÖNORM EN 1992-1-1:2015-02-15 + ÖNORM B 1992-1-1:2018-01-01";
 
-fn quelle(path: &Path) {
+pub(crate) fn quelle(path: &Path) {
     let platte = json!({"outline":[{"x":0,"y":0},{"x":5,"y":0},{"x":5,"y":5},{"x":0,"y":5}],"slab":0.2,"finish":0.,"top":0.,"screed":0.});
     let project=serde_json::to_vec(&json!({
 "lengthUnit":"m","modelId":MODELL,"levels":[[1,2]],

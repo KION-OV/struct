@@ -386,4 +386,4 @@ mod stuetzen_test;
 mod traeger_test;
 #[cfg(test)]
 #[path = "wand_test.rs"]
-mod wand_test;
+pub(crate) mod wand_test;

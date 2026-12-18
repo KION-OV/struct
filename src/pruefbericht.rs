@@ -237,10 +237,20 @@ fn einwirkungen(d: &V, out: &mut String) -> R<()> {
         let brand = v["thermisch"] == true;
         let typ = if brand {
             "Temperaturbrand".into()
+        } else if eigen && v["gewichtshoehe"].is_array() {
+            format!("Eigengewicht · Höhenbereich {} m", txt(&v["gewichtshoehe"]))
         } else if eigen {
             "Eigengewicht".into()
         } else if !v["punkt"].is_null() {
             format!("Einzellast bei XYZ {} m", txt(&v["punkt"]))
+        } else if v["linie"].is_object() {
+            let q = &v["linie"];
+            format!(
+                "Streckenlast in kN/m · von {} m nach {} m · Endfaktor {}",
+                txt(&q["a"]),
+                txt(&q["b"]),
+                txt(&q["faktor_b"])
+            )
         } else if flaechen.contains(v["id"].as_str().unwrap_or_default()) {
             "Flächenlast".into()
         } else {

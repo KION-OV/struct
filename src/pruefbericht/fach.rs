@@ -11,6 +11,7 @@ const BEREICHE: &[(&str, &str, &str)] = &[
     ("columnDesign", "EC2 · Stahlbetonstützen", "members"),
     ("concreteWallDesign", "EC2 · Stahlbetonwände", "walls"),
     ("strutTieDesign", "EC2 · D-Bereiche und Knoten", "models"),
+    ("prestressDesign", "EC2 · Spannbeton", "beams"),
     (
         "concreteFireDesign",
         "EC2 · Stahlbeton im Brandfall",
@@ -18,6 +19,7 @@ const BEREICHE: &[(&str, &str, &str)] = &[
     ),
     ("steelDesign", "EC3 · Stahlbau", "members"),
     ("plateGirderDesign", "EC3 · Blechträger", "members"),
+    ("steelColumnBases", "EC3 und EC2 · Stützenfüße", "members"),
     ("steelFireDesign", "EC3 · Stahl im Brandfall", "members"),
     ("steelConnections", "EC3 · Stahlanschlüsse", "joints"),
     ("compositeDesign", "EC4 · Verbundbau", "members"),
@@ -25,6 +27,7 @@ const BEREICHE: &[(&str, &str, &str)] = &[
     ("timberDesign", "EC5 · Holzbau", "members"),
     ("timberConnections", "EC5 · Holzanschlüsse", "joints"),
     ("timberFloorDesign", "EC5 · Holzdecken", "floors"),
+    ("timberWallDesign", "EC5 · Holztafelwände", "walls"),
     (
         "timberDetails",
         "EC5 · Ausklinkungen, Durchbrüche und Querzug",
@@ -32,6 +35,12 @@ const BEREICHE: &[(&str, &str, &str)] = &[
     ),
     ("masonryDesign", "EC6 · Mauerwerk", "walls"),
     ("foundationDesign", "EC7 · Gründung", "foundations"),
+    ("pileFoundationDesign", "EC7 · Pfahlgruppen", "foundations"),
+    (
+        "plateBedding",
+        "Bodenplatte · Federkräfte, Druck und Setzung",
+        "plates",
+    ),
     ("groundDesign", "EC7 · Setzungen und Grundwasser", ""),
     ("seismicDesign", "EC8 · Erdbeben", ""),
     ("aluminiumDesign", "EC9 · Aluminium", "members"),

@@ -27,13 +27,17 @@ pub struct Platz {
     holzbau: crate::holzbau::Sicht,
     holzdetails: crate::holzdetails::Sicht,
     holzdecke: crate::holzdecke::Sicht,
+    holztafel: crate::holztafel::Sicht,
     betonwand: crate::betonwand::Sicht,
     stabwerk: crate::stabwerk::Sicht,
+    vorspannung: crate::vorspannung::Sicht,
+    stuetzenfuss: crate::stuetzenfuss::Sicht,
     blech: crate::blech::Sicht,
     erdbeben: crate::erdbeben::Sicht,
     knicklast: crate::knicklast::Sicht,
     gruendung: crate::gruendung::Sicht,
     baugrund: crate::baugrund::Sicht,
+    pfahlgruppe: crate::pfahlgruppe::Sicht,
     aluminium: crate::aluminium::Sicht,
     stahlanschluss: crate::stahlanschluss::Sicht,
     holzbrand: crate::holzbrand::Sicht,
@@ -305,6 +309,9 @@ fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
             option(ui, "ν", &mut t.nu);
             option(ui, "Wichte · kN/m³", &mut t.wichte);
         });
+        if t.flaeche || t.bettung.is_some() {
+            crate::bettung::eingabe(ui, t);
+        }
         if !t.flaeche {
             ui.horizontal_wrapped(|ui| {
                 option(ui, "Schubmodul G für Torsion · GPa", &mut t.g_gpa);
@@ -401,24 +408,56 @@ fn lasten(ui: &mut Ui, s: &mut System, p: &Plan) {
  ui.separator();ui.horizontal_wrapped(|ui|{
  ui.label("Fall");ui.add(TextEdit::singleline(&mut l.fall).desired_width(88.));
  ComboBox::from_id_salt("ziel").selected_text(if l.id.is_empty(){"Bauteil"}else{&l.id}).show_ui(ui,|ui|{for t in s.teile.iter().filter(|t|t.rolle==Rolle::Tragend){ui.selectable_value(&mut l.id,t.id.clone(),&t.id);}});
- ui.checkbox(&mut l.eigengewicht,"Eigengewicht");
+ if ui.checkbox(&mut l.eigengewicht,"Eigengewicht").changed(){
+    l.gewichtshoehe=None;
+    if l.eigengewicht{l.punkt=None;l.linie=None;l.moment=None;l.manuelles_gewicht=false;l.lokal=false;l.v=[0.;3];}
+ }
  if ui.button("Entfernen").clicked(){weg=Some(i)}
  });
  ui.horizontal_wrapped(|ui|{ui.label("Quell-ID (optional)");ui.text_edit_singleline(&mut l.quelle);});
  if !l.eigengewicht{
- ui.checkbox(&mut l.manuelles_gewicht,"Manuell angesetztes Eigengewicht");
+ if l.linie.is_none(){ui.checkbox(&mut l.manuelles_gewicht,"Manuell angesetztes Eigengewicht");}
  ui.horizontal_wrapped(|ui|{
- let mut v=l.punkt.is_some();if ui.checkbox(&mut v,"Einzellast").changed(){l.punkt=v.then_some([0.;3]);if !v{l.moment=None;}}
+ let mut v=l.punkt.is_some();if ui.checkbox(&mut v,"Einzellast").changed(){l.punkt=v.then_some([0.;3]);if !v{l.moment=None;}else{l.linie=None;}}
+ if l.linie.is_some()||s.teile.iter().any(|t|t.id==l.id&&t.flaeche){
+   let mut bereit=l.linie.is_some();if ui.checkbox(&mut bereit,"Streckenlast auf Schale").changed(){
+       l.linie=bereit.then(Default::default);
+       if bereit{l.manuelles_gewicht=false;l.punkt=None;l.moment=None;}
+   }
+ }
  ui.checkbox(&mut l.lokal,"Lokale Achsen");
  });
+ if let Some(q)=&mut l.linie{
+    punkt(ui,"A · global in m",&mut q.a);
+    punkt(ui,"B · global in m",&mut q.b);
+    ui.horizontal_wrapped(|ui|{
+        ui.label("Endfaktor qB / qA");ui.add(eframe::egui::DragValue::new(&mut q.faktor_b).speed(0.01));
+        ui.label(format!("Länge {:.3} m · Resultierende {:.3?} kN",q.laenge(),l.v.map(|x|x*q.betrag())));
+    });
+    ui.small("Der Lastvektor bezieht sich auf A. Faktor 1 ergibt eine konstante Last, Faktor 0 eine Dreieckslast. Die gesamte Strecke muss innerhalb der Schale liegen.");
+ }
  if let Some(q)=&mut l.punkt{
     punkt(ui,"Angriff · global in m",q);
     let mut aktiv=l.moment.is_some();
     if ui.checkbox(&mut aktiv,"Einzelmoment am Knoten").changed(){l.moment=aktiv.then_some([0.;3]);}
     if let Some(m)=&mut l.moment{punkt(ui,"Moment · kNm",m);}
  }
- punkt(ui,if l.punkt.is_some(){"kN"}else if s.teile.iter().any(|t|t.id==l.id&&t.flaeche){"kN/m²"}else{"kN/m"},&mut l.v);
- }else{ui.label(txt("Global −Z aus Wichte und Nettovolumen. Für Eigengewicht eine eigene Lastzeile verwenden."));}
+ punkt(ui,if l.punkt.is_some(){"kN"}else if l.linie.is_some(){"qA · kN/m"}else if s.teile.iter().any(|t|t.id==l.id&&t.flaeche){"kN/m²"}else{"kN/m"},&mut l.v);
+ }else{
+    ui.label(txt("Global −Z aus Wichte und Nettovolumen. Für Eigengewicht eine eigene Lastzeile verwenden."));
+    if l.gewichtshoehe.is_some()||s.teile.iter().any(|t|t.id==l.id&&t.flaeche){
+       let mut band=l.gewichtshoehe.is_some();
+       if ui.checkbox(&mut band,"Eigengewicht zwischen zwei globalen Höhen").changed(){
+          l.gewichtshoehe=band.then_some([0.;2]);
+       }
+       if let Some([a,b])=&mut l.gewichtshoehe{
+            ui.horizontal_wrapped(|ui|{
+               ui.label("Unterkante");ui.add(DragValue::new(a).speed(0.01).suffix(" m"));
+               ui.label("Oberkante");ui.add(DragValue::new(b).speed(0.01).suffix(" m"));
+            });
+       }
+    }
+ }
  });
     }
     if let Some(i) = weg {
@@ -988,6 +1027,7 @@ Fachlich prüfen. Keine Freigabe.",
             ui.add(TextEdit::singleline(&mut s.revision).desired_width(98.));
             if p.pfad.is_some() && ui.button("PLAN-Auftrag verknüpfen").clicked() {
                 match auftrag(p) {
+                    Ok(a) if s.modell(p,Some(&a)).is_err() => self.meldung="Die Modellkennung des PLAN-Auftrags weicht ab. Lokale Kennung und Auftrag prüfen.".into(),
                     Ok(a) => {
                         *wahl = a["focus"][0].as_str().map(String::from);
                         if stand.auftrag.as_ref() != Some(&a) {
@@ -1068,6 +1108,13 @@ Fachlich prüfen. Keine Freigabe.",
         ui.separator();
         if self.seite == 0 {
             if p.pfad.is_some() {
+                if p.modell.is_none() && stand.auftrag.is_none() {
+                    ui.horizontal_wrapped(|ui|{
+                        ui.label("Modellkennung für REBAR");
+                        ui.add(TextEdit::singleline(&mut s.modellkennung).desired_width(210.).hint_text("wie in PLAN").char_limit(255));
+                        ui.label("ⓘ").on_hover_text("Die Datei enthält keine Modellkennung. Trage die Kennung aus PLAN ein, um den Bericht lokal zu übergeben. So entsteht kein Auftrag und keine Freigabe. Ein verknüpfter Auftrag liefert sie selbst.");
+                    });
+                }
                 ui.collapsing("Geschosshöhen für Astra · PLAN-Wände",|ui|{
  ui.label(txt("OK Fertigfußboden in m. Eigene Höhen ändern die Wandvorschläge, die Platten bleiben an der PLAN-Kote. Danach System erneut vorbereiten und Anschlüsse prüfen."));
  for (i,name) in p.ebenen.iter().enumerate(){
@@ -1441,6 +1488,7 @@ Fachlich prüfen. Keine Freigabe.",
                             &stand.gruendung,
                             &stand.knicklast,
                             &stand.baugrund,
+                            &stand.pfahlgruppe,
                         ),
                         (
                             &stand.stuetzen,
@@ -1448,6 +1496,7 @@ Fachlich prüfen. Keine Freigabe.",
                             &stand.mauerwerk,
                             &stand.betonwand,
                             &stand.stabwerk,
+                            &stand.vorspannung,
                         ),
                         (
                             &stand.stahlbau,
@@ -1456,6 +1505,7 @@ Fachlich prüfen. Keine Freigabe.",
                             &stand.verbund,
                             &stand.aluminium,
                             &stand.blech,
+                            &stand.stuetzenfuss,
                         ),
                         (
                             &stand.holzbau,
@@ -1463,6 +1513,7 @@ Fachlich prüfen. Keine Freigabe.",
                             &stand.holzanschluss,
                             &stand.holzdetails,
                             &stand.holzdecke,
+                            &stand.holztafel,
                         ),
                     ))
                 };
@@ -1499,7 +1550,10 @@ Fachlich prüfen. Keine Freigabe.",
                             .auftrag
                             .as_ref()
                             .and_then(|a| a["modelId"].as_str())
-                            .or(p.modell.as_deref()),
+                            .or(p.modell.as_deref())
+                            .or_else(|| {
+                                (!s.modellkennung.is_empty()).then_some(s.modellkennung.as_str())
+                            }),
                         &mut stand.ruecklaeufe,
                     ),
                     &mut stand.stuetzen,
@@ -1593,6 +1647,18 @@ Fachlich prüfen. Keine Freigabe.",
                     fem,
                     stand.gruendung.as_ref(),
                 ),
+                25 => self
+                    .vorspannung
+                    .zeigen(ui, s, &mut stand.vorspannung, &key, fem),
+                26 => self
+                    .stuetzenfuss
+                    .zeigen(ui, s, &mut stand.stuetzenfuss, &key, fem),
+                27 => self
+                    .holztafel
+                    .zeigen(ui, s, &mut stand.holztafel, &key, fem),
+                28 => self
+                    .pfahlgruppe
+                    .zeigen(ui, s, &mut stand.pfahlgruppe, &key, fem),
                 _ => unreachable!(),
             }
             if alt != fachstand!() {
@@ -1617,6 +1683,7 @@ Fachlich prüfen. Keine Freigabe.",
                         ui.label(f.text());
                     }
                 }
+                crate::bettung::ergebnis(ui, s, &e.m, &e.l, &mut self.fall);
                 let f = &e.l.faelle[self.fall];
                 crate::fach::zeichne(ui, &e.m, Some(f), &mut self.blick, wahl, true);
                 self.blick.anzeige(ui);
@@ -2041,6 +2108,10 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
         }
     }
     let run = s.stand(p);
+    let modell_id = s.modell(p, a)?;
+    let snapshot = modell_id.map(|id| {
+        crate::planauftrag::snapshot(&p.bezug.projekt_id, id, &p.bezug.revision, &p.bezug.digest)
+    });
     let mut referenzen = std::collections::BTreeMap::<String, Vec<usize>>::new();
     for (i, b) in e.m.staebe.iter().enumerate() {
         referenzen.entry(b.4.clone()).or_default().push(i);
@@ -2077,7 +2148,7 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
         let Some(bars) = referenzen.get(&t.id) else {
             continue;
         };
-        let mut member = json!({"memberId":t.id,"projectId":p.bezug.projekt_id,"modelId":a.map(|r|&r["modelId"]),"revisionId":p.bezug.revision,"snapshotHash":a.map(|r|&r["snapshotHash"]),"curveM":t.bogen,"axisM":t.punkte,"offsetM":t.versatz,"sectionM":[t.b,t.h],"elementIndices":bars,"run":run,"release":null,"designApproved":false});
+        let mut member = json!({"memberId":t.id,"projectId":p.bezug.projekt_id,"modelId":modell_id,"revisionId":p.bezug.revision,"snapshotHash":snapshot,"curveM":t.bogen,"axisM":t.punkte,"offsetM":t.versatz,"sectionM":[t.b,t.h],"elementIndices":bars,"run":run,"release":null,"designApproved":false});
         if let Some([a, iy, iz, j, g]) = e.m.querschnitte.get(&t.id) {
             member["stiffness"] =
                 json!({"areaM2":a,"IyM4":iy,"IzM4":iz,"torsionConstantM4":j,"shearModulusKNM2":g});
@@ -2116,6 +2187,9 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
             })
             .collect();
     let mut data = json!({"analysis":if s.iteration.is_some(){"incremental"}else{"linear"},"storeys":p.geschosse,"rigidLinks":e.m.arme,"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","drehung":"rad","armkraefte":"arm on node XYZ [kN, kN, kN, kNm, kNm, kNm]","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}});
+    if let Some(id) = modell_id {
+        data["sourceModel"] = json!({"modelId":id,"snapshotHash":snapshot,"origin":if a.is_some(){"plan-request"}else if p.modell.is_some(){"plan-file"}else{"struct-input"}});
+    }
     if let Some(a) = &s.norm {
         data["designBasis"] = json!({"schema":"kionov.design-basis/1","country":a.country,"region":a.region,"generation":a.generation,"basis":a.basis,"run":run,"combinations":e.m.design});
         data["syntheticAssumptions"] = json!(a.probe);
@@ -2167,6 +2241,12 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
     if let Some(v) = &stand.stabwerk {
         data["strutTieDesign"] = crate::stabwerk::ausgabe(v, s, &run, &e.m, &e.l);
     }
+    if let Some(v) = &stand.vorspannung {
+        data["prestressDesign"] = crate::vorspannung::ausgabe(v, s, &run, &e.m, &e.l);
+    }
+    if let Some(v) = &stand.stuetzenfuss {
+        data["steelColumnBases"] = crate::stuetzenfuss::ausgabe(v, s, &run, &e.m, &e.l);
+    }
     if let Some(v) = &stand.blech {
         data["plateGirderDesign"] = crate::blech::ausgabe(v, stahlbau, s, &run, &e.m, &e.l);
     }
@@ -2176,8 +2256,17 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
     if let Some(v) = &stand.holzdecke {
         data["timberFloorDesign"] = crate::holzdecke::ausgabe(v, holzbau, s, &run, &e.m, &e.l);
     }
+    if let Some(v) = &stand.holztafel {
+        data["timberWallDesign"] = crate::holztafel::ausgabe(v, s, &run, &e.m, &e.l);
+    }
+    if let Some(v) = &stand.pfahlgruppe {
+        data["pileFoundationDesign"] = crate::pfahlgruppe::ausgabe(v, s, &run, &e.m, &e.l);
+    }
     if let Some(v) = &stand.gruendung {
         data["foundationDesign"] = crate::gruendung::ausgabe(v, s, &run, &e.m, &e.l);
+    }
+    if s.teile.iter().any(|t| t.bettung.is_some()) {
+        data["plateBedding"] = crate::bettung::ausgabe(s, &e.m, &e.l, &run)?;
     }
     if let Some(v) = &stand.baugrund {
         data["groundDesign"] =
@@ -2192,12 +2281,12 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
         || !stuetzen.is_empty()
         || stand.betonwand.is_some()
         || stand.stabwerk.is_some()
+        || stand.vorspannung.is_some()
+        || stand.stuetzenfuss.is_some()
+        || stand.holztafel.is_some()
+        || stand.pfahlgruppe.is_some()
     {
-        if let (Some(n), Some(modell)) = (
-            &s.norm,
-            a.and_then(|r| r["modelId"].as_str())
-                .or(p.modell.as_deref()),
-        ) {
+        if let (Some(n), Some(modell)) = (&s.norm, modell_id) {
             if !p.lokal() {
                 let snap = crate::planauftrag::snapshot(
                     &p.bezug.projekt_id,
@@ -2214,6 +2303,10 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
                     "columnDesign",
                     "concreteWallDesign",
                     "strutTieDesign",
+                    "prestressDesign",
+                    "steelColumnBases",
+                    "timberWallDesign",
+                    "pileFoundationDesign",
                 ] {
                     if let Some(f) = data.get_mut(fach) {
                         f["planReference"] = quelle.clone();

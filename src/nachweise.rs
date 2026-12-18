@@ -49,6 +49,7 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
                 "EC7 Einzelfundament Sohle Baugrund Grundbruch 1997",
                 s.gruendung.is_some(),
             ),
+            (28,"Pfahlgruppen","EC7 Tiefgründung Pfahl Bohrpfahl Zugpfahl Block Interaktion 1997",s.pfahlgruppe.is_some()),
             (24,"Setzungen und Grundwasser","EC7 Baugrund Schichten Setzung Differenzverdrehung UPL HYD Auftrieb Grundbruch 1997",s.baugrund.is_some()),
         ],
     );
@@ -72,6 +73,12 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
                 "D-Bereiche",
                 "EC2 Druckstrebe Stabwerk Knoten Zugband Konsole Sturz Auflager 1992",
                 s.stabwerk.is_some(),
+            ),
+            (
+                25,
+                "Spannbeton",
+                "EC2 Spannglied Spannkraft Anker Litzen Verluste Dekompression 1992",
+                s.vorspannung.is_some(),
             ),
             (
                 6,
@@ -98,6 +105,12 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
                 !s.holzbau.is_empty(),
             ),
             (
+                27,
+                "Holztafelwände",
+                "EC5 Scheiben Wand Holzrahmen Anker Platten Beplankung 1995",
+                s.holztafel.is_some(),
+            ),
+            (
                 13,
                 "Mauerwerk",
                 "EC6 Wand Mauerstein Mörtel 1996",
@@ -119,6 +132,12 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
                 "Stahlanschlüsse",
                 "EC3 Schweißnaht Schraube 1993",
                 !s.stahlanschluss.is_empty(),
+            ),
+            (
+                26,
+                "Stützenfüße",
+                "EC3 EC2 Fußplatte Anker Stahlstütze Betonausbruch Kontakt 1992 1993",
+                s.stuetzenfuss.is_some(),
             ),
             (
                 23,

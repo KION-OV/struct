@@ -21,9 +21,7 @@ pub fn schreiben(
     if m.schalen.is_empty() {
         return Ok(());
     }
-    let modell = auftrag
-        .and_then(|a| a["modelId"].as_str())
-        .or(p.modell.as_deref());
+    let modell = s.modell(p, auftrag)?;
     let snap = modell.map(|v| {
         crate::planauftrag::snapshot(&p.bezug.projekt_id, v, &p.bezug.revision, &p.bezug.digest)
     });

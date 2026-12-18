@@ -70,6 +70,133 @@ fn fundament(p: &Plan, ab: &entwurf::Stand, land: &str, region: &str) -> entwurf
     neu
 }
 
+fn bettungsfall(p: &Plan, ab: &entwurf::Stand, file: &Path, land: &str) {
+    use crate::{bettung::Bettung, streckenlast::Linie};
+    let mut neu = ab.clone();
+    let s = &mut neu.system;
+    s.annahmen="Softwarevergleich · Öffnung 1 m² in 20 m² Platte, vertikale Flächenbettung und horizontale Eckführung".into();
+    s.lager.truncate(2);
+    for a in &mut s.lager {
+        a.fix[2] = false
+    }
+    let t = s.teile.iter_mut().find(|t| t.id == "P-01").unwrap();
+    let z = t.kontur[0][2];
+    t.bettung = Some(Bettung {
+        ks: 10.,
+        nur_druck: false,
+        quelle: "Synthetische konstante Bettung zur Gleichgewichtskontrolle".into(),
+        grenze_kpa: Some(10.),
+        setzung_mm: Some(1.),
+    });
+    let linie = |y| Linie {
+        a: [0., y, z],
+        b: [5., y, z],
+        faktor_b: 0.5,
+    };
+    s.bestaetigt = s.stand(p);
+    let rech = arbeit::erneut(p, &neu).unwrap();
+    let platte = &rech["plateBedding"]["plates"][0];
+    assert_eq!(platte["exceeded"], false);
+    assert!((platte["areaM2"].as_f64().unwrap() - 19.).abs() < 1e-8);
+    let get = |art: &str| {
+        platte["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["family"] == art)
+            .max_by(|a, b| {
+                a["reactionKN"]
+                    .as_f64()
+                    .unwrap()
+                    .total_cmp(&b["reactionKN"].as_f64().unwrap())
+            })
+            .unwrap()
+    };
+    let ch = get("SLS_CHAR");
+    let qp = get("SLS_QP");
+    for i in [0, 1] {
+        assert!((ch["pressureKPa"][i].as_f64().unwrap() - 8.).abs() < 1e-6);
+        assert!((qp["settlementMm"][i].as_f64().unwrap() - 0.66).abs() < 1e-6);
+    }
+    assert!((ch["reactionKN"].as_f64().unwrap() - 152.).abs() < 1e-6);
+    // Der Schacht ist eine echte Lücke, keine Auflagerfläche.
+    let mut falsch = neu.system.clone();
+    falsch.lager[0].fix[2] = true;
+    assert!(falsch.netz(p).err().unwrap().contains("Überlagerung"));
+    let mut falsch = neu.system.clone();
+    falsch.lasten.push(Last {
+        fall: "Q".into(),
+        id: "P-01".into(),
+        v: [0., 0., -2.],
+        linie: Some(linie(2.)),
+        ..Default::default()
+    });
+    assert!(falsch.netz(p).err().unwrap().contains("Öffnung"));
+    let s = &mut neu.system;
+    s.lasten.push(Last {
+        fall: "G".into(),
+        id: "P-01".into(),
+        v: [0., 0., -4.],
+        linie: Some(linie(1.)),
+        ..Default::default()
+    });
+    s.bestaetigt = s.stand(p);
+    let bericht = arbeit::erneut(p, &neu).unwrap();
+    let faelle = bericht["plateBedding"]["plates"][0]["cases"]
+        .as_array()
+        .unwrap();
+    let fall = faelle
+        .iter()
+        .filter(|f| f["family"] == "SLS_CHAR")
+        .max_by(|a, b| {
+            a["reactionKN"]
+                .as_f64()
+                .unwrap()
+                .total_cmp(&b["reactionKN"].as_f64().unwrap())
+        })
+        .unwrap();
+    assert!((fall["reactionKN"].as_f64().unwrap() - 167.).abs() < 1e-6);
+    if let Some(ziel) = std::env::var_os("STRUCT_BETTUNG_ORDNER") {
+        let dir = Path::new(&ziel).join(land);
+        assert!(dir.is_absolute() && !dir.exists());
+        fs::create_dir_all(&dir).unwrap();
+        fs::copy(file, dir.join("Platte.kplan")).unwrap();
+        entwurf::speichern(&dir.join("Tragwerk.json"), p, &neu).unwrap();
+        assert_eq!(entwurf::lesen(&dir.join("Tragwerk.json"), p).unwrap(), neu);
+        fs::write(
+            dir.join("Bericht.json"),
+            serde_json::to_vec(&bericht).unwrap(),
+        )
+        .unwrap();
+    }
+    let s = &mut neu.system;
+    s.teile
+        .iter_mut()
+        .find(|t| t.id == "P-01")
+        .unwrap()
+        .bettung
+        .as_mut()
+        .unwrap()
+        .nur_druck = true;
+    assert!(s.netz(p).err().unwrap().contains("Lastschritte"));
+    s.iteration = Some(crate::system::Iteration {
+        schritte: 2,
+        ..Default::default()
+    });
+    s.bestaetigt = s.stand(p);
+    let ink = arbeit::erneut(p, &neu).unwrap();
+    for (a, b) in ink["plateBedding"]["plates"][0]["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(faelle)
+    {
+        assert!(
+            (a["reactionKN"].as_f64().unwrap() - b["reactionKN"].as_f64().unwrap()).abs() < 1e-5
+        );
+    }
+}
+
 fn referenz(path: &Path) {
     let ring = |x1: f64, y1: f64, x2: f64, y2: f64| json!([{"x":x1,"y":y1},{"x":x2,"y":y1},{"x":x2,"y":y2},{"x":x1,"y":y2}]);
     let platte = json!({"outline":ring(0.,0.,5.,4.),"slab":0.2,"finish":0.,"top":0.,"screed":0.});
@@ -210,6 +337,7 @@ fn schale_mit_oeffnung() {
         let path = root.join(format!("{land}.json"));
         entwurf::speichern(&path, &p, &stand).unwrap();
         let ab = entwurf::lesen(&path, &p).unwrap();
+        bettungsfall(&p, &ab, &file, land);
         let report = arbeit::erneut(&p, &ab).unwrap();
         let m = &report["surfaceMembers"]["members"][0];
         assert_eq!(m["memberId"], "P-01");
