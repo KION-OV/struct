@@ -317,10 +317,21 @@ fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
     ui.label(txt("Offene Punkte · erst nach Klärung entfernen"));
     ui.add(TextEdit::singleline(&mut t.offen).desired_width(f32::INFINITY));
 }
-fn lasten(ui: &mut Ui, s: &mut System) {
+fn lasten(ui: &mut Ui, s: &mut System, p: &Plan) {
+    let mut kopie = None;
     let mut weg = None;
     for (i, l) in s.lasten.iter_mut().enumerate() {
         ui.push_id(("last",i),|ui|{
+ if l.modell.is_some(){
+ crate::lastmodelle::zeile(ui,l,&s.teile,p);
+ ui.horizontal_wrapped(|ui|{
+ if ui.button("Als neue Laststellung kopieren").clicked(){
+ let mut neu=l.clone();neu.fall.clear();neu.modell.as_mut().unwrap().stand.clear();kopie=Some(neu);
+ }
+ if ui.button("Lastmodell entfernen").clicked(){weg=Some(i)}
+ });
+ return
+ }
  ui.separator();ui.horizontal_wrapped(|ui|{
  ui.label("Fall");ui.add(TextEdit::singleline(&mut l.fall).desired_width(88.));
  ComboBox::from_id_salt("ziel").selected_text(if l.id.is_empty(){"Bauteil"}else{&l.id}).show_ui(ui,|ui|{for t in s.teile.iter().filter(|t|t.rolle==Rolle::Tragend){ui.selectable_value(&mut l.id,t.id.clone(),&t.id);}});
@@ -346,6 +357,15 @@ fn lasten(ui: &mut Ui, s: &mut System) {
     }
     if let Some(i) = weg {
         s.lasten.remove(i);
+    }
+    if let Some(neu) = kopie {
+        s.lasten.push(neu);
+    }
+    crate::lastmodelle::neuer_fall(ui, s);
+    if s.lasten.iter().any(|l| l.modell.is_some()) {
+        if let Err(e) = crate::lastmodelle::pruefen(s, p) {
+            ui.colored_label(crate::design::WARNUNG, e);
+        }
     }
     if ui.button("Last hinzufügen").clicked() {
         s.lasten.push(Last::default());
@@ -850,7 +870,7 @@ Fachlich prüfen. Keine Freigabe.",
                 }
             }
             ui.label(format!("{} Lager · {}", s.lager.len(), s.annahmen));
-            ui.collapsing("Lasten prüfen", |ui| lasten(ui, s));
+            ui.collapsing("Lasten prüfen", |ui| lasten(ui, s, p));
             ui.collapsing("Lager prüfen", |ui| lager(ui, s));
             if primary(ui, "Vorschlag übernehmen").clicked() {
                 match p.aktuell() {
@@ -1061,7 +1081,7 @@ Fachlich prüfen. Keine Freigabe.",
                         .button("Lasten dieses Bauteils aus PLAN wiederherstellen")
                         .clicked()
                 {
-                    s.lasten.retain(|l| l.id != t.id);
+                    s.lasten.retain(|l| l.id != t.id || l.modell.is_some());
                     s.lasten.extend(
                         System::quelle(p)
                             .lasten
@@ -1112,7 +1132,7 @@ Fachlich prüfen. Keine Freigabe.",
             arme(ui, s, wahl);
             lager(ui, s)
         } else if self.seite == 2 {
-            lasten(ui, s);
+            lasten(ui, s, p);
             crate::norm::eingabe(ui, s);
         } else if self.seite == 3 {
             ui.horizontal_wrapped(|ui| {
@@ -1777,6 +1797,9 @@ fn bericht(
             .map(|f| (&f.case, f.formel))
             .collect::<std::collections::BTreeMap<_, _>>());
         data["designScope"]=json!("Einwirkungskombinationen. Geltung, Lastansätze, Widerstände, Stabilität und Gebrauchstauglichkeit gesondert prüfen.");
+    }
+    if s.lasten.iter().any(|l| l.modell.is_some()) {
+        data["loadDerivations"] = crate::lastmodelle::bericht(s, p)?;
     }
     if !stuetzen.is_empty() {
         data["columnDesign"] = crate::druckglied::ausgabe(stuetzen, s, &s.stand(p), &e.m, &e.l);

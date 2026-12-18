@@ -96,3 +96,7 @@ Für einseitige Lager, Zug- oder Druckstäbe und Balken II. Ordnung siehe [Lasts
 ### Einwirkungen und Kombinationen
 
 Unter „Lasten“ lassen sich Hochbaukombinationen für DE und AT aus Basisfällen erzeugen und vor dem Gesamtlauf prüfen. Nationale Faktoren und Lastwerte brauchen projektbezogene Fundstellen. [Bedienung, Rechenbereich und Bericht](docs/Fachstand.md#einwirkungen-im-hochbau) erläutern die Voraussetzungen und Grenzen.
+
+### Lasten aus EN 1991
+
+Unter **Lasten** lassen sich Schichten, Nutzlaststellungen, Schnee und Wind auf Stäbe und Flächen ansetzen. [Lastassistenten, Quellen und Rechengrenzen](docs/Lastmodelle.md) erklären die Eingaben, die Berücksichtigung von Öffnungen und den Umgang mit Revisionen.

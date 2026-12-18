@@ -106,6 +106,8 @@ impl Default for Iteration {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Last {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modell: Option<Box<crate::lastmodelle::Modell>>,
     pub fall: String,
     pub id: String,
     pub v: Punkt,
@@ -422,6 +424,7 @@ impl System {
             .collect()
     }
     pub fn netz(&self, p: &Plan) -> R<Netz> {
+        crate::lastmodelle::pruefen(self, p)?;
         if let Some(a) = &self.norm {
             let design = a.bilden(self)?;
             let mut s = self.clone();
@@ -816,7 +819,8 @@ impl System {
                 }
                 continue;
             }
-            for (&i, &a) in w {
+            let zonen = crate::lastmodelle::verteilt(l, t, &m, w)?;
+            for (&i, &a) in zonen.as_ref().unwrap_or(w) {
                 if punkt.is_some_and(|k| k != i) {
                     continue;
                 }
