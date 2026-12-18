@@ -62,6 +62,8 @@ impl Teil {
 }
 #[derive(Clone, serde::Serialize)]
 pub struct Fall {
+    pub schritte: Vec<Schritt>,
+    pub zusatzmoment: Punkt,
     pub u: Vec<Punkt>,
     pub drehung: Vec<Punkt>,
     pub armkraefte: Vec<super::arm::Armkraft>,
@@ -86,10 +88,15 @@ impl Lauf {
         let [f, g] = self.faelle.as_slice() else {
             return Err("Zwei Referenzfälle erwartet".into());
         };
+        if !f.schritte.is_empty() || !g.schritte.is_empty() {
+            return Err("Nichtlineare Lastfälle dürfen nicht überlagert werden".into());
+        }
         fn sum<const N: usize>(x: &[f64; N], y: &[f64; N], a: f64, b: f64) -> [f64; N] {
             std::array::from_fn(|i| a * x[i] + b * y[i])
         }
         Ok(Fall {
+            schritte: vec![],
+            zusatzmoment: [0.; 3],
             u: f.u.iter().zip(&g.u).map(|(x, y)| sum(x, y, a, b)).collect(),
             drehung: f
                 .drehung
@@ -214,6 +221,12 @@ pub fn rechnen(m: &Netz, gelenk: bool) -> Ergebnis<Lauf> {
 }
 pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> {
     m.pruefen()?;
+    if let Some(it) = m.iteration {
+        return iterieren(m, it, stop);
+    }
+    linear(m, gelenk, stop, &Zustand::default())
+}
+fn linear(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergebnis<Lauf> {
     let k = 6 * m.punkte.len();
     let referenz = m.faelle.is_empty();
     let mut lasten = vec![vec![0.; k]; if referenz { 2 } else { m.faelle.len() }];
@@ -230,6 +243,9 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
     let mut teile = Vec::new();
     let mut stablast = Vec::new();
     for (i, (a, b, w, h, id)) in m.staebe.iter().enumerate() {
+        if stop.load(Ordering::Relaxed) {
+            return Err("Rechnung abgebrochen".into());
+        }
         let (kg, kt, lokal, global) = element::stab(
             m.punkte[*a],
             m.punkte[*b],
@@ -242,6 +258,8 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
                 .or_else(|| m.linien.get(id))
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
+            z.axial.get(&i).copied(),
+            z.normal.get(&i).copied().unwrap_or_default(),
         );
         let nr: Vec<usize> = [*a, *b]
             .into_iter()
@@ -338,7 +356,7 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
     let mut aktiv = vec![false; k];
     for teil in &reduziert {
         for (i, &j) in teil.nr.iter().enumerate() {
-            aktiv[j] |= teil.k[i][i] > 0.;
+            aktiv[j] |= teil.k[i][i] != 0.;
         }
     }
     for i in 0..k {
@@ -397,7 +415,7 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
                 )
         })
         .collect();
-    if ids.is_empty() {
+    if ids.is_empty() && m.iteration.is_none() {
         return Err("Das Modell enthält keine freien Gleichungen.".into());
     }
     let mut index = vec![AUS; k];
@@ -564,8 +582,20 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
                 lager.push(v);
             }
         }
+        // Momentenbilanz am unverformten Bezug um die P-Delta-Anteile ergänzen.
+        let mut zusatzmoment = [0.; 3];
+        for (&idx, &n) in &z.normal {
+            let (a, b, ..) = m.staebe[idx];
+            let d = abzug(m.punkte[b], m.punkte[a]);
+            let delta = std::array::from_fn(|j| u[6 * b + j] - u[6 * a + j]);
+            let dm = kreuz(d.map(|x| x / norm(d)), delta);
+            for j in 0..3 {
+                zusatzmoment[j] -= n * dm[j];
+            }
+        }
         for i in 0..6 {
-            fehler = fehler.max((last[i] + reaktion[i]).abs());
+            let dm = if i >= 3 { zusatzmoment[i - 3] } else { 0. };
+            fehler = fehler.max((last[i] + reaktion[i] + dm).abs());
         }
         if fehler >= 1e-5 {
             return Err("Kräfte oder Momente sind nicht im Gleichgewicht.".into());
@@ -576,6 +606,8 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
             .map(|q| [q[0] * 1000., q[1] * 1000., q[2] * 1000.])
             .collect();
         Ok(Fall {
+            schritte: vec![],
+            zusatzmoment,
             drehung,
             armkraefte,
             u,
@@ -594,6 +626,9 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
         anzahl: ids.len(),
     })
 }
+#[path = "iteration.rs"]
+mod iteration;
+use iteration::{iterieren, Schritt, Zustand};
 #[cfg(test)]
 mod tests {
     use super::*;

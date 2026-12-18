@@ -116,10 +116,19 @@ fn haus_mit_keller_treppe_und_dach() {
     s.teile[j].gesperrt = true;
     s.teile[j].b = 0.23;
     kopf["book"]["house"]["levels"][1]["plate"]["slab"] = json!(0.24);
+    kopf["book"]["volumes"] = json!({"forms":{"1":{"key":"W","lean":0.08}}});
+    kopf["book"]["decken"] = json!({"liste":{"9":{"id":9,"ebene":1,"unterkante":-0.32,"typ":{"schichten":[{"rolle":"unterdecke","stoff":"P","dicke":0.02},{"rolle":"tragschicht","stoff":"B","dicke":0.2}]},"kontur":plate(0.)["outline"],"oeffnungen":[{"kontur":plate(0.)["outline"],"schichten":[0]},{"kontur":[{"x":1,"y":1},{"x":2,"y":1},{"x":2,"y":2}],"schichten":[1]}]}}});
     schreiben(&kopf, 2);
     assert!(p.aktuell().is_err());
     let neu = Plan::oeffnen(&datei, &stop).unwrap();
     let v = s.fortschreiben(&p, &neu);
+    let decke = &v.teile[neu.index("lokal/STRUCT-TEST/decke/9").unwrap()];
+    assert_eq!(decke.aussparungen.len(), 1);
+    assert!((decke.kontur[0][2] - 0.05).abs() < 1e-8);
+    assert!(decke.offen.contains("Doppelansatz"));
+    assert!(v.teile[neu.index("item/1").unwrap()]
+        .offen
+        .contains("BIM-10"));
     assert_eq!(v.teile[j].id, token);
     assert_eq!(v.teile[j].b, 0.23);
     assert!(!v.teile[j].offen.is_empty());

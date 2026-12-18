@@ -26,6 +26,8 @@ pub struct System {
     pub arme: Vec<crate::anschluss::Anschluss>,
     pub lasten: Vec<Last>,
     pub kombinationen: Vec<Kombination>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iteration: Option<Iteration>,
     pub teilung: usize,
     pub annahmen: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -57,6 +59,8 @@ pub struct Körper {
     pub e_gpa: f64,
     pub nu: Option<f64>,
     pub wichte: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verhalten: Option<Verhalten>,
     pub gelenke: Option<[bool; 2]>,
     pub gesperrt: bool,
     pub offen: String,
@@ -68,6 +72,30 @@ pub struct Lager {
     pub ort: Punkt,
     pub fix: [bool; 6],
     pub feder: [f64; 6],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kontakt: Option<[i8; 3]>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Verhalten {
+    NurZug,
+    NurDruck,
+    ZweiteOrdnung,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Iteration {
+    pub schritte: usize,
+    pub limit: usize,
+    pub toleranz: f64,
+}
+impl Default for Iteration {
+    fn default() -> Self {
+        Self {
+            schritte: 5,
+            limit: 30,
+            toleranz: 1e-7,
+        }
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -265,6 +293,7 @@ impl System {
                     }
                 }
                 if t.art == "Wand"
+                    && t.fach.bim.is_none()
                     && t.fach.linie.is_none()
                     && t.fach.kontur.is_empty()
                     && t.fach.bereich.is_none()
@@ -398,6 +427,78 @@ impl System {
             self.linear(p, &orte)?
         };
         self.koppeln(&mut m, &orte)?;
+        for t in self.teile.iter().filter(|t| t.verhalten.is_some()) {
+            if t.flaeche || t.bogen.is_some() || t.rolle != Rolle::Tragend {
+                return Err(format!(
+                    "{} · Sonderverhalten nur für gerade Tragstäbe",
+                    t.id
+                ));
+            }
+            let art = t.verhalten.unwrap();
+            let axial = art != Verhalten::ZweiteOrdnung;
+            if axial
+                && (t.gelenke != Some([true; 2])
+                    || self
+                        .lasten
+                        .iter()
+                        .any(|l| l.id == t.id && l.punkt.is_none()))
+            {
+                return Err(format!("{} · reiner Axialstab braucht beide Biegegelenke und nur Knotenlasten an den Enden",t.id));
+            }
+            if !axial && (t.gelenke != Some([false; 2]) || self.teilung < 2) {
+                return Err(format!("{} · II. Ordnung erfordert mindestens Teilung 2 und Stabenden ohne lokale Freigabe",t.id));
+            }
+            let mut count = 0;
+            for (i, _) in m.staebe.iter().enumerate().filter(|(_, b)| b.4 == t.id) {
+                count += 1;
+                m.verhalten.insert(i, art);
+            }
+            if count == 0 || axial && count != 1 {
+                return Err(format!(
+                    "{} · Axialstab an jedem Zwischenanschluss in einzelne Stäbe aufteilen",
+                    t.id
+                ));
+            }
+        }
+        for l in &self.lager {
+            let i = m.knoten(l.ort);
+            if let Some(k) = l.kontakt {
+                for (j, d) in k.into_iter().enumerate() {
+                    if d == 0 {
+                        continue;
+                    }
+                    if !matches!(d, -1 | 1) || (!l.fix[j] && l.feder[j] <= 0.) {
+                        return Err(format!(
+                            "K{i} · Kontakt braucht Fixierung oder positive Feder in Richtung {}",
+                            j + 1
+                        ));
+                    }
+                    m.kontakt.insert((i, j), d);
+                }
+            }
+        }
+        if !m.verhalten.is_empty() || !m.kontakt.is_empty() {
+            let it = self
+                .iteration
+                .ok_or("Unter Netz und Lauf Lastschritte und Konvergenzkontrolle aktivieren")?;
+            if !(1..=100).contains(&it.schritte)
+                || !(2..=200).contains(&it.limit)
+                || !(1e-10..=1e-5).contains(&it.toleranz)
+            {
+                return Err(
+                    "Lastschritte 1–100, Iterationen 2–200, relative Toleranz 1e-10 bis 1e-5"
+                        .into(),
+                );
+            }
+            if (m.verhalten.len() + m.kontakt.len()) * it.schritte * m.faelle.len() > 300000 {
+                return Err(
+                    "Lastschrittprotokoll zu groß · weniger Schritte oder Fälle wählen".into(),
+                );
+            }
+            m.iteration = Some(it);
+        } else if self.iteration.is_some() {
+            return Err("Kein einseitiger Kontakt oder Sonderstab definiert. Lastschritte deaktivieren oder Verhalten wählen.".into());
+        }
         Ok(m)
     }
     pub(crate) fn linear(&self, p: &Plan, orte: &[[Punkt; 2]]) -> R<Netz> {
@@ -581,7 +682,14 @@ impl System {
                     schnitt.dedup_by(|x, y| (*x - *y).abs() < 1e-8);
                     let grob = schnitt.clone();
                     for paar in grob.windows(2) {
-                        for j in 1..self.teilung {
+                        for j in 1..if matches!(
+                            t.verhalten,
+                            Some(Verhalten::NurZug | Verhalten::NurDruck)
+                        ) {
+                            1
+                        } else {
+                            self.teilung
+                        } {
                             schnitt.push(
                                 paar[0] + (paar[1] - paar[0]) * j as f64 / self.teilung as f64,
                             );
@@ -795,6 +903,7 @@ impl System {
         let mut s = System::quelle(neu);
         s.teilung = self.teilung;
         s.arme = self.arme.clone();
+        s.iteration = self.iteration;
         let vorher = Self::quelle(alt);
         // Die Reihenfolge und der Geschossname können sich ändern. Eine lokale
         // Höhenkorrektur gehört ausschließlich zum selben Geschoss-Token.
@@ -908,6 +1017,13 @@ impl System {
                     }
                     if k.gesperrt {
                         s.teile[j] = k.clone();
+                        if k.id == s.teile[j].id
+                            && (altteil.fach.bim.is_some() || neuteil.fach.bim.is_some())
+                        {
+                            s.teile[j]
+                                .offen
+                                .push_str(" BIM-Quelle geändert · lokale Korrektur neu prüfen.");
+                        }
                         s.aenderungen.push(format!(
                             "{} · Manuelle Sperre erhalten. Neue Quelle separat prüfen.",
                             k.id
@@ -917,6 +1033,10 @@ impl System {
                         // Ergänzte Baustoffe bzw. Kennwerte aus lokalen Sammeländerungen erhalten.
                         let t = &mut s.teile[j];
                         let alt = &altvorschlag.teile[i];
+                        t.verhalten = k.verhalten;
+                        if k.verhalten.is_some() {
+                            t.gelenke = k.gelenke;
+                        }
                         if k.material != alt.material {
                             t.material = k.material.clone();
                         }
@@ -1188,6 +1308,109 @@ mod tests {
         let m = s.netz(&p).unwrap();
         assert!(m.schalen.iter().all(|q| q.2 == "M"));
         assert!((fem::rechnen(&m, false).unwrap().faelle[0].reaktion[2] - last).abs() < 1e-5);
+    }
+    #[test]
+    fn zweite_ordnung_und_wiederaufnahme() {
+        let p = Plan::neu();
+        let mut s = System::quelle(&p);
+        s.teilung = 6;
+        s.iteration = Some(Iteration {
+            schritte: 3,
+            ..Default::default()
+        });
+        let mut t = teil("S", [0.; 3], [0., 0., 3.], false);
+        t.verhalten = Some(Verhalten::ZweiteOrdnung);
+        s.teile.push(t);
+        s.lager.push(Lager {
+            fix: [true; 6],
+            ..Default::default()
+        });
+        s.lasten.push(Last {
+            fall: "P".into(),
+            id: "S".into(),
+            punkt: Some([0., 0., 3.]),
+            v: [10., 0., -1000.],
+            ..Default::default()
+        });
+        s.pruefer = "Softwaretest".into();
+        s.bestaetigt = s.stand(&p);
+        let mut stand = entwurf::Stand::neu(&p);
+        stand.system = s.clone();
+        let path = std::env::temp_dir().join(format!("ordnung-{}.json", p.bezug.projekt_id));
+        entwurf::speichern(&path, &p, &stand).unwrap();
+        let quelle = entwurf::lokal(&path).unwrap();
+        let gelesen = entwurf::lesen(&path, &quelle).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(stand, gelesen);
+        let bericht = crate::arbeit::erneut(&quelle, &gelesen).unwrap();
+        let f = &bericht["results"][0];
+        let k = (1000_f64 / 12600.).sqrt();
+        let soll = 10. * ((3. * k).tan() / k - 3.);
+        let ist = f["u"][6][0].as_f64().unwrap();
+        assert!((ist - soll).abs() < 0.001, "{ist} vs {soll}");
+        assert_eq!(f["schritte"].as_array().unwrap().len(), 3);
+        assert!((f["reaktion"][4].as_f64().unwrap() + 30. + ist).abs() < 1e-6);
+        s.iteration.as_mut().unwrap().limit = 2;
+        assert!(fem::rechnen(&s.netz(&p).unwrap(), false)
+            .err()
+            .unwrap()
+            .contains("Konvergenz"));
+        s.teile[0].gelenke = Some([true, false]);
+        assert!(s.netz(&p).is_err());
+    }
+    #[test]
+    fn wechselkontakt_und_ausfall() {
+        let p = Plan::neu();
+        let mut s = System::quelle(&p);
+        let ende = [3., 0., 0.];
+        s.teile.push(teil("B", [0.; 3], ende, false));
+        s.lager.push(Lager {
+            fix: [true; 6],
+            ..Default::default()
+        });
+        s.lager.push(Lager {
+            ort: ende,
+            fix: [false, false, true, false, false, false],
+            kontakt: Some([0, 0, 1]),
+            ..Default::default()
+        });
+        s.iteration = Some(Iteration::default());
+        s.lasten.push(Last {
+            fall: "Q".into(),
+            id: "B".into(),
+            punkt: Some(ende),
+            v: [0., 0., -10.],
+            ..Default::default()
+        });
+        s.kombinationen.push(Kombination {
+            name: "Wind".into(),
+            faktoren: BTreeMap::from([("Q".into(), -1.)]),
+        });
+        let m = s.netz(&p).unwrap();
+        let l = fem::rechnen(&m, false).unwrap();
+        assert_eq!(l.faelle[0].u[2][2], 0.);
+        assert!(l.faelle[1].u[2][2] > 7.);
+        assert!(l.kombinieren(1., 1.).is_err());
+        assert!(fem::mit_abbruch(&m, false, &std::sync::atomic::AtomicBool::new(true)).is_err());
+        s.lager.pop();
+        let oben = [3., 0., 3.];
+        s.lager.push(Lager {
+            ort: oben,
+            fix: [true; 6],
+            ..Default::default()
+        });
+        let mut stab = teil("Z", ende, oben, false);
+        stab.gelenke = Some([true; 2]);
+        stab.verhalten = Some(Verhalten::NurZug);
+        s.teile.push(stab);
+        for aktiv in [0, 1] {
+            if aktiv == 1 {
+                s.teile[1].verhalten = Some(Verhalten::NurDruck);
+            }
+            let l = fem::rechnen(&s.netz(&p).unwrap(), false).unwrap();
+            assert!(l.faelle[aktiv].enden[2][6].abs() > 9.);
+            assert_eq!(l.faelle[1 - aktiv].enden[2], [0.; 12]);
+        }
     }
     #[test]
     fn versatzarm_mit_kombination_und_stuetze() {

@@ -283,6 +283,22 @@ fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
             }
         });
     }
+    if (t.rolle == Rolle::Tragend && !t.flaeche) || t.verhalten.is_some() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Stabmodell");
+            ui.selectable_value(&mut t.verhalten, None, "Balken I. Ordnung");
+            ui.selectable_value(
+                &mut t.verhalten,
+                Some(Verhalten::ZweiteOrdnung),
+                "Balken II. Ordnung",
+            );
+            ui.selectable_value(&mut t.verhalten, Some(Verhalten::NurZug), "Nur Zug");
+            ui.selectable_value(&mut t.verhalten, Some(Verhalten::NurDruck), "Nur Druck");
+        });
+        if t.verhalten.is_some() {
+            ui.label(txt("Unter Netz und Lauf Lastschritte aktivieren. Axialstäbe mit beiden Biegegelenken und ohne Linienlast. II. Ordnung ohne Endfreigaben, Teilung ab 2."));
+        }
+    }
     ui.label(txt("Begründung und Annahmen"));
     ui.add(
         TextEdit::multiline(&mut t.grund)
@@ -531,6 +547,19 @@ fn lager(ui: &mut Ui, s: &mut System) {
                     ui.add(DragValue::new(&mut l.feder[j]).speed(10.));
                 }
             });
+            let mut k=l.kontakt.unwrap_or_default();
+            ui.label(txt("Zulässige Richtung der Lagerreaktion bei Kontakt · Fixierung oder Feder erforderlich"));
+            ui.horizontal_wrapped(|ui|{
+                for (j,d) in k.iter_mut().enumerate(){
+                    ui.push_id(("kontakt",j),|ui|{ui.horizontal(|ui|{
+                        ui.strong(["X","Y","Z"][j]);
+                        ui.selectable_value(d,0,"beide");
+                        ui.selectable_value(d,1,"nur +");
+                        ui.selectable_value(d,-1,"nur −");
+                    });});
+                }
+            });
+            l.kontakt=(k!=[0;3]).then_some(k);
             if ui.button("Lager entfernen").clicked() {
                 weg = Some(i)
             }
@@ -966,6 +995,11 @@ Fachlich prüfen. Keine Freigabe.",
                 let quelle = p.index(&t.id);
                 if let Some(i) = quelle {
                     let q = &p.teile[i];
+                    if let Some(b) = &q.fach.bim {
+                        ui.collapsing("PLAN · Originalprofil und Schichten", |ui| {
+                            ui.monospace(serde_json::to_string_pretty(b).unwrap_or_default());
+                        });
+                    }
                     ui.label(txt(format!(
                         "PLAN · {} · {} · {} · XY ({}, {}) → ({}, {}) m",
                         p.bezug.revision, q.art, p.ebenen[q.geschoss], q.a.x, q.a.y, q.b.x, q.b.y
@@ -1050,6 +1084,32 @@ Fachlich prüfen. Keine Freigabe.",
                 ui.label("Teilung je Rasterintervall");
                 ui.add(DragValue::new(&mut s.teilung).range(1..=24));
             });
+            let mut an = s.iteration.is_some();
+            if ui
+                .checkbox(
+                    &mut an,
+                    "Lastschritte für Kontakte, Ausfall oder II. Ordnung",
+                )
+                .changed()
+            {
+                s.iteration = an.then(Iteration::default);
+            }
+            if let Some(it) = &mut s.iteration {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Schritte");
+                    ui.add(DragValue::new(&mut it.schritte).range(1..=100));
+                    ui.label("Iterationen je Schritt");
+                    ui.add(DragValue::new(&mut it.limit).range(2..=200));
+                    ui.label("Relative Toleranz");
+                    ui.add(
+                        DragValue::new(&mut it.toleranz)
+                            .speed(1e-8)
+                            .fixed_decimals(10)
+                            .range(1e-10..=1e-5),
+                    );
+                });
+                ui.label(txt("Jeder Fall und jede Kombination wird separat hochgefahren. Nur markierte Balken berücksichtigen II. Ordnung. Schalen und Versatzarme bleiben linear."));
+            }
             ui.label("Annahmen und Rechenbasis");
             ui.add(
                 TextEdit::multiline(&mut s.annahmen)
@@ -1248,7 +1308,8 @@ Fachlich prüfen. Keine Freigabe.",
                 let (max, u) = f.spitze();
                 ui.label(format!(
                     "{} Gleichungen · Maximum {u:.5} mm an K{max} · Restfehler {:.2e}",
-                    e.l.anzahl, f.fehler
+                    f.schritte.last().map_or(e.l.anzahl, |s| s.gleichungen),
+                    f.fehler
                 ));
                 for (i, a) in
                     e.m.arme
@@ -1280,6 +1341,21 @@ Fachlich prüfen. Keine Freigabe.",
                             &v[3..]
                         ));
                     }
+                }
+                if let Some(ende) = f.schritte.last() {
+                    ui.strong(format!(
+                        "{} Lastschritte konvergiert · Zusatzmoment XYZ {:+.5?} kNm",
+                        f.schritte.len(),
+                        f.zusatzmoment
+                    ));
+                    ui.collapsing("Endzustand und Lastschritte",|ui|{
+                        for text in &ende.status{ui.label(text);}
+                        for (i,s) in f.schritte.iter().enumerate(){
+                            ui.collapsing(format!("Schritt {} · λ {:.4} · {} Iterationen · Δ {:.2e} · Rest {:.2e} · {:.5} mm",i+1,s.faktor,s.anzahl,s.aenderung,s.rest,s.maximum_mm),|ui|{
+                                for text in &s.status{ui.label(text);}
+                            });
+                        }
+                    });
                 }
                 if !knoten.is_empty() {
                     band(
@@ -1445,9 +1521,7 @@ Fachlich prüfen. Keine Freigabe.",
                 ui.label("Kein aktuelles Ergebnis. Unter „Netz und Lauf“ prüfen und rechnen.");
             }
         }
-        ui.label(txt(
-            "Linear-elastische Berechnung · keine Bemessungsfreigabe",
-        ));
+        ui.label(txt("Elastisches Material · keine Bemessungsfreigabe"));
         if !self.meldung.is_empty() {
             ui.label(&self.meldung);
         }
@@ -1511,7 +1585,7 @@ fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool
     }
     let objektwerte:Vec<_>=s.teile.iter().map(|t|{
         let faelle:Vec<_>=e.m.faelle.iter().map(|fall|json!({"case":fall,"maxDisplacementMm":max.get(&(t.id.clone(),fall.clone()))})).collect();
-        json!({"objectId":t.id,"rigidLinkIndices":e.m.arme.iter().enumerate().filter_map(|(i,a)|(a.id==t.id||a.ziel==t.id).then_some(i)).collect::<Vec<_>>(),"sourceRevision":p.bezug.revision,"role":t.rolle,"replacement":t.ersatz,"barIndices":referenzen.get(&t.id),"faceIndices":flaechen.get(&t.id),"cases":faelle,"run":run,"designApproved":false})
+        json!({"objectId":t.id,"localReference":t.id.starts_with("lokal/"),"rigidLinkIndices":e.m.arme.iter().enumerate().filter_map(|(i,a)|(a.id==t.id||a.ziel==t.id).then_some(i)).collect::<Vec<_>>(),"sourceRevision":p.bezug.revision,"role":t.rolle,"replacement":t.ersatz,"barIndices":referenzen.get(&t.id),"faceIndices":flaechen.get(&t.id),"cases":faelle,"run":run,"designApproved":false})
     }).collect();
     let members:Vec<_>=s.teile.iter().filter_map(|t|{
  let bars=referenzen.get(&t.id)?;
@@ -1528,7 +1602,7 @@ fn bericht(s: &System, p: &Plan, e: &Ergebnis, a: Option<&Value>, geprueft: bool
                     .collect::<Vec<_>>()
             })
             .collect();
-    json!({"storeys":p.geschosse,"rigidLinks":e.m.arme,"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","drehung":"rad","armkraefte":"arm on node XYZ [kN, kN, kN, kNm, kNm, kNm]","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}})
+    json!({"analysis":if s.iteration.is_some(){"incremental"}else{"linear"},"storeys":p.geschosse,"rigidLinks":e.m.arme,"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","drehung":"rad","armkraefte":"arm on node XYZ [kN, kN, kN, kNm, kNm, kNm]","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}})
 }
 fn export(p: &Plan, a: Option<&Value>, an_plan: bool, data: Value) -> R<Value> {
     p.aktuell()?;
@@ -1634,4 +1708,97 @@ fn wand_vorschau(grat: bool) {
         assert_eq!(t.rolle, Rolle::Tragend);
     }
     println!("{} · {:?} · {} · Stand unverändert", t.id, t.rolle, t.grund);
+}
+
+#[test]
+fn bedienung_lastschritte() {
+    let p = Plan::neu();
+    let mut stand = Stand::neu(&p);
+    let s = &mut stand.system;
+    s.name = "Eingabetest".into();
+    s.revision = "A".into();
+    s.pruefer = "Softwaretest".into();
+    let ende = [0., 0., 3.];
+    s.teile.push(Körper {
+        id: "S".into(),
+        rolle: Rolle::Tragend,
+        punkte: Some([[0.; 3], ende]),
+        gelenke: Some([false; 2]),
+        versatz: Some([0.; 3]),
+        b: 0.2,
+        h: 0.3,
+        material: "Test".into(),
+        e_gpa: 28.,
+        nu: Some(0.23),
+        ..Default::default()
+    });
+    s.lager.push(Lager {
+        fix: [true; 6],
+        ..Default::default()
+    });
+    s.lasten.push(Last {
+        id: "S".into(),
+        fall: "P".into(),
+        punkt: Some(ende),
+        v: [10., 0., -1000.],
+        ..Default::default()
+    });
+    let mut platz = Platz::start();
+    let mut wahl = None;
+    let ctx = Context::default();
+    crate::design::style(&ctx);
+    let mut frame = |events: Vec<Event>| {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440., 900.))),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| platz.zeigen(ui, &p, &mut stand, &mut wahl));
+            },
+        )
+    };
+    for name in [
+        "Balken II. Ordnung",
+        "Netz und Lauf",
+        "Lastschritte für Kontakte, Ausfall oder II. Ordnung",
+        "Gesamtes Netz prüfen",
+        "Zuordnung, Lasten, Verbindungen und Netz bestätigen",
+        "Gesamtes Gebäude berechnen",
+    ] {
+        frame(vec![]);
+        let pos = frame(vec![])
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == name => Some(t.pos + t.galley.size() * 0.5),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("Bedienelement fehlt · {name}"));
+        frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+    }
+    let start = std::time::Instant::now();
+    loop {
+        let bild = frame(vec![]);
+        if bild.shapes.iter().any(|s|matches!(&s.shape,Shape::Text(t) if t.galley.text().contains("Lastschritte konvergiert"))){break}
+        assert!(start.elapsed().as_secs() < 5, "Ergebnis fehlt");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        stand.system.teile[0].verhalten,
+        Some(Verhalten::ZweiteOrdnung)
+    );
+    assert_eq!(
+        platz.fertig.as_ref().unwrap().1.l.faelle[0].schritte.len(),
+        5
+    );
 }

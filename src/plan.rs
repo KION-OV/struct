@@ -1,5 +1,6 @@
 //! Eingaben kommen entweder aus dem mitgelieferten Teststand oder aus genau einer .kplan.
 //! Das Original wird nie als Fachentwurf verwendet oder verändert.
+mod bim;
 mod haus;
 use crate::kplan;
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,10 @@ struct Header {
 #[derive(Deserialize)]
 struct Book {
     meta: Meta,
+    #[serde(default)]
+    decken: bim::Decken,
+    #[serde(default)]
+    volumes: bim::Volumen,
     #[serde(default)]
     house: Option<haus::Haus>,
 }
@@ -283,6 +288,7 @@ impl Plan {
                 }
             }
         }
+        let mut formen = h.book.volumes.forms;
         let mut teile = Vec::with_capacity(bild.rows.len());
         for (token, row) in &bild.rows {
             if stop.load(Ordering::Relaxed) {
@@ -325,6 +331,27 @@ impl Plan {
                 }
             }
             let mut fach = teil.structure.meter(faktor);
+            if kind == "wall" {
+                if let Some(profil) = formen.remove(&e.id) {
+                    if bild
+                        .rows
+                        .values()
+                        .filter(|r| r.class == "WALL" && r.local == e.id)
+                        .count()
+                        != 1
+                    {
+                        return Err(format!("BIM-10 · Wand-ID {} mehrdeutig", e.id));
+                    }
+                    fach.bim = Some(profil);
+                    fach.annahmen.push("BIM-10 · Wandprofil samt Öffnungen, Dicken, Neigung und Kopfanschluss manuell idealisieren".into());
+                    fach.rolle = crate::bilanz::Rolle::Offen;
+                    fach.kontur.clear();
+                    fach.linie = None;
+                    fach.bereich = None;
+                    fach.bogen = None;
+                    e.thick = 0.;
+                }
+            }
             if let Some(h) = e.sill {
                 fach.bruestung_m = Some(h * faktor);
             }
@@ -357,7 +384,13 @@ impl Plan {
             }
             Vec::new()
         };
+        if let Some(id) = formen.keys().next() {
+            return Err(format!("BIM-10 · Wand {id} fehlt im PLAN-Stand"));
+        }
         let meta = h.book.meta;
+        h.book
+            .decken
+            .lesen(&meta.uid, &h.other, &geschosse, faktor, &mut teile)?;
         Ok(Self {
             modell: h.modell,
             pfad: Some(path.into()),

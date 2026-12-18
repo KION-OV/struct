@@ -53,6 +53,9 @@ pub type Achse = (usize, usize, f64, f64, String);
 pub type Feld = (Vec<usize>, f64, String);
 #[derive(Default, Clone)]
 pub struct Netz {
+    pub iteration: Option<crate::system::Iteration>,
+    pub verhalten: std::collections::BTreeMap<usize, crate::system::Verhalten>,
+    pub kontakt: std::collections::BTreeMap<(usize, usize), i8>,
     pub punkte: Vec<Punkt>,
     pub arme: Vec<super::Arm>,
     pub staebe: Vec<Achse>,

@@ -21,6 +21,8 @@ pub enum Rolle {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Quelle {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bim: Option<Value>,
     pub linie: Option<[Punkt; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bogen: Option<crate::kurve::Bogen>,

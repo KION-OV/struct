@@ -14,6 +14,8 @@ pub fn stab(
     [em, nu]: [f64; 2],
     gelenke: [bool; 2],
     linien: &[Punkt],
+    axial: Option<bool>,
+    normal: f64,
 ) -> (Matrix, Matrix, Vec<[f64; 12]>, Vec<[f64; 12]>) {
     let gmod = em / (2. * (1. + nu));
     let delta = abzug(b, a);
@@ -52,6 +54,30 @@ pub fn stab(
             }
         }
     }
+    // Geometrische Steifigkeit aus dem Integral N * B'ᵀ B' der Hermite-Ansätze.
+    // Zug positiv. Die zweite Ebene hat das entgegengesetzte Rotationsvorzeichen.
+    for (ids, l) in [([1, 5, 7, 11], laenge), ([2, 4, 8, 10], -laenge)] {
+        let g = [
+            [36., 3. * l, -36., 3. * l],
+            [3. * l, 4. * l * l, -3. * l, -l * l],
+            [-36., -3. * l, 36., -3. * l],
+            [3. * l, -l * l, -3. * l, 4. * l * l],
+        ];
+        for i in 0..4 {
+            for j in 0..4 {
+                k[ids[i]][ids[j]] += normal * g[i][j] / (30. * laenge);
+            }
+        }
+    }
+    if let Some(aktiv) = axial {
+        for i in 0..12 {
+            for j in 0..12 {
+                if !aktiv || i % 6 != 0 || j % 6 != 0 {
+                    k[i][j] = 0.;
+                }
+            }
+        }
+    }
     // Konsistente Linienlast am Balken. Beide Endmomente gehören zum Lastvektor.
     let mut lasten: Vec<[f64; 12]> = linien
         .iter()
@@ -65,7 +91,7 @@ pub fn stab(
         .collect();
     // Gelenke geben beide lokalen Biegemomente frei. Torsion bleibt gekoppelt.
     for (ende, frei) in gelenke.into_iter().enumerate() {
-        if frei {
+        if frei && axial.is_none() {
             for j in [ende * 6 + 4, ende * 6 + 5] {
                 let zeile = k[j].clone();
                 for last in &mut lasten {
@@ -217,6 +243,8 @@ mod tests {
             [30e6, 0.2],
             [false; 2],
             &[],
+            None,
+            0.,
         );
         for m in [
             k,
