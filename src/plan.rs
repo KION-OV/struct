@@ -49,6 +49,8 @@ pub struct Plan {
     pub ebenen: Vec<String>,
     pub geschosse: Vec<haus::Geschoss>,
     pub aktiv: usize,
+    pub klimakoerper: Vec<serde_json::Value>,
+    pub klimaeinheit: f64,
 }
 #[derive(Deserialize)]
 struct Header {
@@ -154,6 +156,8 @@ impl Plan {
             geschosse: Vec::new(),
             ebenen: vec!["Lokal".into()],
             aktiv: 0,
+            klimakoerper: Vec::new(),
+            klimaeinheit: 1.,
         }
     }
 
@@ -242,6 +246,8 @@ impl Plan {
             geschosse: Vec::new(),
             ebenen: vec!["EG".into(), "1. OG".into()],
             aktiv: 0,
+            klimakoerper: Vec::new(),
+            klimaeinheit: 1.,
         }
     }
     pub fn oeffnen(path: &Path, stop: &AtomicBool) -> Result<Self, String> {
@@ -427,6 +433,8 @@ impl Plan {
             ebenen,
             geschosse,
             aktiv,
+            klimakoerper: h.book.volumes.bodies,
+            klimaeinheit: faktor,
             teile,
         })
     }

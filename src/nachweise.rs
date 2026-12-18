@@ -64,6 +64,12 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
                 !s.stuetzen.is_empty(),
             ),
             (
+                33,
+                "Stahlbetonträger",
+                "EC2 Balken Plattenbalken T-Gurt Beton Rissbreite 1992",
+                s.betontraeger.is_some(),
+            ),
+            (
                 19,
                 "Stahlbetonwände",
                 "EC2 Wand Scheibe Bewehrung Höhenschnitt 1992",
@@ -86,6 +92,12 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
                 "Stahlbau",
                 "EC3 Biegedrillknicken Profil Stabilität 1993",
                 !s.stahlbau.is_empty(),
+            ),
+            (
+                30,
+                "Kaltprofile",
+                "EC3 1993-1-3 U C dünnwandig Lippen Beulen Forminstabilität Wölbtorsion",
+                s.kaltprofil.is_some() || s.system.teile.iter().any(|t| t.kaltprofil.is_some()),
             ),
             (
                 29,

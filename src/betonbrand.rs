@@ -204,6 +204,8 @@ impl Nachweis {
             .find(|t| t.id == self.objekt)
             .ok_or("Bauteil im Modell fehlt")?;
         if t.stahlprofil.is_some()
+            || t.kaltprofil.is_some()
+            || t.beton_gurt.is_some()
             || t.flaeche == self.typ.stab()
             || t.bogen.is_some()
             || s.profile.contains_key(&t.id)

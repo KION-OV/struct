@@ -497,6 +497,8 @@ impl Eingabe {
             || t.bogen.is_some()
             || t.verhalten.is_some()
             || t.stahlprofil.is_some()
+            || t.kaltprofil.is_some()
+            || t.beton_gurt.is_some()
             || !t.loecher.is_empty()
             || !t.aussparungen.is_empty()
             || !(0.01..=5.).contains(&t.b)

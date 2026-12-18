@@ -222,6 +222,8 @@ impl Träger {
             || t.flaeche
             || t.rolle != Rolle::Tragend
             || t.stahlprofil.is_some()
+            || t.kaltprofil.is_some()
+            || t.beton_gurt.is_some()
             || t.g_gpa.is_some()
             || t.verhalten.is_some()
             || t.versatz != Some([0.; 3])

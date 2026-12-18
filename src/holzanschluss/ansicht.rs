@@ -719,6 +719,8 @@ impl Sicht {
                     && t.rolle == Rolle::Tragend
                     && t.bogen.is_none()
                     && t.stahlprofil.is_none()
+                    && t.kaltprofil.is_none()
+                    && t.beton_gurt.is_none()
             })
             .map(|t| t.id.as_str())
             .collect::<Vec<_>>();

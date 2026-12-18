@@ -9,6 +9,10 @@ mod astra;
 mod auswertung;
 mod baugrund;
 mod betonbrand;
+mod betontraeger;
+mod kaltprofil;
+// Geometrie und Lastbilder werden mitgebaut. Die Übergabe in das Lastmodell
+// ist noch unvollständig und bleibt getrennt vom produktiven Solver.
 mod betonwand;
 mod bettung;
 mod bilanz;
@@ -19,6 +23,8 @@ mod druckglied;
 mod einwirkung;
 mod entwurf;
 mod erdbeben;
+#[allow(dead_code)]
+mod gebaeudelasten;
 mod linienlager;
 mod stahlermuedung;
 pub(crate) use erdbeben::bebenraum;

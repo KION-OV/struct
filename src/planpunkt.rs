@@ -59,6 +59,8 @@ impl Zuordnung {
             || !t.loecher.is_empty()
             || t.versatz != Some([0.; 3])
             || t.stahlprofil.is_some()
+            || t.kaltprofil.is_some()
+            || t.beton_gurt.is_some()
             || t.b <= 0.
             || t.h <= 0.
             || b[2] <= a[2] + 1e-6
@@ -128,7 +130,7 @@ pub fn eingabe(ui: &mut Ui, p: &Plan, t: &mut Körper) {
                 }
             });
             if let Some((punkt,xy))=wahl {
-                if t.flaeche||t.bogen.is_some()||!t.kontur.is_empty()||t.stahlprofil.is_some(){
+                if t.flaeche||t.bogen.is_some()||!t.kontur.is_empty()||t.stahlprofil.is_some() || t.kaltprofil.is_some() || t.beton_gurt.is_some(){
                     ui.colored_label(ui.visuals().warn_fg_color,"Zuerst eine gerade Rechteckachse wählen.");
                 }else{
                     let [z0,z1]=t.punkte.map(|ab|[ab[0][2],ab[1][2]]).unwrap_or_default();

@@ -10,6 +10,8 @@ const BEREICHE: &[(&str, &str, &str)] = &[
         "",
     ),
     ("columnDesign", "EC2 · Stahlbetonstützen", "members"),
+    ("concreteBeamDesign", "EC2 · Stahlbetonträger", "members"),
+    ("coldFormedSteelDesign", "EC3 · Kaltprofile", "members"),
     ("concreteWallDesign", "EC2 · Stahlbetonwände", "walls"),
     ("strutTieDesign", "EC2 · D-Bereiche und Knoten", "models"),
     ("prestressDesign", "EC2 · Spannbeton", "beams"),

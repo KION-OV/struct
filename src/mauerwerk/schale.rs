@@ -12,6 +12,8 @@ pub(super) fn masse(a: &Körper, s: &System) -> R<[f64; 3]> {
         || !a.flaeche
         || a.bogen.is_some()
         || a.stahlprofil.is_some()
+        || a.kaltprofil.is_some()
+        || a.beton_gurt.is_some()
         || s.profile.values().any(|v| v.ids.contains(&a.id))
         || s.profile.contains_key(&a.id)
         || !positiv(a.b)

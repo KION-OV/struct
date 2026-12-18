@@ -81,6 +81,10 @@ pub struct Körper {
     pub g_gpa: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stahlprofil: Option<crate::stahlbau::Profil>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beton_gurt: Option<crate::betontraeger::Gurt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kaltprofil: Option<crate::kaltprofil::Profil>,
     pub nu: Option<f64>,
     pub wichte: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -169,9 +173,22 @@ impl Körper {
         if self.flaeche {
             return Err("Für Schalen sind keine Stabprofile zulässig.".into());
         }
-        let [a, iy, iz, j] = match &self.stahlprofil {
-            Some(p) => p.fem(self.b, self.h)?,
-            None => Netz::rechteck(self.b, self.h),
+        if self.beton_gurt.is_some()
+            && (self.stahlprofil.is_some() || self.bogen.is_some() || self.verhalten.is_some())
+        {
+            return Err("Betongurt nur bei geradem Normalstab ohne Stahlprofil".into());
+        }
+        let [a, iy, iz, j] = match (&self.stahlprofil, &self.kaltprofil, &self.beton_gurt) {
+            (Some(p), None, None) => p.fem(self.b, self.h)?,
+            (None, Some(p), None) => p.fem(self.b, self.h)?,
+            (None, None, Some(p)) => p.fem(self.b, self.h)?,
+            (None, None, None) => Netz::rechteck(self.b, self.h),
+            _ => {
+                return Err(format!(
+                    "{} · Konkurrierende Stabprofile. Genau ein Profil zuordnen.",
+                    self.id
+                ))
+            }
         };
         let g = match self.g_gpa {
             Some(g) => g * 1e6,
@@ -501,6 +518,16 @@ impl System {
     }
     pub fn netz(&self, p: &Plan) -> R<Netz> {
         self.modell(p, None)?;
+        for t in self.teile.iter().filter(|t| t.kaltprofil.is_some()) {
+            if t.flaeche
+                || t.bogen.is_some()
+                || t.stahlprofil.is_some()
+                || t.beton_gurt.is_some()
+                || t.planpunkt.is_some()
+            {
+                return Err(format!("{} · Kaltprofil nur für gerade Stäbe ohne weiteres Profil oder PLAN-Stahlbetonzuordnung.", t.id));
+            }
+        }
         crate::lastmodelle::pruefen(self, p)?;
         if let Some(v) = &self.stuetzwand {
             v.pruefen(self)?;
@@ -780,7 +807,11 @@ impl System {
             {
                 return Err(format!("{} · Querschnitt oder Abmessungen prüfen", t.id));
             }
-            if t.stahlprofil.is_some() || t.g_gpa.is_some() {
+            if t.kaltprofil.is_some()
+                || t.stahlprofil.is_some()
+                || t.g_gpa.is_some()
+                || t.beton_gurt.is_some()
+            {
                 let q = t.stabwerte().map_err(|e| format!("{} · {e}", t.id))?;
                 m.querschnitte.insert(t.id.clone(), q);
             }
@@ -1270,6 +1301,8 @@ impl System {
                         if k.verhalten.is_some() {
                             t.gelenke = k.gelenke;
                         }
+                        t.beton_gurt = k.beton_gurt.clone();
+                        t.kaltprofil = k.kaltprofil.clone();
                         if k.material != alt.material {
                             t.material = k.material.clone();
                         }

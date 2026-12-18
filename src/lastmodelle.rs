@@ -103,7 +103,7 @@ pub struct Verwehung {
     pub von_hinten: bool,
 }
 impl Verwehung {
-    fn kennwerte(&self, sk: f64) -> R<(f64, f64)> {
+    pub(crate) fn kennwerte(&self, sk: f64) -> R<(f64, f64)> {
         if !positiv(self.h) || !positiv(self.gamma) || self.h < 0.5 {
             return Err("Verwehung · h ab 0,5 m und Schneewichte angeben".into());
         }
@@ -148,7 +148,7 @@ fn text(x: &str) -> bool {
     !x.trim().is_empty()
 }
 impl Schnee {
-    fn boden(&self, land: &str) -> R<f64> {
+    pub(crate) fn boden(&self, land: &str) -> R<f64> {
         let h = self.hoehe.ok_or("Geländehöhe fehlt")?;
         if !text(&self.ort) || !h.is_finite() {
             return Err("Standort und Geländehöhe prüfen".into());
@@ -172,7 +172,7 @@ impl Schnee {
         Ok((a + b * ((h + 140.) / 760.).powi(2)).max(sockel)
             * if self.zone.ends_with('a') { 1.25 } else { 1. })
     }
-    fn form(&self, land: &str, alpha: f64) -> R<f64> {
+    pub(crate) fn form(&self, land: &str, alpha: f64) -> R<f64> {
         if !text(&self.stellung)
             || !["Flach", "Pult", "Sattel", "Sonderform"].contains(&self.dach.as_str())
             || !(0.0..90.).contains(&alpha)
@@ -202,7 +202,7 @@ impl Schnee {
     }
 }
 impl Profil {
-    fn druck(&self, z: f64) -> R<f64> {
+    pub(crate) fn druck(&self, z: f64) -> R<f64> {
         if ![
             self.vb0,
             self.cdir,

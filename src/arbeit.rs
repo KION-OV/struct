@@ -29,6 +29,8 @@ pub struct Platz {
     holzdetails: crate::holzdetails::Sicht,
     holzdecke: crate::holzdecke::Sicht,
     holztafel: crate::holztafel::Sicht,
+    betontraeger: crate::betontraeger::Sicht,
+    kaltprofil: crate::kaltprofil::Sicht,
     betonwand: crate::betonwand::Sicht,
     stabwerk: crate::stabwerk::Sicht,
     vorspannung: crate::vorspannung::Sicht,
@@ -298,14 +300,27 @@ fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
             punkt(ui, "Verschiebung der Achse oder Fläche · m", v);
         }
         if !t.flaeche {
-            crate::stahlbau::profil_ui(ui, t);
-        } else if (t.g_gpa.is_some() || t.stahlprofil.is_some())
+            if t.kaltprofil.is_none() && t.beton_gurt.is_none() {
+                crate::stahlbau::profil_ui(ui, t);
+            }
+            if t.stahlprofil.is_none() && t.beton_gurt.is_none() || t.kaltprofil.is_some() {
+                crate::kaltprofil::profil_ui(ui, t);
+            }
+            if t.stahlprofil.is_none() && t.kaltprofil.is_none() || t.beton_gurt.is_some() {
+                crate::betontraeger::profil_ui(ui, t);
+            }
+        } else if (t.g_gpa.is_some()
+            || t.stahlprofil.is_some()
+            || t.beton_gurt.is_some()
+            || t.kaltprofil.is_some())
             && ui
                 .button("Stabprofil und gesonderten Schubmodul für Schale entfernen")
                 .clicked()
         {
             t.g_gpa = None;
             t.stahlprofil = None;
+            t.beton_gurt = None;
+            t.kaltprofil = None;
         }
         ui.horizontal_wrapped(|ui| {
             ui.label("Baustoff");
@@ -325,7 +340,11 @@ fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
                     ui.weak("Aus E und ν bestimmt");
                 }
             });
-            if t.stahlprofil.is_some() || t.g_gpa.is_some() {
+            if t.stahlprofil.is_some()
+                || t.g_gpa.is_some()
+                || t.beton_gurt.is_some()
+                || t.kaltprofil.is_some()
+            {
                 match t.stabwerte() {
                     Ok([a, iy, iz, j, g]) => {
                         ui.label(format!(
@@ -1025,6 +1044,7 @@ Fachlich prüfen. Keine Freigabe.",
     }
     pub fn zeigen(&mut self, ui: &mut Ui, p: &Plan, stand: &mut Stand, wahl: &mut Option<String>) {
         let bereiche = crate::nachweise::liste(stand);
+        let kalt_konflikt = kaltprofil_konflikt(stand);
         let s = &mut stand.system;
         let vor = s.stand(p);
         ui.horizontal_wrapped(|ui| {
@@ -1529,6 +1549,8 @@ Fachlich prüfen. Keine Freigabe.",
                             &stand.stuetzen,
                             &stand.betonbrand,
                             &stand.mauerwerk,
+                            &stand.betontraeger,
+                            &stand.kaltprofil,
                             &stand.betonwand,
                             &stand.stabwerk,
                             &stand.vorspannung,
@@ -1574,6 +1596,9 @@ Fachlich prüfen. Keine Freigabe.",
                     || stand.stahlanschluss.values().any(|q| q.bauteil == **id)
             }) {
                 ui.colored_label(ui.visuals().error_fg_color,format!("{id} · Aluminium und EC3 wurden gleichzeitig zugeordnet. Zuordnung im entsprechenden Bereich entfernen."));
+            }
+            if let Some(id) = kalt_konflikt {
+                ui.colored_label(ui.visuals().error_fg_color, format!("{id} · Kaltprofil und abweichender Baustoffnachweis. Zuordnung im jeweiligen Reiter prüfen."));
             }
             match self.seite {
                 5 => self.stuetzen.zeigen(
@@ -1682,6 +1707,12 @@ Fachlich prüfen. Keine Freigabe.",
                 18 => self
                     .knicklast
                     .zeigen(ui, s, &mut stand.knicklast, &key, fem),
+                30 => self
+                    .kaltprofil
+                    .zeigen(ui, s, &mut stand.kaltprofil, &key, fem),
+                33 => self
+                    .betontraeger
+                    .zeigen(ui, s, &mut stand.betontraeger, &key, fem),
                 19 => self
                     .betonwand
                     .zeigen(ui, s, &mut stand.betonwand, &key, fem),
@@ -2111,7 +2142,55 @@ fn aluminium_ids(alu: Option<&crate::aluminium::Eingabe>) -> std::collections::B
         .filter(|id| !id.trim().is_empty())
         .collect()
 }
+fn kaltprofil_konflikt(stand: &Stand) -> Option<String> {
+    let alu = aluminium_ids(stand.aluminium.as_ref());
+    let verbund = verbund_ids(stand.verbund.as_ref());
+    stand
+        .system
+        .teile
+        .iter()
+        .find(|t| {
+            let id = t.id.as_str();
+            (t.kaltprofil.is_some()
+                || stand
+                    .kaltprofil
+                    .as_ref()
+                    .is_some_and(|v| v.staebe.contains_key(id)))
+                && (t.stahlprofil.is_some()
+                    || t.beton_gurt.is_some()
+                    || alu.contains(id)
+                    || verbund.contains(id)
+                    || stand.stahlbau.contains_key(id)
+                    || stand.stahlbrand.contains_key(id)
+                    || stand.stahlanschluss.values().any(|q| q.bauteil == id)
+                    || stand
+                        .blech
+                        .as_ref()
+                        .is_some_and(|v| v.traeger.contains_key(id))
+                    || stand.stuetzen.contains_key(id)
+                    || stand.holzbau.contains_key(id)
+                    || stand
+                        .stuetzenfuss
+                        .as_ref()
+                        .is_some_and(|v| v.stuetzen.contains_key(id))
+                    || stand
+                        .vorspannung
+                        .as_ref()
+                        .is_some_and(|v| v.traeger.iter().any(|b| b.id == id))
+                    || stand
+                        .betonbrand
+                        .as_ref()
+                        .is_some_and(|v| v.teile.iter().any(|b| b.id == id))
+                    || stand.holzbrand.contains_key(id))
+        })
+        .map(|t| t.id.clone())
+}
 fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
+    if let Some(id) = kaltprofil_konflikt(stand) {
+        return Err(format!(
+            "{id} · Kaltprofil mit widersprüchlicher Material- oder Profilzuordnung."
+        ));
+    }
     let alu = aluminium_ids(stand.aluminium.as_ref());
     for &id in &alu {
         if stand.stahlbau.contains_key(id)
@@ -2209,6 +2288,14 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
             member["stiffness"] =
                 json!({"areaM2":a,"IyM4":iy,"IzM4":iz,"torsionConstantM4":j,"shearModulusKNM2":g});
         }
+        if let Some(profil) = &t.kaltprofil {
+            member["coldFormedSteelSection"] = json!(profil);
+            member["envelopeM"] = member["sectionM"].take();
+        }
+        if let Some(gurt) = &t.beton_gurt {
+            member["concreteTSection"] = json!(gurt);
+            member["envelopeM"] = member["sectionM"].take();
+        }
         if let Some(profil) = &t.stahlprofil {
             if alu.contains(t.id.as_str()) {
                 member["aluminiumSection"] = json!(profil);
@@ -2303,6 +2390,19 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
     if let Some(v) = &stand.knicklast {
         data["elasticBuckling"] = crate::knicklast::ausgabe(v, s, &run, &e.m, &e.l);
     }
+    if stand.kaltprofil.is_some() || s.teile.iter().any(|t| t.kaltprofil.is_some()) {
+        let leer = crate::kaltprofil::Eingabe::default();
+        data["coldFormedSteelDesign"] = crate::kaltprofil::ausgabe(
+            stand.kaltprofil.as_ref().unwrap_or(&leer),
+            s,
+            &run,
+            &e.m,
+            &e.l,
+        );
+    }
+    if let Some(v) = &stand.betontraeger {
+        data["concreteBeamDesign"] = crate::betontraeger::ausgabe(v, s, &run, &e.m, &e.l);
+    }
     if let Some(v) = &stand.betonwand {
         data["concreteWallDesign"] = crate::betonwand::ausgabe(v, s, &run, &e.m, &e.l);
     }
@@ -2357,6 +2457,9 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
     if stand.gruendung.is_some()
         || !stuetzen.is_empty()
         || stand.betonwand.is_some()
+        || stand.betontraeger.is_some()
+        || stand.kaltprofil.is_some()
+        || s.teile.iter().any(|t| t.kaltprofil.is_some())
         || stand.stabwerk.is_some()
         || stand.vorspannung.is_some()
         || stand.stuetzenfuss.is_some()
@@ -2381,6 +2484,8 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
                 for fach in [
                     "foundationDesign",
                     "columnDesign",
+                    "concreteBeamDesign",
+                    "coldFormedSteelDesign",
                     "concreteWallDesign",
                     "strutTieDesign",
                     "prestressDesign",

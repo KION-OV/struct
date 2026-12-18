@@ -21,6 +21,9 @@ pub(super) struct Profil {
 }
 impl Profil {
     pub fn lesen(k: &Körper) -> R<Self> {
+        if k.kaltprofil.is_some() || k.beton_gurt.is_some() {
+            return Err("Kaltprofil oder Plattenbalken kann nicht zugleich als Aluminiumquerschnitt bemessen werden.".into());
+        }
         let [u, v] = k.punkte.ok_or("Stabachse fehlt")?;
         let l = norm(minus(v, u));
         let (b, h) = (k.b * 1000., k.h * 1000.);

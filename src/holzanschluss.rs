@@ -443,6 +443,8 @@ impl Eingabe {
             || t.flaeche
             || t.bogen.is_some()
             || t.stahlprofil.is_some()
+            || t.kaltprofil.is_some()
+            || t.beton_gurt.is_some()
             || t.verhalten.is_some()
             || !t.loecher.is_empty()
             || !gueltig(t.b, 0.01, 5.)

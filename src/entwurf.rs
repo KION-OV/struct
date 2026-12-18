@@ -55,6 +55,10 @@ pub struct Stand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub betonbrand: Option<crate::betonbrand::Eingabe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub betontraeger: Option<crate::betontraeger::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kaltprofil: Option<crate::kaltprofil::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub betonwand: Option<crate::betonwand::Eingabe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stabwerk: Option<crate::stabwerk::Eingabe>,

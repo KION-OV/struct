@@ -823,7 +823,13 @@ impl Sicht {
         let ids = s
             .teile
             .iter()
-            .filter(|t| !t.flaeche && t.rolle == Rolle::Tragend && t.stahlprofil.is_none())
+            .filter(|t| {
+                !t.flaeche
+                    && t.rolle == Rolle::Tragend
+                    && t.stahlprofil.is_none()
+                    && t.kaltprofil.is_none()
+                    && t.beton_gurt.is_none()
+            })
             .map(|t| t.id.as_str())
             .collect::<Vec<_>>();
         let mut weg = None;

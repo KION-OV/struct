@@ -442,6 +442,8 @@ impl Wand {
             || t.rolle != Rolle::Tragend
             || t.bogen.is_some()
             || t.stahlprofil.is_some()
+            || t.kaltprofil.is_some()
+            || t.beton_gurt.is_some()
             || self.name.trim().is_empty()
             || e.waende
                 .iter()

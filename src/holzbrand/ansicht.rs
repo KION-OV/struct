@@ -764,6 +764,8 @@ impl Sicht {
                 !t.flaeche
                     && t.rolle == Rolle::Tragend
                     && t.stahlprofil.is_none()
+                    && t.kaltprofil.is_none()
+                    && t.beton_gurt.is_none()
                     && t.bogen.is_none()
             })
             .map(|t| t.id.as_str())

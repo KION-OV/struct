@@ -134,6 +134,8 @@ fn teil<'a>(s: &'a System, id: &str) -> R<&'a Körper> {
         || t.gesperrt
         || t.bogen.is_some()
         || t.stahlprofil.is_some()
+        || t.kaltprofil.is_some()
+        || t.beton_gurt.is_some()
         || t.g_gpa.is_some()
         || t.bettung.is_some()
         || s.profile.contains_key(id)
