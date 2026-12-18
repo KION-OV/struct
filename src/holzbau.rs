@@ -13,6 +13,8 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 mod ansicht;
+#[path = "holzdecke/basis.rs"]
+pub(crate) mod decke;
 #[path = "holzdetails/basis.rs"]
 pub(crate) mod detail;
 pub(crate) mod feld;

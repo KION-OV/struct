@@ -3,7 +3,7 @@ const Z: Punkt = [0., 0., 1.];
 const EPS: f64 = 1e-8;
 type P = [f64; 2];
 #[derive(Serialize)]
-pub(super) struct Feld {
+pub(crate) struct Feld {
     pub index: usize,
     pub dreieck: [P; 3],
     pub punkt: P,
@@ -12,7 +12,7 @@ pub(super) struct Feld {
     pub anteil: f64,
 }
 #[derive(Serialize)]
-pub(super) struct Geometrie {
+pub(crate) struct Geometrie {
     pub quelle: [Punkt; 3],
     pub achsen: [Punkt; 3],
     pub null: Punkt,

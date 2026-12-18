@@ -1,0 +1,10 @@
+
+# PLAN-Wand mit Fenster für STRUCT und REBAR
+
+Der Test `kplan::wand_test::plan_fenster` erzeugt eine synthetische SQLite-Quelle im PLAN-Leseformat 2 mit Projekt STRUCT-REBAR-WAND, Modell Wand-EG, Revision R1 und eigenem Revisionsprüfwert. WALL BW-01 trägt WINDOW F-01 über die Hostkennung. Die Zeichnungsobjekte enthalten keine vorgegebenen STRUCT-Fachdaten. Der Test umfasst die Leseschicht der Fachmodule. Eine Bearbeitung im PLAN-Autorensystem ist nicht Gegenstand der Prüfung.
+
+Die 3 × 3 m große Wand verläuft in Richtung (0,6 / 0,8) ab (1 / 1) m. Ihre Mittelfläche reicht ab FFB bis zur lichten Höhe. Boden- und Dachplatte dienen nur der räumlichen Begrenzung. Das mittige Fenster von 1 × 1 m reduziert die Schalenfläche auf 8 m². Sturz und Brüstung sind je 3 m² große Auswertebereiche derselben Schale. Bei 1 und 2 m Höhe wechseln die Schnittbreiten zwischen 3 m und zweimal 1 m.
+
+Der Wandfuß ist an drei Punkten eingespannt, der Kopf an drei Punkten horizontal gehalten. Am Kopf wirken 120 kN ständig und 40 kN veränderlich mit Anteilen ¼, ½ und ¼. Zusätzlich wirkt im selben Q-Fall 1 kN/m² normal zur Nettofläche. Die synthetische Probe lässt Eigengewicht weg und setzt ν = 0 an. C30/37, 240 mm, beidseitig horizontal Ø12 und vertikal Ø14 im Abstand 150 mm bei 35 mm Deckung. Die Länderfälle übernehmen die Prüfannahmen aus dem [Wandmodul](Betonwand.md). Insbesondere sind die österreichischen Zahlen synthetisch. Die [Katalogangabe zur ÖNORM](https://www.austrian-standards.at/en/shop/onorm-b-1992-1-1-2018-01-01~p2354397) belegt die Ausgabe, keine Projektwerte.
+
+Ohne Umgebungsvariable läuft der Test in einem eigenen TEMP-Ordner. Mit absolutem Zielverzeichnis in `STRUCT_WAND_ORDNER` entstehen unter DE und AT je Wand.kplan, Tragwerk.json und Bericht.json. Bestehende Dateien sind geschützt. Zum Nachrechnen im Länderordner `kionov-struct.exe Wand.kplan --entwurf Tragwerk.json` öffnen. Der bestätigte Systemstand erlaubt die Neuberechnung. Ergebnisprüfung, D-Bereiche an Öffnungen und Krafteinleitungen sowie Freigaben bleiben offen.

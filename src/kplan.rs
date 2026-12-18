@@ -384,3 +384,6 @@ mod stuetzen_test;
 #[cfg(test)]
 #[path = "traeger_test.rs"]
 mod traeger_test;
+#[cfg(test)]
+#[path = "wand_test.rs"]
+mod wand_test;

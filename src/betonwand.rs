@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::f64::consts::PI;
 mod nachweis;
-mod netz;
+pub(crate) mod netz;
 mod sicht;
 #[cfg(test)]
 mod test;

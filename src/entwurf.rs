@@ -17,6 +17,8 @@ pub struct Stand {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub stuetzen: crate::druckglied::Liste,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub ruecklaeufe: crate::druckglied::Belege,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub stahlbau: crate::stahlbau::Liste,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub holzbau: crate::holzbau::Liste,
@@ -26,6 +28,8 @@ pub struct Stand {
     pub knicklast: Option<crate::knicklast::Eingabe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gruendung: Option<crate::gruendung::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baugrund: Option<crate::baugrund::Eingabe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aluminium: Option<crate::aluminium::Eingabe>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -50,6 +54,8 @@ pub struct Stand {
     pub blech: Option<crate::blech::Eingabe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holzdetails: Option<crate::holzdetails::Eingabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holzdecke: Option<crate::holzdecke::Eingabe>,
     #[serde(default)]
     pub system: crate::system::System,
     #[serde(default)]
@@ -88,6 +94,7 @@ pub fn lokal(path: &Path) -> Option<Plan> {
 }
 fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
     if s.stuetzen.len()
+        + s.ruecklaeufe.len()
         + s.stahlbau.len()
         + s.holzbau.len()
         + s.stahlbrand.len()

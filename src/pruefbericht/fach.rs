@@ -24,6 +24,7 @@ const BEREICHE: &[(&str, &str, &str)] = &[
     ("timberFireDesign", "EC5 · Holz im Brandfall", "members"),
     ("timberDesign", "EC5 · Holzbau", "members"),
     ("timberConnections", "EC5 · Holzanschlüsse", "joints"),
+    ("timberFloorDesign", "EC5 · Holzdecken", "floors"),
     (
         "timberDetails",
         "EC5 · Ausklinkungen, Durchbrüche und Querzug",
@@ -31,6 +32,7 @@ const BEREICHE: &[(&str, &str, &str)] = &[
     ),
     ("masonryDesign", "EC6 · Mauerwerk", "walls"),
     ("foundationDesign", "EC7 · Gründung", "foundations"),
+    ("groundDesign", "EC7 · Setzungen und Grundwasser", ""),
     ("seismicDesign", "EC8 · Erdbeben", ""),
     ("aluminiumDesign", "EC9 · Aluminium", "members"),
 ];

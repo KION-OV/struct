@@ -49,6 +49,7 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
                 "EC7 Einzelfundament Sohle Baugrund Grundbruch 1997",
                 s.gruendung.is_some(),
             ),
+            (24,"Setzungen und Grundwasser","EC7 Baugrund Schichten Setzung Differenzverdrehung UPL HYD Auftrieb Grundbruch 1997",s.baugrund.is_some()),
         ],
     );
     gruppe(
@@ -118,6 +119,12 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
                 "Stahlanschlüsse",
                 "EC3 Schweißnaht Schraube 1993",
                 !s.stahlanschluss.is_empty(),
+            ),
+            (
+                23,
+                "Holzdecken",
+                "EC5 Schwingungen Frequenz Holzbalkendecke Durchbiegung 1995",
+                s.holzdecke.is_some(),
             ),
             (
                 20,

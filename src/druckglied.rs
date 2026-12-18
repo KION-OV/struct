@@ -10,6 +10,10 @@ use eframe::egui::{self, DragValue, Ui};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod korbwechsel;
+mod schief;
+pub(crate) use korbwechsel::{rueckgabe, Belege};
+
 pub type Liste = BTreeMap<String, Eingabe>;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -47,6 +51,13 @@ struct Korb {
     s: f64,
     s_ende: f64,
     abstand_min: f64,
+    // Nach den bisherigen Feldern belassen. Alte Bestätigungen bleiben bei 0 gültig.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "korbwechsel::einrueckung"
+    )]
+    innen: Option<f64>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -148,6 +159,8 @@ struct Zeile {
     massgebend: Ort,
     obere_grenze: f64,
     status: String,
+    #[serde(skip_serializing)]
+    schief: Option<schief::Pruefung>,
 }
 #[derive(Clone, Debug, Default, Serialize)]
 struct Ort {
@@ -247,12 +260,13 @@ impl Eingabe {
             || !legal(k.s, 1., 1000.)
             || !legal(k.s_ende, 1., 1000.)
             || !legal(k.abstand_min, 1., 300.)
+            || k.innen.is_some_and(|x| !(x > 0. && x <= 300.))
         {
             return Err(
                 "Stabzahl, Durchmesser, Deckung, Abstände und Projektvorgaben prüfen.".into(),
             );
         }
-        let rand = k.c + k.buegel + k.d / 2.;
+        let rand = k.rand();
         let dy = (b - 2. * rand) / (k.ny - 1) as f64;
         let dz = (h - 2. * rand) / (k.nz - 1) as f64;
         let licht = dy.min(dz) - k.d;
@@ -468,6 +482,7 @@ impl Eingabe {
             massgebend: Ort::default(),
             obere_grenze: 0.,
             status: String::new(),
+            schief: None,
         })
     }
 }
@@ -558,6 +573,21 @@ impl Zeile {
         self.intervall(origin, [y, z], x, bis, tiefe - 1, budget);
     }
 }
+fn momentenboegen(a: &stabschnitt::Probe, b: &stabschnitt::Probe) -> [Bogen; 2] {
+    let dx = b.x_m - a.x_m;
+    [
+        Bogen {
+            a: a.values[4],
+            b: a.values[2],
+            c: (b.values[2] - a.values[2]) / (2. * dx),
+        },
+        Bogen {
+            a: a.values[5],
+            b: -a.values[1],
+            c: (a.values[1] - b.values[1]) / (2. * dx),
+        },
+    ]
+}
 fn automatische_zeile(v: &Eingabe, g: &Geometrie, f: &stabschnitt::Fall) -> R<Zeile> {
     let p = f.samples.first().ok_or("Keine Schnittstationen")?;
     let n = -p.values[0];
@@ -586,19 +616,10 @@ fn automatische_zeile(v: &Eingabe, g: &Geometrie, f: &stabschnitt::Fall) -> R<Ze
         if dx <= 0. {
             return Err("Stationsfolge ungültig.".into());
         }
-        let y = Bogen {
-            a: a.values[4],
-            b: a.values[2],
-            c: (b.values[2] - a.values[2]) / (2. * dx),
-        };
-        let z = Bogen {
-            a: a.values[5],
-            b: -a.values[1],
-            c: (a.values[1] - b.values[1]) / (2. * dx),
-        };
-        zeile.intervall(a.x_m, [y, z], 0., dx, 14, &mut budget);
+        zeile.intervall(a.x_m, momentenboegen(a, b), 0., dx, 14, &mut budget);
     }
     zeile.schliessen(g);
+    zeile.schief = Some(schief::pruefen(g, &zeile, Some(f)));
     Ok(zeile)
 }
 
@@ -610,10 +631,21 @@ fn rechnen(
     fem: Option<(&Netz, &Lauf)>,
 ) -> R<Nachweis> {
     let key = v.schluessel(run, &t.id);
-    let g = v.geometrie(t)?;
     if v.bestaetigt != key {
         return Err("Stützenannahmen für diesen Systemstand bestätigen.".into());
     }
+    berechnen(v, t, system, fem, key)
+}
+
+// Für die ausdrücklich unbestätigte Vorschau gilt dieselbe Fachrechnung.
+fn berechnen(
+    v: &Eingabe,
+    t: &Körper,
+    system: &System,
+    fem: Option<(&Netz, &Lauf)>,
+    key: String,
+) -> R<Nachweis> {
+    let g = v.geometrie(t)?;
     let mut offen = g.hinweise.clone();
     if let Some(b) = &system.norm {
         if b.generation != 1 || b.country != v.land || b.region.trim() != v.region.trim() {
@@ -643,6 +675,7 @@ fn rechnen(
                 Ok(mut z) => {
                     z.merke(z.ort(None, "manuell", f.my, f.mz));
                     z.schliessen(&g);
+                    z.schief = Some(schief::pruefen(&g, &z, None));
                     faelle.push(z)
                 }
                 Err(e) => offen.push(format!("{} · {e}", f.name)),
@@ -698,7 +731,7 @@ pub fn ausgabe(liste: &Liste, s: &System, run: &str, m: &Netz, l: &Lauf) -> serd
                 .ok_or_else(|| "Stab fehlt".to_string())
                 .and_then(|t| rechnen(v, t, run, s, Some((m, l))));
             match r {
-                Ok(result) => json!({"memberId":id,"input":v,"result":result}),
+                Ok(result) => json!({"memberId":id,"input":v,"result":result,"biaxialSection":schief::vergleich(&result)}),
                 Err(err) => json!({"memberId":id,"input":v,"blocked":err}),
             }
         })
@@ -800,10 +833,14 @@ fn eingaben(ui: &mut Ui, v: &mut Eingabe) {
         zahl(ui, "Ø längs", &mut k.d, 1.);
         zahl(ui, "Ø Bügel", &mut k.buegel, 1.);
         zahl(ui, "Deckung außen", &mut k.c, 1.);
+        let mut innen = k.innen.unwrap_or_default();
+        zahl(ui, "Einrückung innen", &mut innen, 0.1);
+        k.innen = (innen != 0.).then_some(innen);
         zahl(ui, "Licht min.", &mut k.abstand_min, 1.);
         zahl(ui, "Bügelabstand Feld", &mut k.s, 1.);
         zahl(ui, "Endbereich", &mut k.s_ende, 1.);
     });
+    ui.small("Die Einrückung verschiebt die Achsen der Längsstäbe auf allen Seiten nach innen, etwa für den Bügelbogen. Die Bügellage und die nominelle Betondeckung bleiben unverändert.");
     ui.separator();
     ui.strong("Nennkrümmung um beide Hauptachsen");
     ui.label("l₀/400 und Zusatzmomente aus Nennkrümmung werden angesetzt. Nur Momente erster Ordnung ohne eingerechnete Imperfektion verwenden.");
@@ -1014,6 +1051,7 @@ fn ergebnis(ui: &mut Ui, v: &Eingabe, n: &Nachweis) {
                 "η = (|My,Ed|/My,Rd)ᵃ + (|Mz,Ed|/Mz,Rd)ᵃ · obere Schranke {:.6}",
                 f.obere_grenze
             ));
+            ui.push_id(("schief", i), |ui| schief::anzeigen(ui, g, v, f));
         });
     }
 }
@@ -1021,12 +1059,14 @@ fn ergebnis(ui: &mut Ui, v: &Eingabe, n: &Nachweis) {
 pub struct Sicht {
     auswahl: String,
     cache: Option<(String, R<Nachweis>)>,
+    wechsel: korbwechsel::Dialog,
 }
 impl Sicht {
     pub fn zeigen(
         &mut self,
         ui: &mut Ui,
         s: &System,
+        plan: (&crate::plan::Plan, Option<&str>, &mut Belege),
         liste: &mut Liste,
         wahl: &mut Option<String>,
         run: &str,
@@ -1117,10 +1157,26 @@ impl Sicht {
         }
         if ui.button("Stützennachweis entfernen").clicked() {
             liste.remove(&id);
+            plan.2.remove(&id);
             self.cache = None;
             return;
         }
         let v = liste.get_mut(&id).unwrap();
+        if self.wechsel.anzeigen(
+            ui,
+            v,
+            plan.2,
+            korbwechsel::Kontext {
+                p: plan.0,
+                modell: plan.1,
+                t,
+                s,
+                run,
+                fem,
+            },
+        ) {
+            self.cache = None;
+        }
         ui.push_id(&id, |ui| eingaben(ui, v));
         let key = v.schluessel(run, &id);
         if v.bestaetigt != key {
@@ -1205,6 +1261,7 @@ pub(crate) mod tests {
                 s: 180.,
                 s_ende: 120.,
                 abstand_min: 25.,
+                innen: None,
             },
             grenzen: Grenzen::de(),
             ..Default::default()

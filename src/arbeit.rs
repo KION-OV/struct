@@ -26,12 +26,14 @@ pub struct Platz {
     stahlbau: crate::stahlbau::Sicht,
     holzbau: crate::holzbau::Sicht,
     holzdetails: crate::holzdetails::Sicht,
+    holzdecke: crate::holzdecke::Sicht,
     betonwand: crate::betonwand::Sicht,
     stabwerk: crate::stabwerk::Sicht,
     blech: crate::blech::Sicht,
     erdbeben: crate::erdbeben::Sicht,
     knicklast: crate::knicklast::Sicht,
     gruendung: crate::gruendung::Sicht,
+    baugrund: crate::baugrund::Sicht,
     aluminium: crate::aluminium::Sicht,
     stahlanschluss: crate::stahlanschluss::Sicht,
     holzbrand: crate::holzbrand::Sicht,
@@ -1434,7 +1436,12 @@ Fachlich prüfen. Keine Freigabe.",
             macro_rules! fachstand {
                 () => {
                     crate::system::hash(&(
-                        (&stand.erdbeben, &stand.gruendung, &stand.knicklast),
+                        (
+                            &stand.erdbeben,
+                            &stand.gruendung,
+                            &stand.knicklast,
+                            &stand.baugrund,
+                        ),
                         (
                             &stand.stuetzen,
                             &stand.betonbrand,
@@ -1455,6 +1462,7 @@ Fachlich prüfen. Keine Freigabe.",
                             &stand.holzbrand,
                             &stand.holzanschluss,
                             &stand.holzdetails,
+                            &stand.holzdecke,
                         ),
                     ))
                 };
@@ -1482,9 +1490,23 @@ Fachlich prüfen. Keine Freigabe.",
                 ui.colored_label(ui.visuals().error_fg_color,format!("{id} · Aluminium und EC3 wurden gleichzeitig zugeordnet. Zuordnung im entsprechenden Bereich entfernen."));
             }
             match self.seite {
-                5 => self
-                    .stuetzen
-                    .zeigen(ui, s, &mut stand.stuetzen, wahl, &key, fem),
+                5 => self.stuetzen.zeigen(
+                    ui,
+                    s,
+                    (
+                        p,
+                        stand
+                            .auftrag
+                            .as_ref()
+                            .and_then(|a| a["modelId"].as_str())
+                            .or(p.modell.as_deref()),
+                        &mut stand.ruecklaeufe,
+                    ),
+                    &mut stand.stuetzen,
+                    wahl,
+                    &key,
+                    fem,
+                ),
                 6 => self.stahlbau.zeigen(
                     ui,
                     s,
@@ -1560,6 +1582,17 @@ Fachlich prüfen. Keine Freigabe.",
                 22 => self
                     .blech
                     .zeigen(ui, s, &mut stand.blech, &stand.stahlbau, &key, fem),
+                23 => self
+                    .holzdecke
+                    .zeigen(ui, s, &mut stand.holzdecke, &stand.holzbau, &key, fem),
+                24 => self.baugrund.zeigen(
+                    ui,
+                    s,
+                    &mut stand.baugrund,
+                    &key,
+                    fem,
+                    stand.gruendung.as_ref(),
+                ),
                 _ => unreachable!(),
             }
             if alt != fachstand!() {
@@ -2140,12 +2173,20 @@ fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
     if let Some(v) = &stand.holzdetails {
         data["timberDetails"] = crate::holzdetails::ausgabe(v, holzbau, s, &run, &e.m, &e.l);
     }
+    if let Some(v) = &stand.holzdecke {
+        data["timberFloorDesign"] = crate::holzdecke::ausgabe(v, holzbau, s, &run, &e.m, &e.l);
+    }
     if let Some(v) = &stand.gruendung {
         data["foundationDesign"] = crate::gruendung::ausgabe(v, s, &run, &e.m, &e.l);
+    }
+    if let Some(v) = &stand.baugrund {
+        data["groundDesign"] =
+            crate::baugrund::ausgabe(v, s, &run, &e.m, &e.l, stand.gruendung.as_ref());
     }
     if !stuetzen.is_empty() {
         data["columnDesign"] = crate::druckglied::ausgabe(stuetzen, s, &run, &e.m, &e.l);
         crate::planpunkt::ergaenzen(&mut data["columnDesign"], p, &s.teile, &run)?;
+        crate::druckglied::rueckgabe(&mut data["columnDesign"], &stand.ruecklaeufe);
     }
     if stand.gruendung.is_some()
         || !stuetzen.is_empty()
