@@ -3,6 +3,9 @@
 //! erhalten keine künstliche Steifigkeit.
 use super::{abzug, element::Matrix, Punkt};
 use crate::polygon::dot;
+mod innen;
+mod verlauf;
+pub(crate) use verlauf::Verlauf;
 type B = [[f64; 18]; 8];
 struct Element {
     basis: [Punkt; 3],
@@ -83,8 +86,12 @@ pub fn matrix(
     d: f64,
     mat: [f64; 2],
     orthotrop: Option<&[[f64; 8]; 8]>,
+    innenrotation: bool,
 ) -> Matrix {
     let element = Element::neu(p, basis, d, mat);
+    if innenrotation {
+        return innen::matrix(&element);
+    }
     let mut k = vec![vec![0.; 18]; 18];
     for i in 0..3 {
         let mut n = [0.5; 3];
@@ -108,14 +115,17 @@ pub fn mitte(
     mat: [f64; 2],
     u: [f64; 18],
     orthotrop: Option<&[[f64; 8]; 8]>,
+    innenrotation: bool,
 ) -> [f64; 8] {
     let element = Element::neu(p, basis, d, mat);
-    element.material(
-        element
-            .b([1. / 3.; 3])
-            .map(|row| row.iter().zip(u).map(|(x, y)| x * y).sum()),
-        orthotrop,
-    )
+    let v = element
+        .b([1. / 3.; 3])
+        .map(|row| row.iter().zip(u).map(|(x, y)| x * y).sum());
+    if innenrotation {
+        innen::mitte(&element, v)
+    } else {
+        element.material(v, orthotrop)
+    }
 }
 /// Die Schubverzerrung ist affin. Alle Extremwerte im Dreieck liegen an seinen Ecken.
 pub(crate) fn eckwerte(

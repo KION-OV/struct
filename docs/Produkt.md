@@ -1,6 +1,6 @@
 # KIONOV.struct · Tragwerksplanung und FEM
 
-[Start](../README.md) · [PLAN und Astra](Anbindung.md) · [Ansichten](Design.md) · [Übergabe](../beispiele/uebergabe.json) · [Arbeitspakete](Arbeitspakete.md) · [Vertiefung](Vertiefung.md)
+[Start](../README.md) · [PLAN und KI-Agent](Anbindung.md) · [Ansichten](Design.md) · [Übergabe](../beispiele/uebergabe.json) · [Arbeitspakete](Arbeitspakete.md) · [Vertiefung](Vertiefung.md)
 
 Interner Entwicklungsentwurf · 17.12.2026 · Die Bilder zeigen beabsichtigte Arbeitsschritte mit Beispieldaten.
 
@@ -8,9 +8,9 @@ Interner Entwicklungsentwurf · 17.12.2026 · Die Bilder zeigen beabsichtigte Ar
 
 ## Ziel und Nutzer
 
-Ein Befehl für das vollständige Gebäude aus KIONOV.plan. Astra schlägt ein räumliches statisches System vor. Nach fachlicher Prüfung werden alle tragenden Teile in einem gekoppelten Finite-Elemente-Modell gelöst. Ein Klick auf eine Stütze, Platte oder einen Unterzug filtert das globale Ergebnis, ohne eine Ersatzrechnung am freigeschnittenen Teil auszulösen.
+Ein Befehl für das vollständige Gebäude aus KIONOV.plan. Der KI-Agent schlägt ein räumliches statisches System vor. Nach fachlicher Prüfung werden alle tragenden Teile in einem gekoppelten Finite-Elemente-Modell gelöst. Ein Klick auf eine Stütze, Platte oder einen Unterzug filtert das globale Ergebnis, ohne eine Ersatzrechnung am freigeschnittenen Teil auszulösen.
 
-Die Tragwerksplanung prüft den von Astra vorgeschlagenen Lastabtrag und die mechanischen Annahmen. Die Prüfrolle verfolgt Eingaben, Netz, Lastfall und Ergebnisse. Andere Fachplanende erhalten nur die freigegebenen Referenzen.
+Die Tragwerksplanung prüft den vom KI-Agenten vorgeschlagenen Lastabtrag und die mechanischen Annahmen. Die Prüfrolle verfolgt Eingaben, Netz, Lastfall und Ergebnisse. Andere Fachplanende erhalten nur die freigegebenen Referenzen.
 
 ## Entwurfsansicht
 
@@ -28,7 +28,7 @@ Komplettes Bauwerk mit Geschossen, Achsen, Stützen, Trägern, Wänden, Decken, 
 
 ### Fachdaten ergänzen
 
-Astra schlägt das statische System vor. STRUCT führt Idealisierung, Lagerung, Gelenke, Lastannahmen, FE-Netz, Solverlauf und Rechenergebnisse. Die verantwortliche Fachperson prüft das Modell.
+Der KI-Agent schlägt das statische System vor. STRUCT führt Idealisierung, Lagerung, Gelenke, Lastannahmen, FE-Netz, Solverlauf und Rechenergebnisse. Die verantwortliche Fachperson prüft das Modell.
 
 ### Neue PLAN-Revision prüfen
 
@@ -40,21 +40,25 @@ Geprüfte Ergebnisreferenzen, erforderliche Querschnittsänderungen als Vorschla
 
 Der Einstieg bindet wholeBuilding an die PLAN-Revision. Die aktive Auswahl (UZ-04) ist der Startpunkt der Ansicht. Den inhaltlichen Umfang legt der Fachauftrag fest. Der Quelldatensatz bleibt unverändert. Eine bestätigte Rückgabe erzeugt eine eigene PLAN-Operation.
 
-## Gemeinsame Arbeit mit Astra
+## Fachliche Gliederung
+
+Die Bewehrungsplanung und die Holzwerkplanung einschließlich Abbund gehören zu KIONOV.struct. Stahlbau und Geotechnik sind Fachbereiche im selben Projekt. Die [gemeinsame Arbeitsfläche](Module.md) verbindet Eingabe, Modell, Ergebnis, Ausführung und Dokumentation. Bestehende Austauschformate bleiben für frühere Projekte lesbar.
+
+## Gemeinsame Arbeit mit dem KI-Agenten
 
 > Berechne das ganze Tragwerk und zeige mir, wo sich das Gebäude am stärksten verformt.
 
-Astra liest alle Geschosse, erkennt mögliche Lastpfade und schlägt Achsen, Mittelflächen, Scheibenwirkung, Lager und Gelenke vor. Er trennt aus PLAN übernommene Daten von Hypothesen und führt eine Liste nicht zugeordneter Tragteile. Bei unklarer Tragfunktion zeigt er alternative Systeme. Nach Bestätigung startet er Vernetzung und Gesamtlauf mit dem Fachkern, vergleicht Netzstufen und setzt Prüfmarken direkt am Modell.
+Der KI-Agent liest alle Geschosse, erkennt mögliche Lastpfade und schlägt Achsen, Mittelflächen, Scheibenwirkung, Lager und Gelenke vor. Er trennt aus PLAN übernommene Daten von Hypothesen und führt eine Liste nicht zugeordneter Tragteile. Bei unklarer Tragfunktion zeigt er alternative Systeme. Nach Bestätigung startet er Vernetzung und Gesamtlauf mit dem Fachkern, vergleicht Netzstufen und setzt Prüfmarken direkt am Modell.
 
 ### Korrektur im laufenden Auftrag
 
-Die Ingenieurin sperrt einen Anschluss als Gelenk und ändert eine Wand in PLAN. Astra erhält die Sperre, zeigt den Widerspruch am Anschluss und ermittelt alle Abhängigkeiten. Bei erneuter Freigabe wird das Gesamtsystem neu gelöst. Eine gezielte Rücknahme der Wandidealisierung erhält unabhängige Lasten und Anmerkungen.
+Die Ingenieurin sperrt einen Anschluss als Gelenk und ändert eine Wand in PLAN. Der KI-Agent erhält die Sperre, zeigt den Widerspruch am Anschluss und ermittelt alle Abhängigkeiten. Bei erneuter Freigabe wird das Gesamtsystem neu gelöst. Eine gezielte Rücknahme der Wandidealisierung erhält unabhängige Lasten und Anmerkungen.
 
 ### Arbeitsstände und Entscheidungsrechte
 
 PLAN-Schnappschuss → Systemvorschlag → Annahmen geklärt → fachlich bestätigter Rechenstand → Netz und Lasten geprüft → global gelöst → Ergebnisprüfung → freigegebene Ausgabe. Singularität, unvollständiges System oder ungeklärte Lastübertragung blockieren die fachliche Weitergabe. Ein alter Lauf bleibt reproduzierbar.
 
-Auswahl und Vorschau funktionieren auch per Tastatur und ohne Sprachdienst. Astra meldet den Abschluss erst nach Rückgabe des Fachwerkzeugs. Abbruch, Konflikt, Fehler und gesperrte Ausgabe sind getrennte Zustände. Für Rechte, Freigaben, Rücknahme und Modellwechsel gilt der [gemeinsame Vertrag](Anbindung.md).
+Auswahl und Vorschau funktionieren auch per Tastatur und ohne Sprachdienst. Der KI-Agent meldet den Abschluss erst nach Rückgabe des Fachwerkzeugs. Abbruch, Konflikt, Fehler und gesperrte Ausgabe sind getrennte Zustände. Für Rechte, Freigaben, Rücknahme und Modellwechsel gilt der [gemeinsame Vertrag](Anbindung.md).
 
 ## Fachobjekte und Schnittstellen
 
@@ -69,7 +73,7 @@ Auswahl und Vorschau funktionieren auch per Tastatur und ohne Sprachdienst. Astr
 | Run | snapshot, systemHash, meshHash, actionsHash, solverVersion, status, residuals, units |
 | ResultRef | runId, objectId, elementIds, station, quantity, component, axes, sign, units |
 
-deriveSystem(planSnapshot) → mappings, choices, omissions. validateSystem → meshWholeBuilding → solveGlobal(cases, combinations) → checkEquilibrium → compareMeshes. inspectMember(runId, planObjectId) liest ausschließlich die Ergebnisse des benannten Gesamtlaufs. PLAN erhält Änderungsentwürfe. REBAR und TIMBER lesen die PLAN-Geometrie und separat freigegebene fachliche Referenzen.
+deriveSystem(planSnapshot) → mappings, choices, omissions. validateSystem → meshWholeBuilding → solveGlobal(cases, combinations) → checkEquilibrium → compareMeshes. inspectMember(runId, planObjectId) liest ausschließlich die Ergebnisse des benannten Gesamtlaufs. PLAN erhält Änderungsentwürfe. Die Bereiche Bewehrung und Holzwerkplanung nutzen dieselben Quellstände wie das Tragwerk. Der Rechenstand und die Ausführungsprüfung behalten getrennte Bestätigungen.
 
 ## Umsetzungsreihenfolge und Abnahme
 
@@ -81,7 +85,7 @@ Alle Gebäudeteile einschließlich Untergeschossen, Tragwänden, Decken, Dach un
 
 Kein Objekt verschwindet. Ein nicht behandelter tragender Körper verhindert die Bezeichnung „Gesamtmodell“. Ein Geschossfilter ändert nur die Anzeige, niemals die Rechenmenge.
 
-### STRUCT-02 · Astra schlägt das statische System vor
+### STRUCT-02 · Der KI-Agent schlägt das statische System vor
 
 Stabachsen, Mittelflächen, Knoten, Lager, biegesteife oder gelenkige Anschlüsse, Versätze und Deckenwirkung aus dem Modell vorschlagen. Quelle und Begründung je Annahme mit alternativer Interpretation zeigen.
 

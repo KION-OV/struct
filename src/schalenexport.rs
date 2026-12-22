@@ -10,6 +10,8 @@ use crate::{
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+pub(crate) const FELDGRENZE:&str="Schale mit inneren Drehungen. Ein Bemessungsansatz mit konstantem Dreiecksmoment würde örtliche Biegung übersehen. Feldverlauf und Schnittstreifen auswerten. Kein automatischer Querschnittsnachweis mit Schwerpunktwerten.";
+
 pub fn schreiben(
     s: &System,
     p: &Plan,
@@ -21,7 +23,10 @@ pub fn schreiben(
     if m.schalen.is_empty() {
         return Ok(());
     }
-    let modell = s.modell(p, auftrag)?;
+    let modell = s.modell(p, auftrag)?.or_else(|| {
+        (p.lokal() && out["sourceModel"]["origin"] == "struct-local")
+            .then_some(p.bezug.projekt_id.as_str())
+    });
     let snap = modell.map(|v| {
         crate::planauftrag::snapshot(&p.bezug.projekt_id, v, &p.bezug.revision, &p.bezug.digest)
     });
@@ -66,6 +71,9 @@ pub fn schreiben(
             zeile["blocked"] =
                 json!("Brettsperrholz mit Schichtsteifigkeit. Keine Stahlbetonfläche.");
         }
+        if m.innenrotation {
+            zeile["blocked"] = json!(FELDGRENZE);
+        }
         teile.push(zeile);
     }
     if !gruppen.is_empty() {
@@ -79,5 +87,14 @@ pub fn schreiben(
        "convention":"tension-positive;positive-moment-tension-at-plus-z",
        "members":teile
     });
+    if m.innenrotation {
+        out["surfaceMembers"]["formulation"] = json!({
+            "type":"flat-isotropic-rotation-bubble/1",
+            "delta":0.0001,"interiorRotations":2,"condensed":true,
+            "bendingField":"quadratic","shearField":"affine",
+            "centroidIsAreaMean":true,"centroidIsExtremum":false,
+            "designApproved":false
+        });
+    }
     Ok(())
 }

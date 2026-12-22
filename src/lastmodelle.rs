@@ -9,6 +9,7 @@ use crate::{
 use eframe::egui::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+pub(crate) mod wetter;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Modell {
@@ -599,6 +600,27 @@ fn integriere(g: &Geometrie, p: [Punkt; 3], z: &Zone, q: [f64; 2]) -> (f64, Punk
     }
     (area, f)
 }
+/// Auswertung derselben freigezeichneten Zonen auf einem Teil des
+/// Empfängers. Der Bezug der Zone bleibt die ungeschnittene Originalschale.
+pub(crate) struct Zonenfeld(Geometrie, Ergebnis);
+impl Zonenfeld {
+    pub(crate) fn neu(l: &Last, t: &Körper) -> R<Option<Self>> {
+        let Some(a) = l.modell.as_ref().filter(|v| !v.zonen.is_empty()) else {
+            return Ok(None);
+        };
+        Ok(Some(Self(Geometrie::neu(t)?, a.berechnen(t)?)))
+    }
+    pub(crate) fn auf(&self, tri: [Punkt; 3], flaeche: f64) -> Punkt {
+        let mut f = [flaeche * self.1.grundwert / 3.; 3];
+        for (z, w) in self.1.grenzen.iter().zip(&self.1.zonen) {
+            let (_, d) = integriere(&self.0, tri, z, w.map(|v| v - self.1.grundwert));
+            for i in 0..3 {
+                f[i] += d[i];
+            }
+        }
+        f
+    }
+}
 pub fn verteilt(
     l: &Last,
     t: &Körper,
@@ -641,7 +663,7 @@ pub fn verteilt(
     Ok(Some(lasten))
 }
 
-fn erwartung(l: &Last, t: &Körper, p: &Plan) -> R<(String, Ergebnis)> {
+pub(crate) fn erwartung(l: &Last, t: &Körper, p: &Plan) -> R<(String, Ergebnis)> {
     let mut a = l.modell.as_deref().ok_or("Lastmodell fehlt")?.clone();
     a.stand.clear();
     if l.fall.trim().is_empty() || l.fall != l.fall.trim() || l.id != t.id {
@@ -731,6 +753,7 @@ pub fn pruefen(s: &System, p: &Plan) -> R<()> {
                         && b.lokal == l.lokal
                         && b.v == l.v
                         && andere.is_none()
+                        && b.linie.is_none()
                         && !b.eigengewicht
                     || b.fall == l.fall
                         && andere.is_some_and(|v| {
@@ -920,6 +943,9 @@ fn schnee(ui: &mut Ui, s: &mut Schnee, de: bool, flaeche: bool) {
     });
 }
 fn wind(ui: &mut Ui, w: &mut Wind, g: Option<&Geometrie>) {
+    windmaske(ui, w, g, false);
+}
+fn windmaske(ui: &mut Ui, w: &mut Wind, g: Option<&Geometrie>, huelle: bool) {
     feld(ui, "Standort und Windzone", &mut w.ort);
     feld(ui, "Anströmrichtung und Laststellung", &mut w.richtung);
     feld(ui, "Geländekategorie und Rauigkeit", &mut w.gelaende);
@@ -951,8 +977,11 @@ fn wind(ui: &mut Ui, w: &mut Wind, g: Option<&Geometrie>) {
         }
     });
     ui.horizontal_wrapped(|ui| {
-        optional(ui, "cpe", &mut w.cpe);
+        optional(ui, if huelle { "cpe Dach" } else { "cpe" }, &mut w.cpe);
         optional(ui, "cpi", &mut w.cpi);
+        if huelle {
+            return;
+        }
         ui.label("Außennormale XYZ");
         if let Some(g) = g.filter(|g| g.rand.is_some()) {
             for (name, k) in [("+n", 1.), ("−n", -1.)] {
@@ -962,7 +991,9 @@ fn wind(ui: &mut Ui, w: &mut Wind, g: Option<&Geometrie>) {
             }
         }
     });
-    vektor(ui, &mut w.aussen);
+    if !huelle {
+        vektor(ui, &mut w.aussen);
+    }
 }
 fn zonen(ui: &mut Ui, a: &mut Modell, g: &Geometrie) {
     ui.label(format!(

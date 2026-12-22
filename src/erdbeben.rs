@@ -12,8 +12,11 @@ use std::{
 };
 #[path = "bebenraum.rs"]
 pub(crate) mod bebenraum;
+pub(crate) mod ersatz;
+mod gewichte;
 pub(crate) mod modal;
 mod sicht;
+pub(crate) mod vergleich;
 pub use sicht::Sicht;
 
 #[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -32,6 +35,8 @@ pub struct Eingabe {
     pub fundstelle: String,
     pub steifigkeit: String,
     pub massen: BTreeMap<String, Quelle>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) phi_je_ebene: BTreeMap<String, Vec<gewichte::Anteil>>,
     pub basis: f64,
     pub ebenen: Vec<Ebene>,
     pub spektrum: Spektrum,
@@ -166,6 +171,9 @@ impl Eingabe {
         hash(&("struct-ec8-1", run, v))
     }
     fn basispruefung(&self, s: &System) -> R<bool> {
+        self.grundlagen(s, true)
+    }
+    fn grundlagen(&self, s: &System, modal: bool) -> R<bool> {
         let de = self.land == "DE";
         if (!de && self.land != "AT")
             || [
@@ -216,8 +224,7 @@ impl Eingabe {
                 "Fundstellen der Parameter und wirksame Steifigkeiten dokumentieren".into(),
             );
         }
-        if !(1..=64).contains(&self.anzahl)
-            || !(0.9..=1.).contains(&self.ziel)
+        if modal && (!(1..=64).contains(&self.anzahl) || !(0.9..=1.).contains(&self.ziel))
             || !pos(self.daempfung)
             || self.daempfung > 0.3
             || !pos(self.nu)
@@ -225,8 +232,7 @@ impl Eingabe {
             || !pos(self.grenze)
             || self.grenze > 0.01
             || !(0.05..=0.25).contains(&self.exz)
-            || !pos(self.lambda)
-            || self.lambda > 1.
+            || modal && (!pos(self.lambda) || self.lambda > 1.)
             || self.qd < 1.
             || !pos(self.qd)
         {
@@ -257,6 +263,9 @@ impl Eingabe {
         Ok(true)
     }
     fn modell(&self, s: &System, m: &Netz, l: &Lauf) -> R<Modell> {
+        self.gewicht(s, m, Some(l))
+    }
+    fn gewicht(&self, s: &System, m: &Netz, l: Option<&Lauf>) -> R<Modell> {
         let n = s
             .norm
             .as_ref()
@@ -264,7 +273,7 @@ impl Eingabe {
         if m.iteration.is_some()
             || !m.kontakt.is_empty()
             || !m.verhalten.is_empty()
-            || l.faelle.len() != m.faelle.len()
+            || l.is_some_and(|l| l.faelle.len() != m.faelle.len())
             || m.punkte.is_empty()
             || m.design.is_empty()
         {
@@ -273,6 +282,7 @@ impl Eingabe {
         if self.massen.keys().ne(n.aktionen.keys()) || self.massen.keys().ne(s.faelle().iter()) {
             return Err("Massenquellen mit Basisfällen abgleichen".into());
         }
+        self.massenwahl(s, n)?;
         if m.lager.iter().any(|&i| {
             (m.punkte[i][2] - self.basis).abs() > 1e-6
                 || !m.fix.get(&i).is_some_and(|x| x[..3].iter().all(|w| *w))
@@ -292,6 +302,13 @@ impl Eingabe {
             let aktiv = q
                 .aktiv
                 .ok_or_else(|| format!("{name} · Mitwirkung offen"))?;
+            if aktiv
+                && s.lasten
+                    .iter()
+                    .any(|v| v.fall == *name && v.raum.as_ref().is_some_and(|q| q.einzelpruefung))
+            {
+                return Err(format!("{name} · lokale Qk-Prüfstellung ist keine zusätzliche Gebäudemasse. Ausschließen und tatsächliche Masse separat belegen."));
+            }
             if !aktiv && a.art == Art::G {
                 return Err(format!("{name} · ständige Gewichte vollständig aufnehmen, nicht gravitative Anteile getrennt prüfen"));
             }
@@ -357,16 +374,16 @@ impl Eingabe {
                 }
             }
             let sum = anteil.iter().sum::<f64>();
-            if !pos(sum) || (sum + l.faelle[j].last[2]).abs() > 1e-6 * (1. + sum) {
+            if !pos(sum) || l.is_some_and(|l| (sum + l.faelle[j].last[2]).abs() > 1e-6 * (1. + sum))
+            {
                 return Err(format!(
                     "{name} · Gewichtsabgleich mit globaler Rechnung fehlgeschlagen"
                 ));
             }
-            for (w, f) in gewicht.iter_mut().zip(anteil) {
-                *w += f * psi * phi;
-            }
+            let anteile = self.beitragen(m, &mut gewicht, &anteil, name, phi, psi)?;
             schwerkraft[j] = psi;
-            quellen.push(json!({"case":name,"weightKN":sum,"psi2":psi,"phi":phi,"massT":sum*psi*phi/G,"reason":q.grund}));
+            quellen.push(json!({"case":name,"weightKN":sum,"psi2":psi,"phi":if self.phi_je_ebene.contains_key(name){None}else{Some(phi)},
+                "gravityKN":sum*psi,"massT":anteile.iter().map(|x|x.mass_t).sum::<f64>(),"levels":anteile,"reason":q.grund}));
         }
         let mut masse = vec![0.; gewicht.len()];
         let mut ruhend = 0.;

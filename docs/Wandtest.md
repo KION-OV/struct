@@ -1,5 +1,5 @@
 
-# PLAN-Wand mit Fenster für STRUCT und REBAR
+# PLAN-Wand mit Fenster im Tragwerk und in der Bewehrungsplanung
 
 Der Test `kplan::wand_test::plan_fenster` erzeugt eine synthetische SQLite-Quelle im PLAN-Leseformat 2 mit Projekt STRUCT-REBAR-WAND, Modell Wand-EG, Revision R1 und eigenem Revisionsprüfwert. WALL BW-01 trägt WINDOW F-01 über die Hostkennung. Die Zeichnungsobjekte enthalten keine vorgegebenen STRUCT-Fachdaten. Der Test umfasst die Leseschicht der Fachmodule. Eine Bearbeitung im PLAN-Autorensystem ist nicht Gegenstand der Prüfung.
 

@@ -16,7 +16,11 @@ Aus [KIONOV.plan](https://github.com/KION-OV/KIONOV.plan/tree/main/Plan-Rust) (u
 | [profil.rs](../src/profil.rs) | Identität und Einstiegstexte von KIONOV.struct |
 | [system.rs](../src/system.rs) | Variable Modelle, Ableitung, Raster, Einwirkungen und Revisionen |
 | [arbeit.rs](../src/arbeit.rs) | Fachdialoge, Ergebnisansicht und Bericht |
-| [astra.rs](../src/astra.rs) | Lokales KI-Werkzeug für prüfbare Änderungen |
+| [agent.rs](../src/agent.rs) und [Agentenverbindung](../module/agent/src/lib.rs) | Kontrollierte Vorschläge und persönliche Anbieterauswahl |
+| [module.rs](../src/module.rs) und [Bedienung](../src/app/module.rs) | Gemeinsamer Fachentwurf, Bezug zum Lauf, Revision, Archiv und Ausgabe |
+| [Bewehrung](../module/bewehrung/src/lib.rs) | Fachlogik und Editor auf Grundlage des bisherigen Bewehrungsprojekts, Ausgangsstand 1ffb344 |
+| [Holzwerk](../module/holzwerk/src/lib.rs) | Baugruppen, Bearbeitung und Werkzeugprüfung des Holzbauprojekts, Ausgangsstand 258148a |
+| [3D-Ansicht](../module/ansicht3d/README.md) und [STRUCT-Adapter](../src/raum/paket.rs) | Wiederverwendbare Anzeigegeometrie, Auswahl und Messungen |
 | [planauftrag.rs](../src/planauftrag.rs) | Gemeinsamer PLAN-Adapter |
 | [fach.rs](../src/fach.rs) | Fachzustand, Eingabeprüfung, lokaler Vorschlag und Arbeitsfläche |
 | [auswertung.rs](../src/auswertung.rs) | Mögliche Tragachsen je Geschoss |

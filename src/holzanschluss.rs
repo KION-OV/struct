@@ -618,3 +618,87 @@ pub fn ausgabe(liste: &Liste, s: &System, run: &str, m: &Netz, l: &Lauf) -> Valu
         "units":{"geometry":"mm","strength":"N/mm²","force":"kN","moment":"kNm","yieldMoment":"Nmm","density":"kg/m³"},
         "axes":"u vom Hirnholzende ins Bauteil, v entlang der positiven Querachse, w = u × v. Last wirkt auf das Hauptholz."})
 }
+
+impl Eingabe {
+    pub(crate) fn stabkennung(&self) -> &str {
+        &self.bauteil
+    }
+
+    pub(crate) fn detail3d(&self, t: &Körper) -> R<crate::raum::metall::Bauteile> {
+        use crate::raum::metall::{Bauteile, Platte, Rahmen};
+        let ende = self.ende == Ende::B;
+        let r = Rahmen::stab(t, ende)?;
+        let b = gruppe::Bild::aus(self, t)?;
+        let u = if ende { r.u.map(|v| -v) } else { r.u };
+        let v = if self.ebene == Ebene::XY { r.v } else { r.n };
+        let ort = Rahmen {
+            o: r.o,
+            u,
+            v,
+            n: crate::system::kreuz(u, v),
+        }
+        .ab([-b.achse_mm[0], -b.achse_mm[1], 0.]);
+        let mut bild = Bauteile::default();
+        if self.stift.d <= 0. || self.aufbau == Aufbau::Offen {
+            return Err("Verbindungsmittel und Aufbau wählen".into());
+        }
+        let h = b.breite_mm * 0.5;
+        let d = if self.aufbau == Aufbau::BlechInnen {
+            0.
+        } else {
+            self.lasche.t_mm
+        };
+        let a = if self.aufbau.fugen() == 2 { -h - d } else { -h };
+        if self.aufbau.fugen() == 1 {
+            bild.hinweise.push("Einseitige Lasche in Richtung +w dargestellt. Einbaurichtung in der Werkplanung festlegen.".into())
+        }
+        for (i, &[x, y]) in b.haupt.punkte_mm.iter().enumerate() {
+            bild.stifte.push((
+                format!(
+                    "{} {} · {} · Achse im Anschluss",
+                    self.stift.art.text(),
+                    i + 1,
+                    self.aufbau.text()
+                ),
+                ort.ort([x, y, a]),
+                ort.ort([x, y, h + d]),
+                self.stift.d,
+            ));
+        }
+        if let Some(q) = b.lasche {
+            // Inverse der Projektion in gruppe::Bild. Die erste gemeinsame Achse
+            // reicht für den Rückschluss auf die Lage der Lasche.
+            let (s, c) = q.grad.to_radians().sin_cos();
+            let [x, y] = b.haupt.punkte_mm[0];
+            let u = std::array::from_fn(|i| c * ort.u[i] + s * ort.v[i]);
+            let v = std::array::from_fn(|i| c * ort.v[i] - s * ort.u[i]);
+            let r = Rahmen {
+                o: ort.ort([x, y, 0.]),
+                u,
+                v,
+                n: ort.n,
+            };
+            for seite in 0..b.fugen {
+                let z = (h + d / 2.) * if seite == 0 { 1. } else { -1. };
+                let [a, b] = q.punkte_mm[0];
+                let rahmen = r.ab([q.l_mm * 0.5 - a, q.h_mm * 0.5 - b, z]);
+                let bohrungen = if self.stift.loch_holz_mm > 0. {
+                    q.punkte_mm
+                        .iter()
+                        .map(|&[u, v]| [u - q.l_mm / 2., v - q.h_mm / 2., self.stift.loch_holz_mm])
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                bild.platten.push(Platte {
+                    name: "Holzlasche".into(),
+                    rahmen,
+                    mass: [q.l_mm, q.h_mm, d],
+                    bohrungen,
+                    farbe: [219, 169, 102],
+                });
+            }
+        }
+        Ok(bild)
+    }
+}

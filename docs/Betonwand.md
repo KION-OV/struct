@@ -36,4 +36,8 @@ Für Österreich wurden die Ausgaben [ÖNORM EN 1992-1-1:2015-02-15](https://www
 
 ## Maschinenübergabe
 
+Für jeden STR-Fall prüft STRUCT zusätzlich den verbleibenden Teil jedes angeschnittenen Dreiecks. Das affine Schubfeld wird an allen Ecken des durch das Abschnittsfenster beschnittenen Polygons ausgewertet. Beide Komponenten stammen vom selben Punkt. Bei den hier konstanten Richtungswiderständen liegt das Maximum der konvexen Summe der beiden absoluten Ausnutzungen an einer Polygonecke. Fehlender Widerstand bei vorhandener Querkraft oder eine Überschreitung hält die Wandbewertung offen.
+
+`fieldShear` enthält Eckpunkte, Schubkräfte, Richtungswiderstände und maßgebende Stelle. `fieldCuts` integriert das affine Feld über die tatsächlich geschnittenen Teilstücke. Die Felder `cuts`, `check` und `eta` der bisherigen Version bleiben für den unabhängigen Mittelpunktvergleich erhalten. Ergänzend die [numerischen Befunde](Bauwerkspruefung.md) am Bauteil prüfen. Der Nahbereich von Öffnungen und Lasteinleitungen benötigt eine eigene Beurteilung.
+
 Das Feld mit Schema kionov.rc-wall/1 enthält Lauf, Revision, Eingabe, Wände und Kombinationen. Indizes beginnen bei null. Die Felder raw und wall enthalten jeweils die acht Komponenten in der Reihenfolge Nh, Nv, Nhv, Mh, Mv, Mhv, Qh, Qv, bei raw entsprechend den ursprünglichen lokalen Schalenachsen. Arrays für die Bewehrung ordnen zuerst die Minus-, dann die Plusseite und innerhalb einer Seite h vor v. failedCaseElement nennt Fallindex des FEM-Laufs und Elementindex. governingCaseRow verweist auf die beiden Arrays im Wandbericht. reviewCurrent kennzeichnet die Bindung an den Lauf. designApproved bleibt immer falsch.

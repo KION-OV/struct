@@ -219,6 +219,13 @@ fn probe(land: &str, region: &str) -> (Plan, Stand) {
     (p, ab)
 }
 #[test]
+fn ersatzkraft_im_gesamtlauf() {
+    for (land, region) in [("DE", "Bayern"), ("AT", "Tirol")] {
+        let (p, a) = probe(land, region);
+        crate::erdbeben::ersatz::probe(&p, a, land);
+    }
+}
+#[test]
 fn vertikal_und_raum() {
     let mut dateien = vec![];
     for (land, region) in [("DE", "Bayern"), ("AT", "Tirol")] {

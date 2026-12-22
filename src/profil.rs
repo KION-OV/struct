@@ -13,6 +13,6 @@ pub const GRENZE: &str =
 pub const ID: &str = "struct";
 pub const NAME: &str = "KIONOV.struct";
 pub const ZUSATZ: &str = ".struct";
-pub const KURZ:&str = "Astra schlägt das statische System für dein PLAN-Modell vor. Du prüfst es und berechnest das gesamte Gebäude mit der Finite-Elemente-Methode.";
+pub const KURZ:&str = "Der KI-Agent schlägt das statische System für dein PLAN-Modell vor. Du prüfst es und berechnest das gesamte Gebäude mit der Finite-Elemente-Methode.";
 pub const DATEN:&str = "KIONOV.plan liefert das gesamte Bauwerk. Zwischen den physischen Bauteilen und dem vorgeschlagenen Rechenmodell bleibt eine Verbindung bestehen. Änderungen am Querschnitt gehen als prüfbare Vorschläge zurück.";
 pub const RUECKGABE:&str = "Geprüfte Ergebnisreferenzen, erforderliche Querschnittsänderungen als Vorschlag und Prüfmarken mit Zuordnung zur PLAN-Geometrie.";

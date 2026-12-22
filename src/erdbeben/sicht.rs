@@ -19,15 +19,15 @@ impl Drop for Sicht {
         }
     }
 }
-fn feld(ui: &mut Ui, name: &str, v: &mut String) {
+pub(super) fn feld(ui: &mut Ui, name: &str, v: &mut String) {
     ui.label(name);
     ui.add(TextEdit::singleline(v).desired_width(ui.available_width()));
 }
-fn zahl(ui: &mut Ui, name: &str, x: &mut f64) {
+pub(super) fn zahl(ui: &mut Ui, name: &str, x: &mut f64) {
     ui.label(name);
     ui.add(DragValue::new(x).speed(0.001).max_decimals(7));
 }
-fn wahl(ui: &mut Ui, name: &str, x: &mut Option<bool>) {
+pub(super) fn wahl(ui: &mut Ui, name: &str, x: &mut Option<bool>) {
     ui.horizontal_wrapped(|ui| {
         ui.label(name);
         ui.selectable_value(x, Some(true), "Ja");
@@ -115,7 +115,7 @@ fn spektrum(ui: &mut Ui, v: &mut Eingabe) {
         }
     }
 }
-fn eingaben(ui: &mut Ui, s: &System, v: &mut Eingabe) {
+pub(super) fn eingaben(ui: &mut Ui, s: &System, v: &mut Eingabe, modal: bool) {
     wahl(ui, "Erdbebenrechnung erforderlich?", &mut v.erforderlich);
     feld(
         ui,
@@ -173,6 +173,7 @@ fn eingaben(ui: &mut Ui, s: &System, v: &mut Eingabe) {
     ui.collapsing("Massen · G und φ × ψ2 × Q",|ui|{
  ui.label("Nur Gewichtsanteile aktivieren. Für den statischen Anteil gilt G + ψ2 Q aus den gewählten Fällen. Wind, Ad und unvereinbare Stellungen ausschließen und begründen.");
  if let Some(n)=&s.norm{
+ v.vorschlaege(ui,s,n);
  if v.massen.keys().ne(n.aktionen.keys())&&ui.button("Massenquellen mit Basisfällen abgleichen").clicked(){
  v.massen.retain(|k,_|n.aktionen.contains_key(k));for k in n.aktionen.keys(){v.massen.entry(k.clone()).or_default();}
  }
@@ -183,12 +184,14 @@ fn eingaben(ui: &mut Ui, s: &System, v: &mut Eingabe) {
  if a.art==Art::Q&&q.aktiv==Some(true){
  ui.horizontal_wrapped(|ui|{
  ui.label(format!("ψ2 = {:?}",a.psi.map(|x|x[2])));
- if let Some(x)=&mut q.phi{zahl(ui,"φ",x)}else if ui.button("φ eingeben").clicked(){q.phi=Some(-1.);}
+ if let Some(x)=&mut q.phi{zahl(ui,if v.phi_je_ebene.contains_key(k){"φ Basis"}else{"φ"},x)}else if ui.button("φ eingeben").clicked(){q.phi=Some(-1.);}
  });
  }
  feld(ui,"Quelle und Begründung",&mut q.grund);
  });
  }
+ v.gewichtsebenen(ui,n);
+ if let Err(m)=v.massenwahl(s,n){ui.colored_label(crate::design::WARNUNG,m);}
  }else{ui.label("Zuerst EN 1990 unter Lasten aktivieren.");}
  });
     ui.collapsing("Geschosse und Massenebenen",|ui|{
@@ -207,13 +210,19 @@ fn eingaben(ui: &mut Ui, s: &System, v: &mut Eingabe) {
     ui.label("Dimensionslose Werte als Dezimalzahlen. Für 5 % den Wert 0,05 eintragen.");
     ui.horizontal_wrapped(|ui| {
         zahl(ui, "Dämpfung ξ", &mut v.daempfung);
-        zahl(ui, "Zielmasse", &mut v.ziel);
-        ui.label("Formen");
-        ui.add(DragValue::new(&mut v.anzahl));
+        if modal {
+            zahl(ui, "Zielmasse", &mut v.ziel);
+            ui.label("Formen");
+            ui.add(DragValue::new(&mut v.anzahl));
+        }
         zahl(ui, "qd", &mut v.qd);
         zahl(ui, "ν", &mut v.nu);
         zahl(ui, "Driftgrenze", &mut v.grenze);
     });
+    if !modal {
+        zahl(ui, "Zufällige Exzentrizität e/L", &mut v.exz);
+        return;
+    }
     ui.label("Statische Torsion · Bezugsform je Richtung nach Prüfung der Beteiligung wählen. Bei 0 zunächst nur Moden anzeigen.");
     ui.horizontal_wrapped(|ui| {
         zahl(ui, "e/L", &mut v.exz);
@@ -297,6 +306,9 @@ fn anzeigen(
     let Some(formen) = r["modes"].as_array() else {
         return;
     };
+    if let Some(q) = r["massSources"].as_array() {
+        super::gewichte::auszug(ui, q);
+    }
     ui.label(format!(
         "Beweglich {:.3} t · basisfest {:.3} t · Abdeckung X {:.3} % / Y {:.3} %",
         nr(&r["movingMassT"]),
@@ -451,7 +463,7 @@ impl Sicht {
             return;
         }
         let v = v.as_mut().unwrap();
-        eingaben(ui, s, v);
+        eingaben(ui, s, v, true);
         let key = v.schluessel(run);
         if self.ergebnis.as_ref().is_some_and(|(k, _)| k != &key) {
             self.ergebnis = None;
@@ -542,5 +554,29 @@ impl Sicht {
         if let Some((_, r)) = &self.ergebnis {
             anzeigen(ui, m, r, &mut self.mode, &mut self.seite, &mut self.element);
         }
+    }
+}
+
+impl Sicht {
+    pub(crate) fn formen(&self, v: &Eingabe, run: &str) -> Option<crate::raum::Satz<'_>> {
+        let (key, daten) = self.ergebnis.as_ref()?;
+        if v.erforderlich != Some(true) || *key != v.schluessel(run) {
+            return None;
+        }
+        crate::raum::Satz::modal(key, daten, self.mode, false)
+    }
+    pub(crate) fn perioden(
+        &self,
+        ui: &mut Ui,
+        s: &System,
+        p: &crate::plan::Plan,
+        v: &Eingabe,
+    ) -> Option<Box<ersatz::Ansatz>> {
+        let (_, d) = self.ergebnis.as_ref()?;
+        let a = ersatz::Ansatz::aus_formen(s, p, v, d).ok()?;
+        ui.label("Die beiden Bezugsformen können als Periodenvorschlag in den Lastmanager übernommen werden. Torsionsformen und höhere Moden sind keine automatischen Grundformen.");
+        ui.button("Mit diesen T₁ einen Lastentwurf anlegen")
+            .clicked()
+            .then(|| Box::new(a))
     }
 }

@@ -165,6 +165,9 @@ impl Eingabe {
         Ok((eta, result))
     }
     fn rechnen(&self, s: &System, m: &Netz, l: &Lauf) -> R<Value> {
+        if m.innenrotation {
+            return Err(crate::schalenexport::FELDGRENZE.into());
+        }
         self.pruefen(s)?;
         let teile = self.teile(s)?;
         let b = teile[1].b;

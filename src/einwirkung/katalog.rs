@@ -1,7 +1,7 @@
 //! Eigenständige Kurzbezeichnungen. Lasten und Fundstellen nur für den bezeichneten Stand.
 use super::*;
 #[derive(Clone, Copy)]
-pub(super) struct Zeile {
+pub(crate) struct Zeile {
     pub code: &'static str,
     pub name: &'static str,
     pub klasse: &'static str,
@@ -17,7 +17,7 @@ const AUSSEN: &str = "Gebäudenutzung für ψ zuordnen. Kein α auf lokale Einze
 const BETRIEB: &str =
     "Nur ruhender Betrieb. Tatsächliche Lager- und Maschinenlasten und Kennzeichnung prüfen.";
 const FAHRT:&str="Bis 30 kN Fahrzeuggewicht. Achse 20 kN als zwei Räder à 10 kN nach Bild 6.2 mit je 200 × 200 mm getrennt untersuchen.";
-pub(super) fn liste(de: bool) -> Vec<Zeile> {
+pub(crate) fn liste(de: bool) -> Vec<Zeile> {
     let mut out = vec![];
     let mut add = |code, name, klasse, q, punkt, quelle, hinweis| {
         out.push(Zeile {

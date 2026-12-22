@@ -276,6 +276,9 @@ impl Nachweis {
                 ))
             } else {
                 let (_, _, id) = m.schalen.get(j).ok_or("Schale fehlt")?;
+                if m.innenrotation {
+                    return Err(crate::schalenexport::FELDGRENZE.into());
+                }
                 if *id != t.id {
                     return Err("Schale gehört zu einem anderen Bauteil".into());
                 }

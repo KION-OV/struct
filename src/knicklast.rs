@@ -105,15 +105,20 @@ struct Schranke {
     hinweis: String,
 }
 #[derive(Serialize)]
-struct Form {
-    faktor: f64,
-    rest: f64,
+pub(crate) struct Form {
+    pub(crate) faktor: f64,
+    pub(crate) rest: f64,
     /// Anteile α φᵀGᵢφ / (φᵀKφ) für Stäbe, Schalen und Versatzarme.
     arbeit: [f64; 3],
     spitze: Spitze,
-    u: Vec<Punkt>,
-    drehung: Vec<Punkt>,
+    pub(crate) u: Vec<Punkt>,
+    pub(crate) drehung: Vec<Punkt>,
     biegung: Vec<[geometrie::Bogen; 2]>,
+}
+impl Form {
+    pub(crate) fn stabweg(&self, m: &Netz, i: usize, t: f64) -> Punkt {
+        geometrie::stabweg(m, self, i, t)
+    }
 }
 #[derive(Serialize)]
 enum Spitze {

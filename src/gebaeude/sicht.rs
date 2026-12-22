@@ -2,6 +2,7 @@ use super::*;
 use eframe::egui::{ComboBox, DragValue, TextEdit, Ui};
 #[derive(Default)]
 pub struct Sicht {
+    serien: serien::Sicht,
     ziel: String,
     ebenen: bool,
     gruppe: bool,
@@ -40,7 +41,7 @@ fn beschreibung(p: &Plan, t: &Bauteil) -> String {
         &t.token[von..]
     )
 }
-fn felder(ui: &mut Ui, t: &Bauteil, a: &mut Ansatz) {
+pub(super) fn felder(ui: &mut Ui, t: &Bauteil, a: &mut Ansatz) {
     let vor = a.art;
     ComboBox::from_id_salt("Aufgabe des Bauteils")
         .selected_text(a.art.name())
@@ -49,6 +50,7 @@ fn felder(ui: &mut Ui, t: &Bauteil, a: &mut Ansatz) {
             for k in [
                 Art::Einzel,
                 Art::Schale,
+                Art::Stab,
                 Art::Fest,
                 Art::Aufbau,
                 Art::Treppe,
@@ -70,7 +72,22 @@ fn felder(ui: &mut Ui, t: &Bauteil, a: &mut Ansatz) {
         ui.small("Dieser Eintrag bleibt in der Einzelbearbeitung. Eine vorherige Zuordnung wird erst nach Vorschau und Übernahme zurückgesetzt.");
         return;
     }
-    if a.art == Art::Schale {
+    if a.art == Art::Stab {
+        let b = a.stab.get_or_insert_with(|| serien::stab(t));
+        ui.label(format!(
+            "Rechteck · PLAN-Breite {:.3} m · Höhe lokal z",
+            t.dicke
+        ));
+        ui.add(DragValue::new(&mut b.hoehe_m).speed(0.005).suffix(" m"));
+        crate::arbeit::punkt(ui, "Achsversatz [m]", &mut b.versatz);
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Biegegelenk");
+            ui.checkbox(&mut b.gelenke[0], "A");
+            ui.checkbox(&mut b.gelenke[1], "B");
+        });
+        ui.small("Achsversatz verschiebt die Geometrie. Falls nötig starre Versatzarme zum Nachbarn eintragen.");
+    }
+    if matches!(a.art, Art::Schale | Art::Stab) {
         ui.horizontal_wrapped(|ui| {
             ui.label("Material");
             ui.add(
@@ -85,11 +102,11 @@ fn felder(ui: &mut Ui, t: &Bauteil, a: &mut Ansatz) {
         });
         if t.art == "Wand" {
             ui.small("Gemeinsame Knoten auf den Plattenmitten. Eigengewicht nur auf der tatsächlichen Wandhöhe ab Fertigfußboden. Öffnungen werden abgezogen.");
-        } else {
+        } else if a.art == Art::Schale {
             ui.small("Nettofläche der Rohplatte. Gesonderte Bodenaufbauten und zusätzliche Auflasten nur einmal ansetzen.");
         }
     }
-    if matches!(a.art, Art::Schale | Art::Fest) {
+    if matches!(a.art, Art::Schale | Art::Fest | Art::Stab) {
         ui.horizontal_wrapped(|ui| {
             ui.label("Wichte");
             ui.add(DragValue::new(&mut a.wichte).speed(0.1).suffix(" kN/m³"));
@@ -138,6 +155,21 @@ fn felder(ui: &mut Ui, t: &Bauteil, a: &mut Ansatz) {
     );
 }
 impl Sicht {
+    pub(crate) fn ansicht<'a>(
+        &'a self,
+        p: &Plan,
+        s: &System,
+        blatt: &Option<Eingabe>,
+    ) -> Option<(&'a System, Option<&'a crate::fem::Netz>)> {
+        let b = blatt.as_ref()?;
+        if b.digest != p.bezug.digest {
+            return None;
+        }
+        self.serien.ansicht(p, s, b)
+    }
+    pub(crate) fn abbrechen(&mut self) {
+        self.serien.verwerfen();
+    }
     pub fn zeigen(
         &mut self,
         ui: &mut Ui,
@@ -158,7 +190,16 @@ impl Sicht {
             format!("PLAN-Gebäude · {count} von {anzahl} im Arbeitsblatt")
         };
         ui.push_id("PLAN-Gebäude",|ui|{
-            eframe::egui::CollapsingHeader::new(kopf).id_salt("Zuordnungen").show(ui,|ui|{
+            let erkennen=ui.button("Tragwerk aus PLAN erkennen").on_hover_text("Lokale Regeln für alle Ebenen. Die ursprüngliche PLAN-Datei bleibt unverändert.").clicked();
+            if erkennen{
+                let e=blatt.get_or_insert_with(||Eingabe::neu(p));
+                self.serien.erkennen(p,s,e);
+            }
+            if self.ansicht(p,s,blatt).is_some(){
+                ui.small("3D-Vorschau aktiv · Esc verwirft die Vorschau. Die Eingaben bleiben im Arbeitsblatt.");
+                if ui.button("Vorschau schließen").clicked(){self.abbrechen()}
+            }
+            eframe::egui::CollapsingHeader::new(kopf).id_salt("Zuordnungen").open(erkennen.then_some(true)).show(ui,|ui|{
                 ui.small("Gruppiere tragende Bauteile und Lasten nach Art, Dicke und Geschoss. Das Arbeitsblatt bleibt beim Speichern erhalten. Änderungen wirken erst nach der Übernahme auf das Tragwerk.");
                 if blatt.is_none(){
                     if ui.button("Arbeitsblatt anlegen").clicked(){
@@ -182,6 +223,7 @@ impl Sicht {
                     ui.label("Der PLAN-Stand hat sich geändert. Entwurf und Einzeländerungen prüfen, danach das alte Arbeitsblatt lösen.");
                     return;
                 }
+                self.serien.zeigen(ui,p,e,s,wahl);
                 let mut reihe=p.teile.iter().collect::<Vec<_>>();
                 reihe.sort_by(|x,y|x.geschoss.cmp(&y.geschoss).then_with(||x.art.cmp(&y.art)).then_with(||x.dicke.total_cmp(&y.dicke)));
                 if !reihe.iter().any(|t|t.token==self.ziel){

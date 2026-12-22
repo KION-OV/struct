@@ -173,7 +173,7 @@ fn last(ui: &mut Ui, f: &mut Fall, s: &System, fem: Fem, ueberdeckt: bool) {
             }
         }
         ArtFall::Str => {
-            ui.label("Einwirkungen und Sohldruck für die Bewehrungsbemessung in REBAR. Dieser Fall liefert keine geotechnischen Widerstände.");
+            ui.label("Einwirkungen und Sohldruck für die Bewehrungsbemessung. Dieser Fall liefert keine geotechnischen Widerstände.");
         }
         art if art.gzg() => {
             ui.label(
@@ -415,7 +415,9 @@ impl Sicht {
         ui.collapsing(format!("Lagergruppe · {} Knoten",f.knoten.len()),|ui|{
  if let Some((m,_))=fem{
  ui.label("Reaktionen werden umgekehrt und an die Sohle transportiert. Lager je Fundament nur einmal auswählen.");
+ if crate::polster::gruppieren(ui,m,&mut f.knoten){f.bindung.clear();}
  for &i in &m.lager{
+ if crate::polster::einzelwert(m,i).is_err(){continue}
  let p=m.punkte[i];let mut an=f.knoten.contains_key(&i);
  if ui.checkbox(&mut an,format!("K{i} · {p:.4?} · {}",m.bezug(i))).changed(){
  if an{f.knoten.insert(i,p);}else{f.knoten.remove(&i);}f.bindung.clear();
@@ -479,5 +481,12 @@ impl Sicht {
                 }
             }
         }
+    }
+}
+
+impl Sicht {
+    pub(crate) fn sprung(&mut self, i: usize) {
+        self.wahl = i;
+        self.fall = 0
     }
 }

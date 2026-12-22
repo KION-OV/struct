@@ -10,12 +10,26 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
-const LIMIT: u64 = 16 * 1024 * 1024;
+const LIMIT: u64 = 192 * 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Stand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bewehrung: Option<std::sync::Arc<crate::module::Akte<bewehrung::Stand>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holzwerk: Option<std::sync::Arc<crate::module::Akte<holzwerk::Stand>>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facharchiv: Vec<crate::module::Archiv>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub raumansichten: Vec<crate::raum::ansichten::Ansicht>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ansichtsplaene: Vec<crate::raum::Planbild>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gebaeude: Option<crate::gebaeude::Eingabe>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub felder: Vec<crate::bauwerkslauf::bemessung::Feld>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub referenzen: Vec<crate::referenz::Serie>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub stuetzen: crate::druckglied::Liste,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -81,6 +95,8 @@ pub struct Stand {
     #[serde(default)]
     pub auftrag: Option<serde_json::Value>,
     pub fach: Fach,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gespraech: Option<Vec<(String, String)>>,
     pub notiz: String,
     pub markierung: Option<String>,
     pub vorschlag: Option<String>,
@@ -113,6 +129,9 @@ pub fn lokal(path: &Path) -> Option<Plan> {
     (p.lokal() && p.bezug.digest == crate::system::hash(&p.bezug.projekt_id)).then_some(p)
 }
 fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
+    crate::module::pruefen(p, s)?;
+    crate::raum::ansichten::pruefen(&s.raumansichten)?;
+    crate::referenz::umfang(&s.referenzen)?;
     if s.stuetzen.len()
         + s.ruecklaeufe.len()
         + s.stahlbau.len()
@@ -124,6 +143,15 @@ fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
         > 16384
     {
         return Err("Zu viele Zuordnungen für Stabnachweise.".into());
+    }
+    if s.gespraech
+        .as_ref()
+        .is_some_and(|g| g.len() > 6 || g.iter().any(|(q, a)| q.len() > 60000 || a.len() > 60000))
+    {
+        return Err(
+            "Der Gesprächsverlauf überschreitet sechs Dialogpaare oder 60.000 Bytes je Text."
+                .into(),
+        );
     }
     if s.notiz.len() > 60_000 || s.vorschlag.as_ref().is_some_and(|s| s.len() > 60_000) {
         return Err("Der Text umfasst mehr als 60.000 Bytes.".into());
@@ -150,7 +178,7 @@ pub fn lesen(path: &Path, p: &Plan) -> Result<Stand, String> {
         .read_to_end(&mut b)
         .map_err(|e| e.to_string())?;
     if b.len() as u64 > LIMIT {
-        return Err("Der Fachentwurf ist größer als 16 MiB.".into());
+        return Err("Der Fachentwurf ist größer als 192 MiB.".into());
     }
     let data: Datei = serde_json::from_slice(&b)
         .map_err(|_| format!("Kein gültiger {}-Entwurf.", profil::NAME))?;
@@ -170,15 +198,7 @@ pub fn lesen(path: &Path, p: &Plan) -> Result<Stand, String> {
     pruefen(p, &data.entwurf)?;
     Ok(data.entwurf)
 }
-pub fn speichern(path: &Path, p: &Plan, s: &Stand) -> Result<(), String> {
-    if !path
-        .extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("json"))
-    {
-        return Err("Bitte einen neuen Dateinamen mit der Endung .json verwenden.".into());
-    }
-    p.aktuell()?;
-    pruefen(p, s)?;
+fn bytes(p: &Plan, s: &Stand) -> Result<Vec<u8>, String> {
     let data = Datei {
         format: "kionov.fach/1".into(),
         modul: profil::ID.into(),
@@ -189,6 +209,23 @@ pub fn speichern(path: &Path, p: &Plan, s: &Stand) -> Result<(), String> {
     if b.len() as u64 > LIMIT {
         return Err("Der Entwurf ist zu groß.".into());
     }
+
+    Ok(b)
+}
+pub(crate) fn speicherbar(p: &Plan, s: &Stand) -> Result<(), String> {
+    pruefen(p, s)?;
+    bytes(p, s).map(drop)
+}
+pub fn speichern(path: &Path, p: &Plan, s: &Stand) -> Result<(), String> {
+    if !path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+    {
+        return Err("Bitte einen neuen Dateinamen mit der Endung .json verwenden.".into());
+    }
+    p.aktuell()?;
+    pruefen(p, s)?;
+    let b = bytes(p, s)?;
     let mut f = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -199,6 +236,7 @@ pub fn speichern(path: &Path, p: &Plan, s: &Stand) -> Result<(), String> {
     result.map_err(|e| {
         format!("Speichern fehlgeschlagen. Die neue Datei kann unvollständig sein. {e}")
     })?;
+    drop(b);
     if &lesen(path, p)? != s {
         return Err("Beim Wiederlesen ist eine Abweichung aufgefallen.".into());
     }

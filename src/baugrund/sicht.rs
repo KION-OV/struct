@@ -3,6 +3,7 @@ use eframe::egui::*;
 #[derive(Default)]
 pub struct Sicht {
     vorschau: Option<(String, Value)>,
+    sprung: Option<usize>,
 }
 fn text(ui: &mut Ui, label: &str, x: &mut String) {
     ui.label(label);
@@ -182,6 +183,10 @@ impl Sicht {
             let i = index;
             index += 1;
             ui.push_id(("boden", i), |ui| {
+                if self.sprung == Some(i) {
+                    ui.scroll_to_cursor(Some(Align::Center));
+                    self.sprung = None;
+                }
                 text(ui, &format!("Schicht {}", i + 1), &mut a.name);
                 text(
                     ui,
@@ -252,9 +257,14 @@ impl Sicht {
         ui.separator();
         ui.strong("Wasser · globale Potenzialhöhen in m");
         let mut i = 0;
+        let versatz = v.schichten.len();
         v.wasser.retain_mut(|w|{
 i+=1;
 ui.push_id(("w",i),|ui|{
+if self.sprung == Some(versatz + i - 1) {
+    ui.scroll_to_cursor(Some(Align::Center));
+    self.sprung = None;
+}
 text(ui,"Wassersituation",&mut w.name);
 text(ui,"Beleg · Wasserstände, Kombination und Faktoren",&mut w.quelle);
 ui.checkbox(&mut w.upl,"UPL · hydrostatischer Auftrieb");
@@ -299,5 +309,11 @@ zahl(ui,"γ Strömung",&mut w.h[0]);zahl(ui,"γ Gewicht unter Auftrieb",&mut w.h
         } else if v.stand == k {
             ui.label("Bestätigter Eingabestand · Vorschau erneut berechnen für Einzelwerte.");
         }
+    }
+}
+
+impl Sicht {
+    pub(crate) fn sprung(&mut self, i: usize) {
+        self.sprung = Some(i)
     }
 }

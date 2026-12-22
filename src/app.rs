@@ -1,4 +1,10 @@
 //! Arbeitsoberfläche der Fachanwendung. Quelle, Entwurf und Navigation leben getrennt.
+mod aufnahme;
+mod fachsuche;
+mod fachzeichen;
+mod module;
+mod rahmen;
+mod raum;
 use crate::{
     ansicht::Ansicht,
     anzeige::*,
@@ -9,6 +15,7 @@ use crate::{
     profil::*,
 };
 use eframe::egui::*;
+use rahmen::{Rahmen, Werkzeug};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -68,6 +75,11 @@ struct Suche {
 }
 pub struct App {
     ui: Workspace,
+    rahmen: Rahmen,
+    module: module::Module,
+    agenten: agenten::Einrichtung,
+    agentenfach: bool,
+    raum: crate::raum::Raum,
     menu: Menu,
     grat: bool,
     schmal: bool,
@@ -91,6 +103,7 @@ pub struct App {
     exit_ok: bool,
     pfad: Option<(Datei, String)>,
     pub capture: Option<PathBuf>,
+    aufnahme: aufnahme::Aufnahme,
     frame: u32,
 }
 fn einstellung() -> Option<PathBuf> {
@@ -130,6 +143,15 @@ impl App {
         let wahl = startziel(&p);
         Self {
             ui: Workspace::new(c),
+            rahmen: Rahmen::default(),
+            module: Default::default(),
+            agenten: agenten::Einrichtung::laden(if capture.is_none() && !cfg!(test) {
+                einstellung().map(|p| p.with_file_name("ki.json"))
+            } else {
+                None
+            }),
+            agentenfach: true,
+            raum: crate::raum::Raum::start(seite == Seite::Modell),
             menu,
             grat,
             seite,
@@ -153,6 +175,7 @@ impl App {
             exit_ok: false,
             pfad: None,
             capture,
+            aufnahme: Default::default(),
             frame: 0,
         }
     }
@@ -182,10 +205,14 @@ impl App {
         if self.plan.raummodell.vorhanden() {
             self.weg(Seite::Modell);
             self.ansicht.liste = false;
+            self.rahmen.system = false;
+            self.rahmen.vorschau = false;
             self.ansicht.raum = true;
         }
     }
     fn weg(&mut self, z: Seite) {
+        self.raum.gross = false;
+        self.raum.auswahl = None;
         if z != self.seite {
             self.letzte = self.seite;
             self.seite = z
@@ -196,6 +223,12 @@ impl App {
     fn merke(&mut self, vorher: Stand, titel: &str) {
         if self.stand == vorher {
             return;
+        }
+        if vorher.system != self.stand.system
+            || vorher.bewehrung != self.stand.bewehrung
+            || vorher.holzwerk != self.stand.holzwerk
+        {
+            self.agenten.wechsel();
         }
         if self.historie.len() == 80 {
             self.historie.remove(0);
@@ -213,7 +246,24 @@ impl App {
             self.historie.pop()
         };
         if let Some(s) = s {
+            self.agenten.wechsel();
             let vorher = std::mem::replace(&mut self.stand, s.vorher);
+            if vorher.bewehrung != self.stand.bewehrung
+                || vorher.holzwerk != self.stand.holzwerk
+                || vorher.system != self.stand.system
+            {
+                self.module.neuladen()
+            }
+            if self.wahl.as_ref().is_some_and(|id| {
+                self.plan.index(id).is_none()
+                    && !self.stand.system.teile.iter().any(|t| t.id == *id)
+            }) {
+                self.wahl = None;
+            }
+            self.rahmen.letzter = None;
+            if vorher.gespraech != self.stand.gespraech {
+                self.platz.verlauf_laden(&self.stand);
+            }
             let name = s.titel;
             self.melden(
                 format!(
@@ -244,7 +294,7 @@ impl App {
             fach::pruefe(&self.plan)
         }
     }
-    fn astra(&mut self) {
+    fn agent(&mut self) {
         let alt = self.stand.clone();
         if let Err(e) = self.plan.aktuell() {
             self.melden(e, true);
@@ -255,18 +305,24 @@ impl App {
             self.stand.fach = alt.fach.vorschlag();
         }
         if self.plan.bezug.beispiel {
-            self.stand.fach.bilanz.astra(&self.plan);
+            self.stand.fach.bilanz.agent(&self.plan);
         }
         self.stand.vorschlag = Some(text);
         self.stand.markierung = self.wahl.clone();
-        self.merke(alt, "Astra · Prüfvorschlag");
+        self.merke(alt, "KI-Agent · Prüfvorschlag");
         self.melden(
             "Lokaler Vorschlag im Entwurf. Keine Freigabe oder Übertragung.",
             false,
         );
     }
     pub fn wiederherstellen(&mut self, s: Stand) {
+        self.agenten.wechsel();
         self.platz.wechsel(None);
+        self.platz.verlauf_laden(&s);
+        self.rahmen = Rahmen::default();
+        self.module = Default::default();
+        self.raum = crate::raum::Raum::default();
+        self.ansicht = Ansicht::neu();
         if let Some(id) = crate::nachweise::einstieg(&s) {
             self.platz.fachseite(id);
         }
@@ -280,6 +336,7 @@ impl App {
             .markierung
             .clone()
             .or_else(|| startziel(&self.plan));
+        self.module.einstieg(&self.stand, self.wahl.as_deref());
         if let Some(v) = self.auswahl() {
             self.plan.aktiv = v.geschoss;
         }
@@ -307,20 +364,35 @@ impl App {
         } else {
             None
         };
+        let mut raum = crate::raum::Raum::start(seite == Seite::Modell);
+        if migration.is_some() {
+            raum.vor_revision(&self.plan, &self.stand.system, &p);
+        }
+        self.agenten.wechsel();
         self.platz
             .wechsel(migration.as_ref().map(|_| self.plan.bezug.revision.clone()));
+        self.rahmen = Rahmen::default();
+        self.module = Default::default();
         self.plan = p;
-        self.stand = Stand::neu(&self.plan);
-        if let Some(s) = migration {
-            self.platz.migration(&self.stand.system, &self.plan, s);
+        let mut neu = Stand::neu(&self.plan);
+        if migration.is_some() {
+            crate::module::bei_revision(&self.stand, &mut neu, &self.plan)
         }
+        if let Some(s) = migration {
+            self.rahmen.agent = true;
+            self.platz
+                .migration(&neu.system, &self.plan, s, &self.stand.felder);
+        }
+        self.stand = neu;
         self.gesichert = self.stand.clone();
+        self.gesichert.facharchiv.clear();
         self.datei_bestaetigt = false;
         self.historie.clear();
         self.wieder.clear();
         self.ansicht = Ansicht::neu();
         self.suche = Suche::default();
         self.weg(seite);
+        self.raum = raum;
         self.letzte = seite;
     }
     fn anfordern(&mut self, aktion: Aktion, c: &Context) {
@@ -387,6 +459,20 @@ impl App {
                 Err(e) => self.melden(e, true),
             },
             Datei::Entwurf => {
+                match crate::module::fremd(path) {
+                    Ok(Some(id)) => {
+                        let r = self.fach_laden(id, path);
+                        if let Err(e) = r {
+                            self.melden(e, true)
+                        }
+                        return;
+                    }
+                    Err(e) => {
+                        self.melden(e, true);
+                        return;
+                    }
+                    Ok(None) => {}
+                }
                 let lokal = entwurf::lokal(path);
                 match entwurf::lesen(path, lokal.as_ref().unwrap_or(&self.plan)) {
                     Ok(s) => {
@@ -476,6 +562,60 @@ impl App {
                 None,
             ));
         }
+        let mut direkt_lokal = None;
+        if !q.is_empty() && !self.plan.bezug.beispiel {
+            if direkt.is_none() {
+                for (i, t) in self.stand.system.teile.iter().enumerate() {
+                    if t.id.to_lowercase() == q && self.plan.index(&t.id).is_none() {
+                        direkt_lokal = Some(i);
+                        v.push((
+                            format!("{} · {}", t.id, t.geschoss),
+                            Seite::Arbeit,
+                            Some(i + self.plan.teile.len()),
+                            None,
+                        ));
+                        break;
+                    }
+                }
+            }
+            let mut teilweise = Vec::new();
+            for (i, a) in self.stand.raumansichten.iter().enumerate() {
+                let name = a.name().to_lowercase();
+                if name.contains(&q) {
+                    let eintrag = (
+                        format!("3D-Ansicht · {}", a.name()),
+                        self.seite,
+                        None,
+                        Some(3000 + i),
+                    );
+                    if name == q {
+                        v.push(eintrag)
+                    } else {
+                        teilweise.push(eintrag)
+                    }
+                }
+            }
+            if let Some(m) = self.platz.bildnetz(&self.stand.system.bestaetigt) {
+                for (i, fall) in m.faelle.iter().enumerate() {
+                    let name = fall.to_lowercase();
+                    if name == q || teilweise.len() < 10 && name.contains(&q) {
+                        let eintrag = (
+                            format!("3D · Fall {fall} · {}", m.familie(i)),
+                            self.seite,
+                            None,
+                            Some(4000 + i),
+                        );
+                        if name == q {
+                            v.push(eintrag);
+                        } else {
+                            teilweise.push(eintrag);
+                        }
+                    }
+                }
+            }
+            v.extend(teilweise.into_iter().take(10));
+        }
+        v.extend(self.befehle(&q));
         for (titel, z) in [
             (BEREICH, Seite::Arbeit),
             ("Projektstand", Seite::Projekt),
@@ -496,7 +636,7 @@ impl App {
                     break;
                 }
                 v.push((
-                    format!("Bemessung · {}", f.name),
+                    format!("{} · {}", f.gruppe, f.name),
                     Seite::Arbeit,
                     None,
                     Some(f.id),
@@ -520,7 +660,10 @@ impl App {
                 if v.len() >= 10 {
                     break;
                 }
-                if self.plan.index(&t.id).is_none() && t.id.to_lowercase().contains(&q) {
+                if Some(i) != direkt_lokal
+                    && self.plan.index(&t.id).is_none()
+                    && t.id.to_lowercase().contains(&q)
+                {
                     v.push((
                         format!("{} · {}", t.id, t.geschoss),
                         Seite::Arbeit,
@@ -530,6 +673,14 @@ impl App {
                 }
             }
         }
+        if !q.is_empty() && !self.plan.bezug.beispiel {
+            v.push((
+                "KI-Agent fragen … · Text als Entwurf einsetzen".into(),
+                self.seite,
+                None,
+                Some(self.freitext()),
+            ));
+        }
         v
     }
     fn suche(&mut self, c: &Context) {
@@ -537,12 +688,12 @@ impl App {
             ui.set_width((c.screen_rect().width() - 70.).clamp(240., 500.));
             ui.label(title("Im Projekt suchen", 20.));
             ui.label(txt(
-                "Bereich, Kennung oder Objektart · ↑↓ wählen · Eingabe öffnen · Esc zurück",
+                "Bauteil, Ansicht, Werkzeug oder Fall · ↑↓ wählen · Eingabe öffnen · Esc zurück",
             ));
             let edit = ui.add_sized(
                 [ui.available_width(), 40.],
                 TextEdit::singleline(&mut self.suche.wort)
-                    .hint_text("z. B. Wand, Projekt oder UZ-04"),
+                    .hint_text("z. B. Wand, Biegemoment My oder UZ-04"),
             );
             if self.suche.neu {
                 edit.request_focus();
@@ -551,7 +702,19 @@ impl App {
             if edit.changed() {
                 self.suche.treffer = 0;
             }
-            let hit = self.treffer();
+            let zusatz = self.fachsuchen(&self.suche.wort);
+            let mut hit = self.treffer();
+            let start = hit
+                .iter()
+                .take_while(|(_, _, i, _)| i.is_some())
+                .count()
+                .min(1);
+            hit.splice(
+                start..start,
+                zusatz
+                    .iter()
+                    .map(|z| (z.name.clone(), Seite::Arbeit, None, None)),
+            );
             let n = hit.len().max(1);
             if c.input(|i| i.key_pressed(Key::ArrowDown)) {
                 self.suche.treffer = (self.suche.treffer + 1) % n
@@ -574,24 +737,44 @@ impl App {
                             a.scroll_to_me(None);
                         }
                         if a.clicked() || sel && c.input(|q| q.key_pressed(Key::Enter)) {
-                            action = Some((*z, *idx, *fach));
+                            action = Some((i, *z, *idx, *fach));
                         }
                     }
                 });
-            if let Some((z, index, fach)) = action {
-                if let Some(id) = fach {
-                    self.platz.fachseite(id)
+            if let Some((i, z, index, fach)) = action {
+                if let Some(f) = i.checked_sub(start).and_then(|j| zusatz.get(j)) {
+                    self.suchende(c);
+                    self.fund_oeffnen(f);
+                    return;
                 }
+                if let Some(id) = fach {
+                    if id >= 1000 {
+                        self.suchende(c);
+                        self.suchwerkzeug(id);
+                        return;
+                    }
+                    self.suchende(c);
+                    self.fach_oeffnen(id);
+                    return;
+                }
+                let im_raum = index.is_some() && self.mit_raum();
                 if let Some(i) = index {
+                    self.rahmen.agent = false;
+                    self.rahmen.zu = false;
+                    self.rahmen.vorschau = false;
                     if i >= self.plan.teile.len() {
                         self.wahl = Some(
                             self.stand.system.teile[i - self.plan.teile.len()]
                                 .id
                                 .clone(),
                         );
-                        self.platz.bauteile();
+                        if !im_raum {
+                            self.platz.bauteile();
+                        }
                     } else {
                         let e = &self.plan.teile[i];
+                        self.rahmen.vorschau = false;
+                        self.rahmen.system = false;
                         self.wahl = Some(e.token.clone());
                         self.plan.aktiv = e.geschoss;
                         self.ansicht.zoom = 1.;
@@ -599,7 +782,13 @@ impl App {
                         self.ansicht.liste = false
                     }
                 }
-                self.weg(z);
+                if im_raum {
+                    if let Some(ref id) = self.wahl {
+                        self.raum.finden(id, &self.stand.system, true);
+                    }
+                } else {
+                    self.weg(z);
+                }
                 self.suchende(c)
             }
         });
@@ -624,7 +813,12 @@ impl App {
                         .control(ui, 0, "Navigation wechseln", false)
                         .clicked()
                     {
-                        self.menu = self.menu.next(breite, false);
+                        self.menu =
+                            if self.menu == Menu::Auto && self.arbeitsplatz() && breite >= 980. {
+                                Menu::Text
+                            } else {
+                                self.modus(c).next(breite, false)
+                            };
                         if !cfg!(test) && self.capture.is_none() {
                             if let Some(p) = einstellung() {
                                 let saved =
@@ -750,14 +944,20 @@ impl App {
                     );
                     if !self.schmal {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(txt("Lokal   ·   Keine Übertragung"));
+                            ui.add(
+                                Label::new(txt(format!(
+                                    "Lokaler Entwurf  ·  {}",
+                                    self.agenten.titel()
+                                )))
+                                .truncate(),
+                            );
                         });
                     }
                 });
             });
     }
     fn nav(&mut self, c: &Context) {
-        let mode = self.menu.actual(c.screen_rect().width(), false);
+        let mode = self.modus(c);
         if mode == Menu::Aus {
             if c.screen_rect().width() < 980. {
                 TopBottomPanel::top("einklappen")
@@ -770,22 +970,26 @@ impl App {
                     .show(c, |ui| {
                         ui.horizontal_centered(|ui| {
                             ui.menu_button(RichText::new("Bereiche").color(INK), |ui| {
-                                for (s, z) in [
-                                    ("Projektstand", Seite::Projekt),
-                                    ("PLAN-Modell", Seite::Modell),
-                                    (BEREICH, Seite::Arbeit),
-                                    ("Verlauf", Seite::Verlauf),
-                                    ("Hilfe", Seite::Hilfe),
-                                ] {
-                                    if ui.selectable_label(z == self.seite, s).clicked() {
-                                        self.weg(z);
-                                        ui.close_menu()
-                                    }
-                                }
+                                ui.set_min_width(210.);
+                                ui.spacing_mut().item_spacing.y = 3.;
+                                ScrollArea::vertical()
+                                    .id_salt("Bereichswahl")
+                                    .max_height((c.screen_rect().height() - 138.).max(200.))
+                                    .show(ui, |ui| self.kompaktmenue(ui));
                             });
                             ui.label(
                                 RichText::new(if self.details {
-                                    "Auswahl und KI-Agent"
+                                    if self.rahmen.agent {
+                                        "KI-Agent"
+                                    } else {
+                                        "Eigenschaften"
+                                    }
+                                } else if self.seite == Seite::Arbeit {
+                                    if self.plan.bezug.beispiel {
+                                        "Rechenprobe P27"
+                                    } else {
+                                        crate::nachweise::gruppe(self.platz.seite())
+                                    }
                                 } else {
                                     self.seite.titel()
                                 })
@@ -808,192 +1012,270 @@ impl App {
             )
             .show(c, |ui| {
                 ScrollArea::vertical().id_salt("nav").show(ui, |ui| {
-                    let groups: [(&str, &[(Seite, &'static str, &'static str, usize)]); 3] = [
-                        (
-                            "PROJEKT",
-                            &[
-                                (Seite::Projekt, "projekt", "Projektstand", 2),
-                                (Seite::Modell, "modell", "PLAN-Modell", 4),
-                            ],
-                        ),
-                        (GRUPPE, &[(Seite::Arbeit, ID, BEREICH, SYMBOL)]),
-                        (
-                            "ARBEIT",
-                            &[
-                                (Seite::Verlauf, "verlauf", "Verlauf", 10),
-                                (Seite::Hilfe, "hilfe", "Hilfe", 9),
-                            ],
-                        ),
-                    ];
-                    for (group, links) in groups {
-                        if text {
-                            ui.horizontal(|ui| {
-                                ui.add_space(10.);
-                                ui.label(
-                                    RichText::new(group.to_uppercase())
-                                        .font(sem(11.5))
-                                        .color(QUIET),
-                                );
-                            });
-                        }
-                        for &(z, id, title, icon) in links {
-                            if self
-                                .ui
-                                .destination(
-                                    ui,
-                                    crate::design::Link { id, title, icon },
-                                    z == self.seite,
-                                    text,
-                                )
-                                .clicked()
-                            {
-                                self.weg(z)
-                            }
-                        }
-                        ui.add_space(19.);
-                    }
+                    self.fachnavigation(ui, text);
                 });
             });
     }
     fn seitenleiste(&mut self, ui: &mut Ui) {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new("AUSWAHL").font(sem(11.5)).color(SUB));
-        let demo = self.plan.bezug.beispiel && self.seite == Seite::Arbeit;
-        if demo {
-            ui.label(title(OBJEKT, 19.));
-            ui.label(txt(QUELLE));
-            if let Some(id) = &self.wahl {
-                ui.label(bold(id, 14.));
-            }
-            ui.add_space(6.);
-            for (name, value) in self.stand.fach.fakten() {
-                textzeile(ui, name, &value);
-            }
-        } else if self.plan.lokal() {
-            if let Some(t) = self
-                .stand
-                .system
-                .teile
-                .iter()
-                .find(|t| Some(&t.id) == self.wahl.as_ref())
-            {
-                ui.label(title(&t.id, 18.));
-                ui.label(format!("{} · {:?}", t.geschoss, t.rolle));
-                ui.label(&t.material);
-            } else {
-                ui.label("Eigenes Tragwerk");
-            }
-        } else if let Some(v) = self.auswahl() {
-            ui.label(title(&v.art, 20.));
-            ui.label(txt(&v.token));
-            textzeile(ui, "Ebene", &self.plan.ebenen[v.geschoss]);
-            if v.laenge() > 0. && v.art != "Decke" {
-                textzeile(ui, "Länge", &format!("{} m", zahl(v.laenge(), 3)));
-            }
-            if v.dicke > 0. {
-                textzeile(
-                    ui,
-                    "Breite / Dicke",
-                    &format!("{} mm", zahl(1000. * v.dicke, 0)),
-                );
-            }
-            if v.hoehe > 0. {
-                textzeile(ui, "Höhe", &format!("{} m", zahl(v.hoehe, 2)));
-            }
-            if let Some(host) = &v.bezug {
-                textzeile(ui, "Wand", host)
-            }
-        } else {
-            ui.label(title("Projekt", 19.));
-            ui.label(&self.plan.name);
+        if !self.arbeitsplatz() {
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(!self.rahmen.agent, "Eigenschaften")
+                    .clicked()
+                {
+                    self.rahmen.agent = false;
+                    self.rahmen.vorschau = false;
+                }
+                if ui.selectable_label(self.rahmen.agent, "KI-Agent").clicked() {
+                    self.rahmen.agent = true;
+                    self.rahmen.fokus = true;
+                }
+            });
+            ui.separator();
         }
-        textzeile(
-            ui,
-            "Quelle",
-            &if self.plan.lokal() {
-                "Lokales Tragwerk".into()
+        let demo = self.plan.bezug.beispiel && self.seite == Seite::Arbeit;
+        if !self.rahmen.agent {
+            ui.label(RichText::new("AUSWAHL").font(sem(11.5)).color(SUB));
+            if demo {
+                ui.label(title(OBJEKT, 19.));
+                ui.label(txt(QUELLE));
+                if let Some(id) = &self.wahl {
+                    ui.label(bold(id, 14.));
+                }
+                ui.add_space(6.);
+                for (name, value) in self.stand.fach.fakten() {
+                    textzeile(ui, name, &value);
+                }
+            } else if self.plan.lokal() {
+                if let Some(t) = self
+                    .stand
+                    .system
+                    .teile
+                    .iter()
+                    .find(|t| Some(&t.id) == self.wahl.as_ref())
+                {
+                    ui.label(title(&t.id, 18.));
+                } else {
+                    ui.label("Eigenes Tragwerk");
+                }
+            } else if let Some(v) = self.auswahl() {
+                ui.label(title(&v.art, 20.));
+                ui.label(txt(&v.token));
+                textzeile(ui, "Ebene", &self.plan.ebenen[v.geschoss]);
+                if v.laenge() > 0. && v.art != "Decke" {
+                    textzeile(ui, "Länge", &format!("{} m", zahl(v.laenge(), 3)));
+                }
+                if v.dicke > 0. {
+                    textzeile(
+                        ui,
+                        "Breite / Dicke",
+                        &format!("{} mm", zahl(1000. * v.dicke, 0)),
+                    );
+                }
+                if v.hoehe > 0. {
+                    textzeile(ui, "Höhe", &format!("{} m", zahl(v.hoehe, 2)));
+                }
+                if let Some(host) = &v.bezug {
+                    textzeile(ui, "Wand", host)
+                }
             } else {
-                format!("PLAN · {}", self.plan.bezug.revision)
-            },
-        );
-        ui.add_space(6.);
-        ui.separator();
-        ui.add_space(7.);
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(21., 21.), Sense::hover());
-            for (at, radius) in [
-                (r.center() + vec2(-2., 2.), 8.),
-                (r.right_top() + vec2(-4., 4.), 3.8),
-            ] {
-                for i in 0..4 {
-                    let a = Vec2::angled(std::f32::consts::FRAC_PI_2 * i as f32);
-                    let b = a.rot90();
-                    ui.painter().add(Shape::convex_polygon(
-                        vec![
-                            at,
-                            at + radius * a,
-                            at + (a + b) * radius * 0.26,
-                            at + radius * b,
-                        ],
-                        TEAL,
-                        Stroke::NONE,
-                    ));
+                ui.label(title("Projekt", 19.));
+                ui.label(&self.plan.name);
+            }
+            textzeile(
+                ui,
+                "Quelle",
+                &if self.plan.lokal() {
+                    "Lokales Tragwerk".into()
+                } else {
+                    format!("PLAN · {}", self.plan.bezug.revision)
+                },
+            );
+            if !self.plan.bezug.beispiel {
+                let befund = self.mit_raum() && self.raum.fachinfo(ui, self.wahl.as_deref());
+                let (auszug, sprung) =
+                    if self.mit_raum() && !self.rahmen.vorschau && self.raum.modus.result() {
+                        self.platz.ergebnisleiste(
+                            ui,
+                            &mut self.raum,
+                            &self.stand.system.bestaetigt,
+                            &mut self.wahl,
+                        )
+                    } else {
+                        (false, false)
+                    };
+                if sprung {
+                    self.details = false;
+                    if let Some(v) = self.auswahl() {
+                        self.plan.aktiv = v.geschoss;
+                    }
+                    return;
+                }
+                self.raumdaten(ui);
+                self.tabelle(ui);
+                if self.wahl.is_none() && !befund && !auszug {
+                    ui.label(txt("Wähle ein Bauteil im Modell oder Projektbrowser."));
                 }
             }
-            ui.label(title("KI-Agent", 19.));
-            ui.label(txt("Lokale Vorschau"));
-        });
-        if !self.plan.bezug.beispiel {
-            let alt = self.stand.clone();
-            self.platz
-                .astra(ui, &self.plan, &mut self.stand, self.wahl.as_deref());
-            if alt != self.stand {
-                self.merke(alt, "Astra · Systemvorschlag");
-                self.weg(Seite::Arbeit);
+            if ui
+                .button("KI-Agent fragen …")
+                .on_hover_text("Strg+J")
+                .clicked()
+            {
+                self.werkzeug(Werkzeug::Agent)
             }
         } else {
-            let frage = if demo {
-                AUFTRAG
-            } else {
-                "Welche Daten aus PLAN kann ich hier verwenden?"
-            };
-            Frame::new()
-                .fill(PAPER)
-                .corner_radius(10)
-                .inner_margin(12)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(bold(frage, 13.));
-                });
-            let hint = if demo {
-                self.empfehlung()
-            } else {
-                fach::pruefe(&self.plan)
-            };
-            ui.add_space(3.);
-            ui.label(&hint);
-            ui.add_space(4.);
-            if primary(
-                ui,
-                if demo {
-                    AKTION
-                } else {
-                    if self.plan.bezug.beispiel {
-                        "Prüfhinweis vormerken"
-                    } else {
-                        "Zuordnung übernehmen"
+            ui.add_space(6.);
+            ui.separator();
+            ui.add_space(7.);
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(21., 21.), Sense::hover());
+                for (at, radius) in [
+                    (r.center() + vec2(-2., 2.), 8.),
+                    (r.right_top() + vec2(-4., 4.), 3.8),
+                ] {
+                    for i in 0..4 {
+                        let a = Vec2::angled(std::f32::consts::FRAC_PI_2 * i as f32);
+                        let b = a.rot90();
+                        ui.painter().add(Shape::convex_polygon(
+                            vec![
+                                at,
+                                at + radius * a,
+                                at + (a + b) * radius * 0.26,
+                                at + radius * b,
+                            ],
+                            TEAL,
+                            Stroke::NONE,
+                        ));
                     }
-                },
-            )
-            .clicked()
-            {
-                if demo || !self.plan.bezug.beispiel {
-                    self.astra()
+                }
+                ui.label(title("KI-Agent", 19.));
+                ui.label(txt(self.platz.status()));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(txt(self.agenten.titel()));
+                if ui.link("Einstellungen").clicked() {
+                    self.agenten.oeffnen()
+                }
+            });
+            if !self.plan.bezug.beispiel {
+                if self.fachagent(ui) {
+                    return;
+                }
+
+                let alt = self.stand.clone();
+                if let Some(id) = &self.wahl {
+                    let bezug = self
+                        .auswahl()
+                        .map(|t| format!("{} · {}", t.label(), self.plan.ebenen[t.geschoss]))
+                        .or_else(|| {
+                            self.stand
+                                .system
+                                .teile
+                                .iter()
+                                .find(|t| t.id == *id)
+                                .map(|t| format!("{} · {}", id, t.geschoss))
+                        })
+                        .unwrap_or_else(|| id.clone());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.selectable_value(&mut self.rahmen.ganz, false, "Auswahl");
+                        ui.selectable_value(&mut self.rahmen.ganz, true, "Gesamtmodell");
+                    });
+                    if !self.rahmen.ganz {
+                        ui.label(txt(bezug));
+                    }
+                }
+                let fokus = if self.rahmen.ganz {
+                    None
                 } else {
-                    let alt = self.stand.clone();
-                    self.stand.vorschlag = Some(hint);
-                    self.stand.markierung = self.wahl.clone();
-                    self.merke(alt, "Astra · Modellhinweis");
+                    self.wahl.as_deref()
+                };
+                if self.rahmen.fokus {
+                    self.platz.fokus();
+                    self.rahmen.fokus = false;
+                }
+                self.platz.agent(ui, &self.plan, &mut self.stand, fokus);
+                if self.platz.vorschau(&self.plan, &self.stand).is_some() {
+                    if ui
+                        .button(if self.rahmen.vorschau {
+                            "Vorher anzeigen"
+                        } else {
+                            "Nachher anzeigen"
+                        })
+                        .clicked()
+                    {
+                        self.rahmen.vorschau = !self.rahmen.vorschau;
+                        self.rahmen.system = true;
+                        if self.seite == Seite::Modell && !self.raum.gross {
+                            self.werkzeug(Werkzeug::Einpassen)
+                        } else {
+                            self.werkzeug(Werkzeug::Raumansicht);
+                            self.raum.einpassen();
+                        }
+                    }
+                } else {
+                    self.rahmen.vorschau = false;
+                }
+                if alt != self.stand {
+                    let uebernahme =
+                        alt.system != self.stand.system || alt.vorschlag != self.stand.vorschlag;
+                    self.merke(
+                        alt,
+                        if uebernahme {
+                            "KI-Agent · Systemvorschlag"
+                        } else {
+                            "KI-Agent · Gespräch"
+                        },
+                    );
+                    if uebernahme {
+                        self.weg(Seite::Arbeit);
+                    }
+                }
+            } else {
+                let frage = if demo {
+                    AUFTRAG
+                } else {
+                    "Welche Daten aus PLAN kann ich hier verwenden?"
+                };
+                Frame::new()
+                    .fill(PAPER)
+                    .corner_radius(10)
+                    .inner_margin(12)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(bold(frage, 13.));
+                    });
+                let hint = if demo {
+                    self.empfehlung()
+                } else {
+                    fach::pruefe(&self.plan)
+                };
+                ui.add_space(3.);
+                ui.label(&hint);
+                ui.add_space(4.);
+                if primary(
+                    ui,
+                    if demo {
+                        AKTION
+                    } else {
+                        if self.plan.bezug.beispiel {
+                            "Prüfhinweis vormerken"
+                        } else {
+                            "Zuordnung übernehmen"
+                        }
+                    },
+                )
+                .clicked()
+                {
+                    if demo || !self.plan.bezug.beispiel {
+                        self.agent()
+                    } else {
+                        let alt = self.stand.clone();
+                        self.stand.vorschlag = Some(hint);
+                        self.stand.markierung = self.wahl.clone();
+                        self.merke(alt, "KI-Agent · Modellhinweis");
+                    }
                 }
             }
         }
@@ -1058,34 +1340,132 @@ impl App {
             self.weg(Seite::Modell);
         }
     }
+    fn fachbereich(&mut self, ui: &mut Ui) {
+        if !self.vergleich.is_empty() {
+            ui.colored_label(WARNUNG, &self.vergleich);
+        }
+        let alt = self.stand.clone();
+        if (34..=37).contains(&self.platz.seite()) {
+            self.fachmodul(ui)
+        } else {
+            self.platz
+                .zeigen(ui, &self.plan, &mut self.stand, &mut self.wahl);
+        }
+        let titel = match self.platz.seite() {
+            34 => "Bewehrung",
+            35 => "Holzwerkplanung",
+            36 => "Ausführung",
+            37 => "Dokumentation",
+            38 => "Feld- und Schnittprüfung",
+            _ => "Fachmodell",
+        };
+        if self.stand != alt {
+            if !(ui.input(|i| i.pointer.any_down())
+                && self.historie.last().is_some_and(|s| s.titel == titel)
+                && self.gesichert != alt)
+            {
+                self.merke(alt, titel)
+            } else {
+                self.wieder.clear()
+            }
+        } else {
+            if self
+                .stand
+                .bewehrung
+                .as_ref()
+                .zip(alt.bewehrung.as_ref())
+                .is_none_or(|(a, b)| a.daten.gleicher_dialog(&b.daten))
+            {
+                self.stand.bewehrung = alt.bewehrung;
+            }
+            self.stand.holzwerk = alt.holzwerk;
+        }
+
+        if self.platz.seite() == 0 && self.stand.system.teile.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for w in [Werkzeug::Stab, Werkzeug::Flaeche] {
+                    if ui.button(w.name()).clicked() {
+                        self.werkzeug(w);
+                    }
+                }
+                if self.plan.lokal() && ui.button("PLAN-Datei öffnen …").clicked() {
+                    self.anfordern(Aktion::Oeffnen(Datei::Plan), ui.ctx());
+                }
+            });
+        }
+    }
+    fn modellansicht(&mut self, ui: &mut Ui) {
+        if self.fachmodell() {
+            let system = &self.stand.system;
+            let neu = self
+                .platz
+                .vorschau(&self.plan, &self.stand)
+                .filter(|_| self.rahmen.vorschau);
+            let mut ansicht = neu
+                .unwrap_or(system)
+                .grundriss(&self.plan, self.platz.ebene);
+            let alt = neu.map(|_| system.grundriss(&self.plan, self.platz.ebene));
+            self.ansicht.geaendert.clear();
+            if let Some(neu) = neu {
+                let vorher: std::collections::HashMap<_, _> =
+                    system.teile.iter().map(|t| (&t.id, t)).collect();
+                for t in &neu.teile {
+                    if vorher.get(&t.id).copied() != Some(t) {
+                        self.ansicht.geaendert.insert(t.id.clone());
+                    }
+                }
+                ui.label(
+                    bold(
+                        "KI-Agent · Vorschau · Änderungen in Türkis, bisherige Lage gestrichelt",
+                        13.,
+                    )
+                    .color(TEAL),
+                );
+            }
+            self.ansicht
+                .zeichnen(ui, &mut ansicht, &mut self.wahl, alt.as_ref());
+            self.platz.ebene = ansicht.aktiv;
+        } else {
+            self.ansicht
+                .zeichnen(ui, &mut self.plan, &mut self.wahl, None)
+        }
+        if self.ansicht.fragen {
+            self.ansicht.fragen = false;
+            self.rahmen.ganz = false;
+            self.werkzeug(Werkzeug::Agent)
+        }
+    }
     fn inhalt(&mut self, ui: &mut Ui, c: &Context) {
         let seite = self.seite;
-        ui.label(txt(format!(
-            "{}    /    {}",
-            self.projekttext(),
-            if self.plan.bezug.beispiel {
-                "Beispielprojekt"
-            } else {
-                if self.plan.lokal() {
-                    "Lokal"
+        if !self.arbeitsplatz() {
+            ui.label(txt(format!(
+                "{}    /    {}",
+                self.projekttext(),
+                if self.plan.bezug.beispiel {
+                    "Beispielprojekt"
                 } else {
-                    "KIONOV.plan"
+                    if self.plan.lokal() {
+                        "Lokal"
+                    } else {
+                        "KIONOV.plan"
+                    }
                 }
-            }
-        )));
-        let headline = if seite == Seite::Arbeit && !self.plan.bezug.beispiel {
-            BEREICH
+            )));
+            let headline = seite.titel();
+            ui.label(title(headline, if self.schmal { 24. } else { 29. }));
+            ui.add_space(10.);
+        }
+        let rahmen = if self.arbeitsplatz() {
+            Frame::new().fill(WHITE).inner_margin(10)
         } else {
-            seite.titel()
+            card()
         };
-        ui.label(title(headline, if self.schmal { 24. } else { 29. }));
-        ui.add_space(10.);
-        card().show(ui,|ui|{
+        rahmen.show(ui,|ui|{
             ui.set_width(ui.available_width());
             match seite{
                 Seite::Arbeit if self.plan.bezug.beispiel=>{
                     let alt=self.stand.clone();
-                    self.stand.fach.zeigen(ui,&self.plan,&mut self.wahl);
+                    self.stand.fach.zeigen(ui,&self.plan,&mut self.wahl,&mut self.raum);
                     if self.stand!=alt{
                         self.stand.vorschlag=None;
                         if !(ui.input(|i|i.pointer.any_down())&&self.historie.last().is_some_and(|s|s.titel=="Fachwerte")&&self.gesichert!=alt){
@@ -1094,18 +1474,8 @@ impl App {
                     }
                     ui.add_space(6.);ui.label(txt(GRENZE));
                 }
-                Seite::Arbeit=>{
-                    if !self.vergleich.is_empty(){ui.colored_label(WARNUNG,&self.vergleich);}
- let alt=self.stand.clone();
- self.platz.zeigen(ui,&self.plan,&mut self.stand,&mut self.wahl);
- if self.stand!=alt{if !(ui.input(|i|i.pointer.any_down())&&self.historie.last().is_some_and(|s|s.titel=="Fachmodell")&&self.gesichert!=alt){self.merke(alt,"Fachmodell")}else{self.wieder.clear()}}
- }
-                 Seite::Modell if self.plan.lokal()=>{
- let mut ansicht=self.stand.system.grundriss(&self.plan,self.platz.ebene);
- self.ansicht.zeichnen(ui,&mut ansicht,&mut self.wahl);self.platz.ebene=ansicht.aktiv;
- if ui.button("Auswahl bearbeiten").clicked(){self.platz.bauteile();self.weg(Seite::Arbeit);}
- },
-                Seite::Modell=>self.ansicht.zeichnen(ui,&mut self.plan,&mut self.wahl),
+                Seite::Arbeit=>self.fachbereich(ui),
+                Seite::Modell=>self.modellansicht(ui),
                 Seite::Projekt=>{
                     ui.label(title(&self.projekttext(),21.));
                     let p=&self.plan;
@@ -1130,27 +1500,34 @@ impl App {
                 }
                 Seite::Hilfe=>{
                     ui.label(title(NAME,20.));ui.label(KURZ);band(ui,"Bedienung");
-                    for a in ["Strg+K öffnet die Suche. Wähle mit den Pfeiltasten und bestätige mit Eingabe. Esc führt zurück.","Strg+O öffnet eine .kplan-Datei. Du kannst sie auch auf das Fenster ziehen. Zum Laden eines Fachentwurfs zuerst denselben PLAN-Stand öffnen.","Strg+S sichert eine neue .json-Datei. Vorhandene Dateien bleiben unverändert. Strg+Z nimmt einen Arbeitsschritt zurück, Strg+Y wiederholt ihn.","Die Lupe und das Menü sind auch bei schmalen Fenstern erreichbar. Details zeigt Auswahl und Astra. F1 öffnet die Hilfe."]{ui.label(a);}
-                    band(ui,"Entwicklungsstand");ui.label(GRENZE);ui.label("Lokale Regeln oder ein selbst betriebener KI-Server bereiten Vorschläge vor. Keine automatische Freigabe und kein Versand.");
+                    for a in ["Strg+K öffnet die Suche. Wähle mit den Pfeiltasten und bestätige mit Eingabe. Esc führt zurück.","Strg+O öffnet eine .kplan-Datei. Du kannst sie auch auf das Fenster ziehen. Zum Laden eines Fachentwurfs zuerst denselben PLAN-Stand öffnen.","Strg+S sichert eine neue .json-Datei. Vorhandene Dateien bleiben unverändert. Strg+Z nimmt einen Arbeitsschritt zurück, Strg+Y wiederholt ihn.","D öffnet 3D. Ziehen dreht, Mausrad zoomt, Umschalt+Ziehen verschiebt. G Grundriss, O Objekte, Z Einpassen. Bild auf und ab wechseln das sichtbare Geschoss. S und F legen Stab oder Fläche an. B Bauteile, L Lager, Q Lasten, N Netz, E Ergebnis. Strg+J öffnet den KI-Agenten. Im kleinen Fenster öffnet Werkzeuge die Palette. F1 öffnet die Hilfe."]{ui.label(a);}
+                    if ui.button("Einstellungen · KI-Agent").clicked(){self.agenten.oeffnen()}band(ui,"Rechenbereich");ui.label(GRENZE);ui.label("Lokale Regeln und der gewählte KI-Agent bereiten Vorschläge vor. Vor einem externen Modellaufruf prüfst du den Auftrag. Fachliche Freigaben bleiben getrennt.");
                     if ui.button("Zurück").clicked(){self.weg(self.letzte)}
                 }
             }
         });
-        if self.schmal {
+        if self.schmal && !self.arbeitsplatz() {
             ui.add_space(10.);
             if primary(ui, "Auswahl und KI-Agent anzeigen").clicked() {
                 self.details = true
             }
         }
     }
+    #[cfg(test)]
+    pub(crate) fn bedienprobe(&mut self, c: &Context) -> (&Stand, &crate::arbeit::Platz) {
+        self.zeichnen(c);
+        (&self.stand, &self.platz)
+    }
     fn zeichnen(&mut self, c: &Context) {
         self.import();
+        self.agenten.vorbereiten(c);
         self.schmal = c.screen_rect().width() < 1090.;
         if c.input(|i| i.viewport().close_requested()) && !self.exit_ok && self.offen() {
             c.send_viewport_cmd(ViewportCommand::CancelClose);
             self.bestaetigung = Some(Aktion::Schliessen);
         }
-        let block = self.suche.offen
+        let block = self.agenten.offen()
+            || self.suche.offen
             || self.pfad.is_some()
             || self.bestaetigung.is_some()
             || self.auftrag.is_some();
@@ -1165,7 +1542,11 @@ impl App {
             if command(Key::S) {
                 self.anfordern(Aktion::Oeffnen(Datei::Speichern), c)
             }
-            if !c.wants_keyboard_input() {
+            if command(Key::J) {
+                self.werkzeug(Werkzeug::Agent);
+            }
+            if !c.wants_keyboard_input() && !c.memory(|m| m.any_popup_open()) && !self.suche.offen {
+                self.tasten(c);
                 if command(Key::Z) {
                     self.rueck(false)
                 }
@@ -1176,8 +1557,17 @@ impl App {
             if c.input(|i| i.key_pressed(Key::F1)) {
                 self.weg(Seite::Hilfe)
             }
-            if c.input(|i| i.key_pressed(Key::Escape)) {
-                if self.details {
+            if !c.wants_keyboard_input()
+                && !c.memory(|m| m.any_popup_open())
+                && c.input(|i| i.key_pressed(Key::Escape))
+            {
+                if self.raum.ansicht_schliessen() {
+                    c.request_repaint();
+                } else if self.raum.entwurf.aktiv() {
+                    self.raum.entwurf.abbrechen();
+                } else if self.module.werk_abbrechen() {
+                    c.request_repaint();
+                } else if self.details {
                     self.details = false
                 } else if self.hinweis.is_some() {
                     self.hinweis = None
@@ -1192,19 +1582,22 @@ impl App {
         self.kopf(c);
         self.fuss(c);
         self.nav(c);
+        self.palette(c);
         if !self.schmal {
             self.details = false;
+        }
+        if !self.schmal && (!self.arbeitsplatz() || !self.rahmen.zu) {
             SidePanel::right("auswahl")
                 .resizable(false)
-                .exact_width((c.screen_rect().width() * 0.247).clamp(340., 430.))
+                .exact_width(340.)
                 .frame(
                     Frame::new()
                         .fill(WHITE)
-                        .inner_margin(Margin::symmetric(20, 21)),
+                        .inner_margin(Margin::symmetric(14, 12)),
                 )
                 .show(c, |ui| {
                     ScrollArea::vertical()
-                        .id_salt(("details", self.seite as u8))
+                        .id_salt(("details", self.seite as u8, self.rahmen.agent))
                         .auto_shrink([false, false])
                         .show(ui, |ui| self.seitenleiste(ui));
                 });
@@ -1213,9 +1606,16 @@ impl App {
             .frame(
                 Frame::new()
                     .fill(PAPER)
-                    .inner_margin(if self.schmal { 12 } else { 22 }),
+                    .inner_margin(if self.arbeitsplatz() {
+                        6
+                    } else if self.schmal {
+                        12
+                    } else {
+                        22
+                    }),
             )
             .show(c, |ui| {
+                self.leiste(ui);
                 if let Some((text, err)) = self.hinweis.clone() {
                     ui.horizontal_wrapped(|ui| {
                         if ui
@@ -1232,8 +1632,26 @@ impl App {
                         );
                     });
                 }
+                if !self.details
+                    && self.arbeitsplatz()
+                    && !self.plan.bezug.beispiel
+                    && (self.raum.gross || self.seite == Seite::Arbeit && !self.raum.aus)
+                {
+                    let voll = self.raum.gross;
+                    self.raumansicht(ui);
+                    if voll {
+                        return;
+                    }
+                }
                 ScrollArea::vertical()
-                    .id_salt(("arbeitsflaeche", self.seite as u8, self.details))
+                    .id_salt((
+                        "arbeitsflaeche",
+                        self.seite as u8,
+                        self.details,
+                        self.platz.seite(),
+                        self.ansicht.liste,
+                        self.ansicht.raum,
+                    ))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if self.details {
@@ -1243,6 +1661,7 @@ impl App {
                         }
                     });
             });
+        self.agenten.zeigen(c);
         if self.suche.offen {
             self.suche(c)
         }
@@ -1294,53 +1713,12 @@ impl App {
             }
         }
     }
-    fn capture(&mut self, c: &Context) {
-        let Some(path) = self.capture.as_ref() else {
-            return;
-        };
-        self.frame += 1;
-        if self.frame == 5 {
-            c.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()))
-        }
-        if let Some(image) = c.input(|i| {
-            i.events.iter().find_map(|e| {
-                if let Event::Screenshot { image, .. } = e {
-                    Some(image.clone())
-                } else {
-                    None
-                }
-            })
-        }) {
-            let bytes = image
-                .pixels
-                .iter()
-                .flat_map(|x| x.to_array())
-                .collect::<Vec<_>>();
-            let mut f = std::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(path)
-                .expect("Neuer Ausgabepfad für die Sichtprobe");
-            image::ImageEncoder::write_image(
-                image::codecs::png::PngEncoder::new(&mut f),
-                &bytes,
-                image.width() as u32,
-                image.height() as u32,
-                image::ExtendedColorType::Rgba8,
-            )
-            .expect("Sichtprobe schreiben");
-            self.exit_ok = true;
-            self.capture = None;
-            c.send_viewport_cmd(ViewportCommand::Close);
-        } else if self.frame > 400 {
-            panic!("Keine Antwort auf den Bildabruf")
-        }
-        c.request_repaint();
-    }
 }
 impl eframe::App for App {
     fn update(&mut self, c: &Context, _: &mut eframe::Frame) {
-        self.zeichnen(c);
+        if !self.bild_zeigen(c) {
+            self.zeichnen(c);
+        }
         self.capture(c)
     }
 }
@@ -1425,6 +1803,53 @@ mod tests {
     }
 
     #[test]
+    fn fachwechsel_3d_und_gemeinsamer_verlauf() {
+        let (p, s) = crate::module::tests::werk();
+        let c = Context::default();
+        let mut app = App::neu(&c, p, false, None);
+        app.wiederherstellen(s);
+        app.wahl = Some("H-01".into());
+        let eingang = app.stand.clone();
+        let key = app.stand.system.stand(&app.plan);
+        for (seite, w, h) in [
+            (35, 1440., 900.),
+            (34, 1280., 720.),
+            (16, 720., 620.),
+            (9, 1280., 720.),
+            (36, 1440., 900.),
+            (37, 720., 620.),
+            (38, 720., 620.),
+        ] {
+            app.fach_oeffnen(seite);
+            assert!(test_frame(&c, &mut app, w, h, vec![]) > 10);
+            assert_eq!(app.wahl.as_deref(), Some("H-01"));
+            assert_eq!(app.stand.system.stand(&app.plan), key);
+        }
+        assert_eq!(eingang.holzwerk, app.stand.holzwerk);
+        let fund = app.fachsuchen("Bohrung B-510");
+        assert_eq!(fund.len(), 1);
+        app.fund_oeffnen(&fund[0]);
+        assert_eq!(app.platz.seite(), 35);
+        assert_eq!(app.module.werkziel, Some(holzwerk::Auswahl::Bohrung(0, 1)));
+        assert!(test_frame(&c, &mut app, 1280., 720., vec![]) > 10);
+        assert_eq!(app.wahl.as_deref(), Some("H-01"));
+        assert_eq!(eingang.holzwerk, app.stand.holzwerk);
+        app.fach_oeffnen(35);
+        let vorher = app.stand.clone();
+        Arc::make_mut(app.stand.holzwerk.as_mut().unwrap())
+            .daten
+            .notiz = "Nachtrag".into();
+        app.merke(vorher, "Werkplanung");
+        assert!(app.offen());
+        app.rueck(false);
+        assert_eq!(app.stand.holzwerk, eingang.holzwerk);
+        app.rueck(true);
+        assert_eq!(app.stand.holzwerk.as_ref().unwrap().daten.notiz, "Nachtrag");
+        app.agenten.oeffnen();
+        assert!(test_frame(&c, &mut app, 720., 620., vec![]) > 10);
+        assert!(app.agenten.offen());
+    }
+    #[test]
     fn fenster_und_navigation() {
         for (w, h) in [(1440., 900.), (1280., 720.), (980., 680.), (720., 620.)] {
             let c = Context::default();
@@ -1444,6 +1869,314 @@ mod tests {
             app.details = true;
             test_frame(&c, &mut app, w, h, vec![]);
         }
+    }
+    #[test]
+    fn messlinie_und_auflager_auch_vor_dem_lauf_auffindbar() {
+        use crate::raum::Ziel;
+        let c = Context::default();
+        let mut a = App::neu(&c, Plan::neu(), false, None);
+        let alt = a.stand.clone();
+        let s = &mut a.stand.system;
+        s.teile.push(crate::system::Körper {
+            id: "P".into(),
+            flaeche: true,
+            rolle: crate::bilanz::Rolle::Tragend,
+            kontur: vec![[0.; 3], [3., 0., 0.], [3., 2., 0.], [0., 2., 0.]],
+            ..Default::default()
+        });
+        s.auflagerflaechen.push(crate::polster::Auflager {
+            id: "P".into(),
+            name: "Nordost".into(),
+            mitte: [1., 1., 0.],
+            ..Default::default()
+        });
+        s.schnitte = Some(crate::bauwerkslauf::schnitte::Plan {
+            ebenen: vec![crate::bauwerkslauf::schnitte::raum::Kasten::vorschlag(
+                "Nordkante".into(),
+                [0.; 3],
+            )],
+            linien: vec![crate::bauwerkslauf::schnitte::Linie {
+                id: "P".into(),
+                name: "Brüstung West".into(),
+                a: [0.; 3],
+                b: [3., 0., 0.],
+                positive_seite: true,
+                netzkante: false,
+                anschluss: true,
+                band: [0., 0.22],
+                stationen_m: vec![0.22, 2.78],
+            }],
+            ..Default::default()
+        });
+        a.merke(alt, "Messlinie");
+        let eingabe = a.stand.clone();
+        for (wort, z) in [
+            ("Auflagerflaeche Nordost", Ziel::Polster(0)),
+            ("Bruestung West", Ziel::Schnitt(0, 0)),
+            ("Anschlussraum Nordkante", Ziel::Anschlussraum(0)),
+        ] {
+            a.suche.wort = wort.into();
+            a.suchwerkzeug(a.treffer()[0].3.unwrap());
+            assert_eq!(a.raum.auswahl, Some(z));
+            assert_eq!(a.wahl.as_deref(), Some("P"));
+            assert!(a.hinweis.as_ref().is_some_and(|x| x.1));
+            for (w, h) in [(720., 620.), (1280., 720.), (1440., 900.)] {
+                test_frame(&c, &mut a, w, h, vec![]);
+            }
+            assert!(eingabe == a.stand);
+        }
+        assert!(a.anschlussraum_start("Südkante").is_err());
+        assert!(a.anschlussraum_start("Nordkante").is_err());
+        let k = a.stand.system.schnitte.as_mut().unwrap().ebenen[0]
+            .kasten
+            .as_mut()
+            .unwrap();
+        k.halb_m = [0.6, 0.3, 0.2];
+        k.grundlage = "Probe an der Plattenecke".into();
+        let lage = a.stand.clone();
+        a.anschlussraum_start("Nordkante").unwrap();
+        assert_eq!(a.raum.auswahl, Some(Ziel::Anschlussraum(0)));
+        for (w, h) in [(720., 620.), (1280., 720.), (1440., 900.)] {
+            test_frame(&c, &mut a, w, h, vec![]);
+        }
+        a.raum.anschlussbox(None);
+        assert!(a.stand == lage);
+        a.stand = eingabe.clone();
+        a.anfordern(Aktion::Neu, &c);
+        assert!(a.bestaetigung.take().is_some());
+        assert!(a.offen());
+        a.rueck(false);
+        assert!(!a.offen());
+        a.rueck(true);
+        assert!(eingabe == a.stand);
+    }
+    #[test]
+    fn suche_verwendet_denselben_gesamtlauf_und_schuetzt_die_skizze() {
+        use crate::{
+            bilanz::Rolle,
+            raum::Modus,
+            system::{Körper, Lager, Last},
+        };
+        let c = Context::default();
+        let mut a = App::neu(&c, Plan::neu(), false, None);
+        let s = &mut a.stand.system;
+        s.name = "Suchprobe".into();
+        s.revision = "A".into();
+        s.teile.push(Körper {
+            id: "B".into(),
+            rolle: Rolle::Tragend,
+            gesperrt: true,
+            punkte: Some([[0.; 3], [4., 0., 0.]]),
+            versatz: Some([0.; 3]),
+            gelenke: Some([false; 2]),
+            nu: Some(0.2),
+            e_gpa: 31.,
+            b: 0.26,
+            h: 0.45,
+            material: "Synthetisch".into(),
+            ..Default::default()
+        });
+        s.lager.push(Lager {
+            ort: [0.; 3],
+            fix: [true; 6],
+            ..Default::default()
+        });
+        for (fall, z) in [("Eigen", -5.), ("Nutz", -8.)] {
+            s.lasten.push(Last {
+                fall: fall.into(),
+                id: "B".into(),
+                v: [0., 0., z],
+                punkt: Some([4., 0., 0.]),
+                ..Default::default()
+            });
+        }
+        let suche = |a: &mut App, wort: &str| {
+            a.suche.wort = wort.into();
+            let id = a.treffer()[0].3.unwrap();
+            a.suchwerkzeug(id);
+        };
+        a.suche.wort = "B".into();
+        assert_eq!(a.treffer()[0].2, Some(0));
+        suche(&mut a, "My Stab");
+        assert!(a
+            .hinweis
+            .as_ref()
+            .is_some_and(|(t, e)| *e && t.contains("gesamte Gebäude")));
+        a.stand.system.pruefer = "Synthetischer Vergleich".into();
+        let key = a.stand.system.stand(&a.plan);
+        a.stand.system.bestaetigt = key.clone();
+        a.ansicht_3d(Modus::U(0), None).unwrap();
+        let beobachtung = a.platz.bildnetz(&key).unwrap().punkte.as_ptr();
+        suche(&mut a, "Stab Biegemoment My");
+        test_frame(&c, &mut a, 1280., 720., vec![]);
+        assert_eq!(a.raum.modus, Modus::Stab(4));
+        suche(&mut a, "Nutz");
+        test_frame(&c, &mut a, 1280., 720., vec![]);
+        test_frame(&c, &mut a, 1280., 720., vec![]);
+        assert_eq!(a.raum.modus, Modus::Stab(4));
+        let m = a.platz.bildnetz(&key).unwrap();
+        assert_eq!(m.faelle[a.raum.fall], "Nutz");
+        assert_eq!(m.punkte.as_ptr(), beobachtung);
+        assert_eq!(key, a.stand.system.stand(&a.plan));
+        suche(&mut a, "Netzqualitaet Stablaenge");
+        test_frame(&c, &mut a, 1280., 720., vec![]);
+        assert_eq!(a.raum.modus, Modus::Qualitaet(5));
+        suche(&mut a, "3d stab zeichnen");
+        suche(&mut a, "Nutz");
+        assert!(a.raum.entwurf.aktiv());
+        a.raum.entwurf.abbrechen();
+        a.stand.system.teile[0].b += 0.1;
+        suche(&mut a, "Nutz");
+        assert!(a
+            .hinweis
+            .as_ref()
+            .is_some_and(|(t, e)| *e && t.contains("geändert")));
+    }
+    #[test]
+    fn werkzeuge_und_inspektor() {
+        let c = Context::default();
+        let mut a = App::neu(&c, Plan::neu(), false, None);
+        a.weg(Seite::Arbeit);
+        let taste = |key, modifiers| Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        test_frame(&c, &mut a, 1440., 900., vec![]);
+        test_frame(
+            &c,
+            &mut a,
+            1440.,
+            900.,
+            vec![taste(Key::S, Modifiers::NONE)],
+        );
+        assert_eq!(a.wahl.as_deref(), Some("L-1"));
+        assert!(a.offen());
+        assert_eq!(a.historie.len(), 1);
+        a.rueck(false);
+        assert!(a.stand.system.teile.is_empty());
+        a.rueck(true);
+        assert_eq!(a.stand.system.teile.len(), 1);
+        a.werkzeug(Werkzeug::Grundriss);
+        test_frame(
+            &c,
+            &mut a,
+            720.,
+            620.,
+            vec![taste(Key::J, Modifiers::COMMAND)],
+        );
+        assert!(a.details && a.rahmen.agent);
+        assert!(c.wants_keyboard_input());
+        test_frame(&c, &mut a, 720., 620., vec![taste(Key::F, Modifiers::NONE)]);
+        assert_eq!(a.stand.system.teile.len(), 1);
+        a.suche.wort = "Agent".into();
+        assert_eq!(a.treffer()[0].0, "KI-Agent");
+        a.werkzeug(Werkzeug::Nachweis);
+        test_frame(&c, &mut a, 1280., 720., vec![]);
+        assert_eq!(a.platz.seite(), usize::MAX);
+    }
+    #[test]
+    fn orte_in_der_raumansicht_setzen_und_zuruecknehmen() {
+        let c = Context::default();
+        let mut a = App::neu(&c, Plan::neu(), false, None);
+        let taste = |key| Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let frame = |app: &mut App, events| {
+            c.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440., 900.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.zeichnen(ctx),
+            )
+        };
+        let klick = |app: &mut App, pos: Pos2| {
+            let _ = frame(app, vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                let _ = frame(
+                    app,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+        };
+        let _ = frame(&mut a, vec![]);
+        let start = frame(&mut a, vec![])
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == "Fläche zeichnen" => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("Einstieg über die 3D-Arbeitsfläche");
+        klick(&mut a, start);
+        assert!(a.raum.gross && a.raum.entwurf.aktiv());
+        let _ = frame(&mut a, vec![taste(Key::Escape)]);
+        assert!(!a.raum.entwurf.aktiv() && !a.offen());
+        let _ = frame(&mut a, vec![taste(Key::D)]);
+        assert!(a.raum.gross);
+        let _ = frame(&mut a, vec![taste(Key::F)]);
+        assert!(a.raum.entwurf.aktiv());
+        klick(&mut a, pos2(520., 465.));
+        let _ = frame(&mut a, vec![taste(Key::Escape)]);
+        assert!(!a.raum.entwurf.aktiv() && !a.offen());
+        let _ = frame(&mut a, vec![taste(Key::S)]);
+        klick(&mut a, pos2(500., 492.));
+        klick(&mut a, pos2(748., 450.));
+        let out = frame(&mut a, vec![]);
+        let anlegen = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == "Stab übernehmen" => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("Stab muss nach zwei Rasterpunkten anlegbar sein");
+        klick(&mut a, anlegen);
+        assert!(
+            a.raum.gross && a.offen() && !a.raum.entwurf.aktiv(),
+            "Klick bei {anlegen:?}, 3D {}, offen {}, Werkzeug aktiv {}, Hinweis {:?}",
+            a.raum.gross,
+            a.offen(),
+            a.raum.entwurf.aktiv(),
+            a.hinweis
+        );
+        assert_eq!(a.wahl.as_deref(), Some("L-1"));
+        assert_ne!(
+            a.stand.system.teile[0].punkte.unwrap()[0],
+            a.stand.system.teile[0].punkte.unwrap()[1]
+        );
+        test_frame(&c, &mut a, 720., 620., vec![]);
+        a.anfordern(Aktion::Beispiel, &c);
+        assert!(a.bestaetigung.take().is_some());
+        a.rueck(false);
+        assert!(!a.offen());
+        a.rueck(true);
+        assert_eq!(a.stand.system.teile.len(), 1);
+        a.suchstart(&c);
+        a.suche.wort = "3d · lastbild".into();
+        test_frame(&c, &mut a, 1280., 720., vec![]);
+        test_frame(&c, &mut a, 1280., 720., vec![taste(Key::Enter)]);
+        assert!(a.raum.gross && a.raum.modus == crate::raum::Modus::Last);
     }
     #[test]
     fn suche_und_rueckweg() {
@@ -1494,7 +2227,7 @@ mod tests {
             app.weg(z);
             test_frame(&c, &mut app, 1280., 720., vec![]);
         }
-        app.astra();
+        app.agent();
         assert!(app.stand.markierung.is_none());
         assert_eq!(
             app.stand.vorschlag.as_deref(),
@@ -1502,12 +2235,12 @@ mod tests {
         );
     }
     #[test]
-    fn astra_und_aufgabenschutz() {
+    fn agent_und_aufgabenschutz() {
         let c = Context::default();
         let mut app = App::neu(&c, Plan::beispiel(), true, None);
         app.stand.notiz = "Eigene Notiz".into();
         let alt = app.stand.clone();
-        app.astra();
+        app.agent();
         let neu = app.stand.clone();
         assert_ne!(alt, neu);
         assert!(app.offen());

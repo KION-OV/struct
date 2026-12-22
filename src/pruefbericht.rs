@@ -7,8 +7,17 @@ use std::{
     io::Write as _,
     path::Path,
 };
+mod bauteile;
+mod bauwerk;
+mod beleg;
 mod diagramm;
+mod erdbeben;
 mod fach;
+mod feld;
+mod kontrollschnitt;
+mod lastplan;
+pub(crate) mod mappe;
+mod vergleich;
 type R<T> = Result<T, String>;
 const LIMIT: usize = 128 * 1024 * 1024;
 fn esc(v: &str) -> String {
@@ -90,7 +99,9 @@ fn kopf(d: &V, out: &mut String) -> R<()> {
         || d["syntheticAssumptions"] == true
         || s["norm"]["probe"] == true
         || d["source"]["beispiel"] == true;
-    let status = if probe {
+    let status = if d["referenceOnly"] == true {
+        "Rechenvergleich · idealisiertes Referenzmodell"
+    } else if probe {
         "Synthetischer Rechenfall"
     } else if d["reviewed"] == true {
         "Ergebnis als geprüft markiert"
@@ -113,6 +124,11 @@ fn kopf(d: &V, out: &mut String) -> R<()> {
         out.push_str("<p class='warn'>Keine klassifizierten Bemessungskombinationen. Freie Lastfälle und Kombinationen separat einordnen.</p>")
     }
     let _ = write!(out, "<p>{}</p>", txt(&s["annahmen"]));
+    if s["innenrotation"] == true {
+        out.push_str("<p><b>Isotrope Dreiecksschalen mit inneren Rotationen</b> · zwei eliminierte Drehungen je Element, Schubansatz nach Lee, Lee und Bathe (2014), Gl. 13–17, δ = 0,0001. N konstant, Q affin, M quadratisch. Mittelpunktwerte sind Flächenmittel, keine örtlichen Momentenextrema. Modell- und Netzabhängigkeit gesondert beurteilen.</p>");
+    } else if !seq(&d["faces"]).is_empty() {
+        out.push_str("<p>Standard-Schalenansatz mit Kantenschub. Konzentrierte Lasteinleitungen und einspringende Ecken gesondert prüfen.</p>");
+    }
     out.push_str("<div class='zahlen'>");
     for (name, k) in [
         ("Knoten", "pointsM"),
@@ -127,7 +143,23 @@ fn kopf(d: &V, out: &mut String) -> R<()> {
             seq(&d[k]).len()
         );
     }
-    out.push_str("</div><nav><a href='#nachweise'>Nachweise</a><a href='#modell'>Modell</a><a href='#last'>Einwirkungen</a><a href='#kombi'>Kombinationen</a><a href='#fem'>Gebäudelauf</a><a href='#reaktionen'>Lager</a><a href='#schnitt'>Schnittgrößen</a><a href='#details'>Fachberechnungen</a></nav>");
+    out.push_str("</div><nav><a href='#nachweise'>Nachweise</a><a href='#modell'>Modell</a><a href='#lastbuch'>Lastmanager</a><a href='#last'>Einwirkungen</a><a href='#kombi'>Kombinationen</a><a href='#kennwerte'>GZT und GZG</a><a href='#fem'>Gebäudelauf</a><a href='#reaktionen'>Lager</a><a href='#schnitt'>Schnittgrößen</a><a href='#details'>Fachberechnungen</a></nav>");
+    if d["meshStudy"].is_object() {
+        out.push_str("<p><a href='#netzstudie'>Gegenrechnung mit feinerem Netz</a></p>");
+    }
+    if d["memberEnvelopes"].is_object() {
+        out.push_str(
+            "<p><a href='#bauteilwerte'>Schnittgrößen und Verformungen je Bauteil</a></p>",
+        );
+    }
+    if d["referenceComparison"].is_object() {
+        out.push_str("<p><a href='#nachvollzug'>Systemableitung und Lastwege</a> · <a href='#lastbelege'>Lastquellen</a> · <a href='#referenzen'>Vergleich mit Berechnung oder Messung</a></p>");
+    }
+    if d["sectionBalance"].is_object() {
+        out.push_str(
+            "<p><a href='#kontrollschnitt'>Gebäudeschnitte, Verformung und Rechenziele</a></p>",
+        );
+    }
     diagramm::modell(d, out)?;
     let art = match d["analysis"].as_str() {
         Some("linear") => "Lineare Elastizität".to_string(),
@@ -264,6 +296,13 @@ fn einwirkungen(d: &V, out: &mut String) -> R<()> {
             "Eigengewicht".into()
         } else if !v["punkt"].is_null() {
             format!("Einzellast bei XYZ {} m", txt(&v["punkt"]))
+        } else if let Some(q) = v.get("raum").filter(|q| !seq(&q["kontur"]).is_empty()) {
+            format!(
+                "{} · {} · Grundriss {} m²",
+                txt(&q["raum"]),
+                txt(&q["herkunft"]),
+                txt(&q["lage"]["flaeche"])
+            )
         } else if v["linie"].is_object() {
             let q = &v["linie"];
             format!(
@@ -300,6 +339,8 @@ fn einwirkungen(d: &V, out: &mut String) -> R<()> {
                 txt(&v["moment"]),
                 txt(if brand {
                     &v["brandbeleg"]
+                } else if v["raum"].is_object() {
+                    &v["raum"]["quelle"]
                 } else {
                     &v["quelle"]
                 }),
@@ -379,9 +420,19 @@ fn faktoren(v: &V) -> String {
 }
 
 fn familie<'a>(d: &'a V) -> BTreeMap<&'a str, &'a str> {
-    seq(&d["designBasis"]["combinations"])
+    seq(&d["loadManager"]["cases"])
         .iter()
-        .filter_map(|v| Some((v["case"].as_str()?, v["kind"].as_str()?)))
+        .filter_map(|v| {
+            Some((
+                v["case"].as_str()?,
+                crate::bauwerkslauf::titel(v["family"].as_str()?),
+            ))
+        })
+        .chain(
+            seq(&d["designBasis"]["combinations"])
+                .iter()
+                .filter_map(|v| Some((v["case"].as_str()?, v["kind"].as_str()?))),
+        )
         .collect()
 }
 fn lauf(d: &V, out: &mut String) -> R<()> {
@@ -520,7 +571,7 @@ fn schnitt(d: &V, out: &mut String) -> R<()> {
     }
     let faces = seq(&d["faces"]);
     if !faces.is_empty() {
-        out.push_str("<h3>Schalenmitten</h3><p>Je Teilfläche und Fallgruppe sind die größten Beträge der acht Komponenten mit ihrem Vorzeichen ausgewiesen. Jede Zeile enthält nur gleichzeitig auftretende Werte am selben Dreieck. Positive Momente ziehen im lokalen FEM-System an +Z. In REBAR gilt nach der Übergabe die umgekehrte Momentenkonvention. Membran- und Querkräfte in kN/m, Biege- und Drillmomente in kNm/m.</p>");
+        out.push_str("<h3>Schalenmitten</h3><p>Je Teilfläche und Fallgruppe sind die größten Beträge der acht Komponenten mit ihrem Vorzeichen ausgewiesen. Jede Zeile enthält nur gleichzeitig auftretende Werte am selben Dreieck. Positive Momente ziehen im lokalen FEM-System an +Z. In der Bewehrungsplanung gilt für die Verlegung die umgekehrte Momentenkonvention. Membran- und Querkräfte in kN/m, Biege- und Drillmomente in kNm/m.</p>");
         let gruppen = familie(d);
         let mut zuordnung: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         for (i, t) in faces.iter().enumerate() {
@@ -579,11 +630,23 @@ fn html(d: &V) -> R<String> {
     let mut out = String::new();
     kopf(d, &mut out)?;
     fach::uebersicht(d, &mut out)?;
+    bauwerk::kennwerte(d, &mut out)?;
+    bauteile::ausgabe(d, &mut out)?;
     modell(d, &mut out)?;
+    bauwerk::system(d, &mut out)?;
+    beleg::system(d, &mut out)?;
+    bauwerk::lastbuch(d, &mut out)?;
     einwirkungen(d, &mut out)?;
+    beleg::lasten(d, &mut out)?;
+    erdbeben::zeigen(d, &mut out)?;
     lauf(d, &mut out)?;
     schnitt(d, &mut out)?;
+    kontrollschnitt::abschnitt(d, &mut out)?;
+    vergleich::abschnitt(d, &mut out)?;
+    beleg::referenz(d, &mut out)?;
+    feld::abschnitt(d, &mut out)?;
     fach::details(d, &mut out)?;
+    detailplanung(d, &mut out)?;
     let _=write!(out,"<footer><a href='#anfang'>KIONOV.struct · Nach oben</a><p>Rechenstand <code>{}</code></p><p>Der Druckbericht fasst den Modellstand und die Fachberechnungen zusammen. Die vollständigen numerischen Ausgangsdaten und alle Stützstellen sind im zugehörigen JSON-Bericht verfügbar. Änderungen am Modell oder an den Bemessungsdaten erfordern eine neue Auswertung.</p></footer></main></body></html>",txt(&d["run"]));
     begrenzen(&out)?;
     Ok(out)
@@ -607,6 +670,91 @@ pub fn speichern(path: &Path, d: &V) -> R<()> {
     drop(file);
     if std::fs::read(path).map_err(|e| e.to_string())? != data.as_bytes() {
         return Err("Die HTML-Datei weicht beim Wiederlesen ab.".into());
+    }
+    Ok(())
+}
+fn detailplanung(d: &V, out: &mut String) -> R<()> {
+    let f = &d["detailing"];
+    if f.is_null() {
+        return Ok(());
+    }
+    if f["schema"] != "kionov.struct-detailing/1"
+        || f["run"] != d["run"]
+        || f["designApproved"] != false
+        || !f["release"].is_null()
+    {
+        return Err("Stand der Ausführungsplanung abweichend.".into());
+    }
+    titel(out, "ausfuehrung", "Ausführungsplanung");
+    out.push_str("<p>Das Tragwerk enthält Fachentwürfe. Der Laufbezug beschreibt die Herkunft der Schnittgrößen. Für die Ausführung sind die Detailprüfungen und gesonderten Freigaben erforderlich.</p>");
+    let e = &f["reinforcement"];
+    if !e.is_null() {
+        let _ = write!(
+            out,
+            "<h3>Bewehrung</h3><p>{} Zuordnungen · Entwurfsstand <code>{}</code></p>",
+            txt(&e["items"]),
+            txt(&e["digest"])
+        );
+        tabelle(out, "Bereich|Laufbezug|Rechenstände|Abgleich der Bemessung");
+        for x in seq(&e["assignments"]) {
+            let mut quellen = seq(&x["references"]).iter().map(txt).collect::<Vec<_>>();
+            quellen.sort();
+            quellen.dedup();
+            let zustand = match x["state"].as_str() {
+                Some("linked") => "Zugeordnet",
+                Some("outdated") => "Veraltet · Ausgabe gesperrt",
+                _ => "Kein Laufbezug",
+            };
+            zeile(
+                out,
+                &[
+                    txt(&x["area"]),
+                    zustand.into(),
+                    quellen.join("<br>"),
+                    txt(&x["basis"]["anlass"]),
+                ],
+            );
+        }
+        ende(out);
+    }
+    let h = &f["workshop"];
+    if !h.is_null() {
+        let _ = write!(
+            out,
+            "<h3>Holzwerkplanung und Abbund</h3><p>Entwurfsstand <code>{}</code></p>",
+            txt(&h["digest"])
+        );
+        for z in seq(&h["outdated"]) {
+            let _ = write!(out, "<p>Abgleich erforderlich · {}</p>", txt(z));
+        }
+        for g in seq(&h["assemblies"]) {
+            let _ = write!(
+                out,
+                "<h4>{} · Revision {} · {} Stifte</h4>",
+                txt(&g["group"]),
+                txt(&g["revision"]),
+                txt(&g["fasteners"])
+            );
+            tabelle(out,"Werkteil|Bauteil|Einbauort XYZ [mm]|Maße [mm]|Winkel [°]|Bohrungen|Geometrie bestätigt");
+            for x in seq(&g["parts"]) {
+                zeile(
+                    out,
+                    &[
+                        "part",
+                        "source",
+                        "originMm",
+                        "sizeMm",
+                        "rotationDeg",
+                        "drillings",
+                        "geometryConfirmed",
+                    ]
+                    .map(|k| txt(&x[k])),
+                );
+            }
+            ende(out);
+            let _=write!(out,"<p>{} Prüfbefunde zu den Verbindungen. Details im JSON-Bericht und in der Werkplanung.</p>",seq(&g["findings"]).len());
+            begrenzen(out)?;
+        }
     }
     Ok(())
 }

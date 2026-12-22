@@ -1,4 +1,4 @@
-//! Rücklauf eines bestätigten REBAR-Stützenplans. Alle Einwirkungen und
+//! Rücklauf eines bestätigten Bewehrungsplans der Stütze. Alle Einwirkungen und
 //! Nachweise stammen weiter aus dem aktuell geöffneten STRUCT-System.
 use super::*;
 use crate::{plan::Plan, system::hash};
@@ -129,7 +129,7 @@ fn in_mm(p: [f64; 3]) -> R<[i32; 3]> {
     let q = p.map(|x| (1000. * x).round() as i32);
     pruefen(
         p.into_iter().zip(q).all(|(x, y)| nahe(x * 1000., y as f64)),
-        "REBAR benötigt Achs- und Versatzkoordinaten in ganzen Millimetern.",
+        "Die Bewehrungsplanung benötigt Achs- und Versatzkoordinaten in ganzen Millimetern.",
     )?;
     Ok(q)
 }
@@ -205,16 +205,16 @@ impl Kontext<'_> {
         )?;
         pruefen(
             doc["schema"] == SCHEMA && doc["designApproved"] == false,
-            "Stützenplan aus REBAR als JSON exportieren.",
+            "Stützenplan im Bereich Bewehrung als JSON exportieren.",
         )?;
         let wert = doc
             .as_object_mut()
             .and_then(|d| d.remove("returnHash"))
-            .ok_or("Prüfwert fehlt. Stützenplan in REBAR erneut als JSON ausgeben.")?;
+            .ok_or("Prüfwert fehlt. Stützenplan im Bereich Bewehrung erneut als JSON ausgeben.")?;
         let plan = kennung(&wert)?;
         pruefen(
             plan == hash(&doc),
-            "Der Stützenplan wurde nach der Ausgabe verändert. In REBAR erneut exportieren.",
+            "Der Stützenplan wurde nach der Ausgabe verändert. Im Bereich Bewehrung erneut exportieren.",
         )?;
         let eingang = &doc["input"];
         pruefen(
@@ -238,7 +238,7 @@ impl Kontext<'_> {
                 .ok_or("Stützenkennung fehlt.")?;
             pruefen(
                 ids.insert(id.trim()),
-                "Mehrfache Stützenkennung im REBAR-Plan.",
+                "Mehrfache Stützenkennung im Bewehrungsplan.",
             )?;
             if id == t.id {
                 wahl = Some((x, z))
@@ -299,7 +299,7 @@ impl Kontext<'_> {
             "Korbdaten fehlen.",
         )?;
         geaendert["modell"]["korb"] = ursprung["modell"]["korb"].clone();
-        pruefen(geaendert==*ursprung,"Nur den Bewehrungskorb in REBAR ändern. Lasten und Bemessungsvorgaben gehören zum STRUCT-Lauf.")?;
+        pruefen(geaendert==*ursprung,"Nur den Bewehrungskorb im Bereich Bewehrung ändern. Lasten und Bemessungsvorgaben gehören zum STRUCT-Lauf.")?;
         let mut k: Korb = serde_json::from_value(vorgeschlagen.clone())
             .map_err(|e| format!("Korbdaten prüfen. {e}"))?;
         pruefen(
@@ -354,6 +354,7 @@ impl Kontext<'_> {
 
 #[derive(Default)]
 pub(super) struct Dialog {
+    intern: bool,
     pfad: String,
     vorschau: Option<Vergleich>,
     meldung: Option<R<String>>,
@@ -400,7 +401,7 @@ impl Vergleich {
         for h in &self.neu.offen {
             ui.colored_label(ui.visuals().warn_fg_color, h);
         }
-        ui.small(format!("{} offene Hinweise im REBAR-Plan. Bügelschluss, Verankerung und Querkräfte gesondert prüfen.",self.offen));
+        ui.small(format!("{} offene Hinweise im Bewehrungsplan. Bügelschluss, Verankerung und Querkräfte gesondert prüfen.",self.offen));
         ui.collapsing("Prüfwerte", |ui| {
             ui.label(format!("Stützenplan · {}", self.beleg.plan));
             ui.label(format!("Korb · {}", self.beleg.korb));
@@ -413,13 +414,14 @@ impl Dialog {
         ui: &mut Ui,
         v: &mut Eingabe,
         belege: &mut Belege,
+        intern: Option<&crate::module::Eisen>,
         k: Kontext<'_>,
     ) -> bool {
         let id = &k.t.id;
         let mut geaendert = false;
         if let Some(b) = belege.get(id).filter(|b| b.ziel == v.schluessel(k.run, id)) {
             ui.small(format!(
-                "Korb aus REBAR · {}. Die Detailprüfung erfolgt in REBAR.",
+                "Korb aus der Bewehrungsplanung · {}. Die Detailprüfung erfolgt im Bereich Bewehrung.",
                 b.korb
             ));
         } else {
@@ -435,8 +437,23 @@ impl Dialog {
                 "Bemessung gewechselt oder geändert. Den Korb erneut vergleichen.".into(),
             ));
         }
-        egui::CollapsingHeader::new("Korb aus REBAR").id_salt(("korbwechsel",id)).show(ui,|ui|{
-            ui.label("Bestätigten Stützenplan als JSON wählen. Der Vergleich verwendet die Schnittgrößen dieses FEM-Laufs und die in REBAR verlegten Lagen.");
+        let aus_akte = || -> R<Value> {
+            let b = intern.ok_or("Bewehrungsentwurf fehlt.")?;
+            if !b.aktuell(k.s, k.p, bewehrung::Bereich::Stuetzen) {
+                return Err("Stützenkorb mit dem aktuellen Lauf abgleichen.".into());
+            }
+            b.daten.korbplan(&b.plan(k.p)?)
+        };
+        egui::CollapsingHeader::new("Stützenkorb aus der Bewehrungsplanung").id_salt(("korbwechsel",id)).show(ui,|ui|{
+            ui.label("Die verlegten Lagen werden mit denselben Schnittgrößen aus dem bestätigten Lauf verglichen.");
+            if ui.add_enabled(intern.is_some(),egui::Button::new("Korb aus diesem Projekt vergleichen")).clicked(){
+                self.intern=true;
+                match aus_akte().and_then(|d|k.vergleichen(v,d)){
+                    Ok(a)=>{self.vorschau=Some(a);self.meldung=None;}
+                    Err(e)=>{self.vorschau=None;self.meldung=Some(Err(e));}
+                }
+            }
+            ui.small("Oder einen bisherigen Stützenplan als JSON wählen.");
             #[cfg(windows)]
             if ui.button("Stützenplan auswählen").clicked(){
                 if let Some(datei)=rfd::FileDialog::new().add_filter("Stützenplan", &["json"]).pick_file(){
@@ -450,6 +467,7 @@ impl Dialog {
                 self.meldung=None;
             }
             if ui.button("Stablage und Tragfähigkeit vergleichen").clicked(){
+                self.intern=false;
                 match laden(&self.pfad).and_then(|d|k.vergleichen(v,d)){
                     Ok(a)=>{self.vorschau=Some(a);self.meldung=None;}
                     Err(e)=>{self.vorschau=None;self.meldung=Some(Err(e));}
@@ -465,11 +483,12 @@ impl Dialog {
                 });
                 if anwenden{
                     let vergleich=&a.beleg;
-                    self.meldung=Some(laden(&self.pfad).and_then(|d|k.vergleichen(v,d)).and_then(|neu|{
+                    let neu=if self.intern{aus_akte()}else{laden(&self.pfad)};
+                    self.meldung=Some(neu.and_then(|d|k.vergleichen(v,d)).and_then(|neu|{
                         pruefen(*vergleich==neu.beleg,"Der Plan oder Entwurf hat sich seit der Vorschau geändert. Erneut vergleichen.")?;
                         neu.uebernehmen(id,v,belege);
                         geaendert=true;
-                        Ok("Korb übernommen. Annahmen prüfen und erneut bestätigen. Anschließend den neuen STRUCT-Bericht in REBAR einlesen.".into())
+                        Ok("Korb übernommen. Annahmen prüfen und erneut bestätigen. Anschließend die Bewehrung mit der aktualisierten Bemessung abgleichen.".into())
                     }));
                     self.vorschau=None;
                 }else if abbrechen{

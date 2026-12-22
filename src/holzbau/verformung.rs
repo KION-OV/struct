@@ -34,7 +34,7 @@ pub(super) fn pruefen(felder: &[Feld], laenge: f64) -> R<()> {
     Ok(())
 }
 
-pub(super) fn korrespondierend<'a>(
+pub(crate) fn korrespondierend<'a>(
     f: &Fall,
     basis: &Ansatz,
     faelle: &'a [Fall],

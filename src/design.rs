@@ -261,6 +261,20 @@ impl Workspace {
         access(a, "Ansicht oder Bauteil suchen", None)
     }
     pub fn destination(&self, ui: &mut Ui, link: Link, active: bool, text: bool) -> Response {
+        let symbol = link.icon;
+        self.destination_mit(ui, link, active, text, |p, c, f| {
+            self.icon(p, c, symbol, 19., f)
+        })
+    }
+    /// Dieselbe Zeile, Tastatursteuerung und Auswahl für eigene Fachzeichen.
+    pub fn destination_mit(
+        &self,
+        ui: &mut Ui,
+        link: Link,
+        active: bool,
+        text: bool,
+        zeichen: impl FnOnce(&Painter, Pos2, Color32),
+    ) -> Response {
         let row = 44.;
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), row), Sense::hover());
         let a = ui.interact(r, Id::new(("KIONOV-Bereich", link.id)), Sense::click());
@@ -276,15 +290,13 @@ impl Workspace {
                 AQUA,
             );
         }
-        self.icon(
+        zeichen(
             p,
             if text {
                 r.left_center() + vec2(22., 0.)
             } else {
                 r.center()
             },
-            link.icon,
-            19.,
             if active { AQUA } else { ON_DARK },
         );
         if text {

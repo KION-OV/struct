@@ -123,7 +123,7 @@ fn probleme<'a>(v: &'a V, p: &mut BTreeSet<&'a str>, flags: &mut bool) {
 }
 pub(super) fn uebersicht(d: &V, out: &mut String) -> R<()> {
     titel(out, "nachweise", "Nachweisübersicht");
-    out.push_str("<p>Die Liste erfasst die im Rechenlauf vorhandenen Fachmodule. Der Eintrag „nicht angesetzt“ sagt nichts darüber aus, ob der Nachweis erforderlich ist. Blockierte und offene Nachweise vor einer Verwendung klären. Die Ergebnisse von REBAR sind getrennt zu prüfen.</p>");
+    out.push_str("<p>Die Liste erfasst die im Rechenlauf vorhandenen Fachmodule. Der Eintrag „nicht angesetzt“ sagt nichts darüber aus, ob der Nachweis erforderlich ist. Blockierte und offene Nachweise vor einer Verwendung klären. Die Ergebnisse der Bewehrungsplanung sind getrennt zu prüfen.</p>");
     tabelle(out, "Bereich|Objekt|Bearbeitungsstand und Hinweise");
     for &(k, name, feld) in BEREICHE {
         let daten = eintraege(&d[k], feld);

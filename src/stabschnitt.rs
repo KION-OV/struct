@@ -89,6 +89,52 @@ fn schnitt(v: &[f64; 12], q: Punkt, x: f64) -> [f64; 6] {
         -v[5] + x * (v[1] + 0.5 * q[1] * x),
     ]
 }
+impl Fall {
+    /// Dieselbe Station in einer zweiten Diskretisierung. Bei einem Sprung
+    /// dürfen nur Werte derselben Seite verglichen werden. Liefert für eine
+    /// ungerichtete Feldprobe genau auf einem Knoten None. Beide Grenzwerte
+    /// werden dann von den Proben des anderen Netzes aus ausgewertet.
+    pub(crate) fn gegenprobe(&self, x: f64, seite: &str) -> R<Option<Probe>> {
+        let i = self.samples.partition_point(|p| p.x_m < x - EPS);
+        let treffer = self.samples[i..].iter().take_while(|p| p.x_m <= x + EPS);
+        if let Some(q) = treffer
+            .clone()
+            .find(|p| p.side == seite || p.side == "inside")
+        {
+            return Ok(Some(*q));
+        }
+        if seite == "inside" && treffer.count() > 0 {
+            return Ok(None);
+        }
+        let a = i
+            .checked_sub(1)
+            .and_then(|i| self.samples.get(i))
+            .ok_or("Vergleich vor dem Stabanfang.")?;
+        let b = self
+            .samples
+            .get(i)
+            .ok_or("Vergleich hinter dem Stabende.")?;
+        if a.element_index != b.element_index || !(a.x_m < x && x < b.x_m) {
+            return Err("Kein eindeutiges Stabintervall im Kontrollnetz.".into());
+        }
+        // auswerten lässt nur eine über den ganzen geraden Stab konstante
+        // Linienlast zu. Der Bezug darf daher an einer inneren Probe liegen.
+        let q = *self
+            .q
+            .first()
+            .ok_or("Lastansatz für den Stabvergleich fehlt.")?;
+        let mut start = [0.; 12];
+        for (v, w) in start.iter_mut().zip(a.values) {
+            *v = -w;
+        }
+        Ok(Some(Probe {
+            x_m: x,
+            element_index: a.element_index,
+            side: "inside",
+            values: schnitt(&start, q, x - a.x_m),
+        }))
+    }
+}
 pub fn auswerten(t: &Körper, m: &Netz, l: &Lauf, indices: &[usize]) -> R<Reihe> {
     if let Some(e) = grenze(t) {
         return Err(e.into());
@@ -220,11 +266,14 @@ pub fn achsen(d: Punkt) -> [Punkt; 3] {
 }
 impl Reihe {
     fn grenzen(&self, j: usize, m: &Netz, start: usize) -> [(usize, usize); 2] {
+        self.vergleich(j, m, start, false)
+    }
+    fn vergleich(&self, j: usize, m: &Netz, start: usize, alle: bool) -> [(usize, usize); 2] {
         let mut min = (start, 0);
         let mut max = min;
         let wert = |(k, i): (usize, usize)| self.cases[k].samples[i].values[j];
         for (k, c) in self.cases.iter().enumerate() {
-            if m.familie(k) != m.familie(start) {
+            if !alle && m.familie(k) != m.familie(start) {
                 continue;
             }
             for (i, p) in c.samples.iter().enumerate() {
@@ -254,10 +303,16 @@ impl Reihe {
                 );
                 h[*name] = json!({"min":min,"max":max});
             }
-            if m.design.is_empty() {
-                v["sectionExtremes"] = h;
-            } else {
-                v["sectionExtremesByFamily"][gruppe] = h;
+            v["sectionExtremesByFamily"][gruppe] = h;
+        }
+        // Rückwärtskompatibilität für unklassifizierte Altberichte. Die
+        // fachliche Darstellung verwendet die einzeln getrennten Gruppen.
+        if m.design.is_empty() && !m.faelle.is_empty() {
+            for (j, name) in NAMEN.iter().enumerate() {
+                let [min, max] = self.vergleich(j, m, 0, true).map(
+                    |(k, i)| json!({"case":self.cases[k].case,"sample":self.cases[k].samples[i]}),
+                );
+                v["sectionExtremes"][*name] = json!({"min":min,"max":max});
             }
         }
     }
@@ -347,23 +402,40 @@ impl Anzeige {
         });
         self.wert = Some(j);
         let unit = if j < 3 { "kN" } else { "kNm" };
-        let [min, max] = r.grenzen(j, m, *fall);
+        // Bei alten, unklassifizierten Projekten kann eine freie Kombination
+        // direkt vom Basisfall aus geöffnet werden. Beide Vergleiche bleiben
+        // sichtbar und getrennt. Nie Maxima aus GZT und GZG zusammenfassen.
         let mut wechsel = None;
-        for (name, (k, i)) in [("Minimum", min), ("Maximum", max)] {
-            let c = &r.cases[k];
-            let a = c.samples[i];
-            if ui
-                .button(format!(
-                    "{name} {:+.5} {unit} · {} · {:.5} m {} · E{}",
-                    a.values[j],
-                    c.case,
-                    a.x_m,
-                    seite(a.side),
-                    a.element_index
-                ))
-                .clicked()
-            {
-                wechsel = Some((k, i));
+        let frei = m.design.is_empty() && m.basisanzahl > 0 && m.basisanzahl < m.faelle.len();
+        let start = if frei {
+            vec![m.basisanzahl, 0]
+        } else {
+            vec![*fall]
+        };
+        for erste in start {
+            let [min, max] = r.grenzen(j, m, erste);
+            let gruppe = m.familie(erste);
+            ui.small(match gruppe {
+                "Freie Fälle" => "Basisfälle · keine Bemessungskombination",
+                "Freie Kombinationen" => "Freie Kombinationen · nicht klassifiziert",
+                x => crate::bauwerkslauf::titel(x),
+            });
+            for (name, (k, i)) in [("Minimum", min), ("Maximum", max)] {
+                let c = &r.cases[k];
+                let a = c.samples[i];
+                if ui
+                    .button(format!(
+                        "{name} {:+.5} {unit} · {} · {:.5} m {} · E{}",
+                        a.values[j],
+                        c.case,
+                        a.x_m,
+                        seite(a.side),
+                        a.element_index
+                    ))
+                    .clicked()
+                {
+                    wechsel = Some((k, i));
+                }
             }
         }
         if let Some((k, i)) = wechsel {
@@ -373,6 +445,7 @@ impl Anzeige {
         }
         let c = &r.cases[*fall];
         let len = c.samples.last().unwrap().x_m;
+        let [min, max] = r.grenzen(j, m, *fall);
         let amp = [min, max]
             .map(|(k, i)| r.cases[k].samples[i].values[j].abs())
             .into_iter()

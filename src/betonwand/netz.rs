@@ -30,7 +30,7 @@ fn flaeche(v: &[P]) -> f64 {
         .abs()
         * 0.5
 }
-fn clip(mut pts: Vec<P>, grenzen: [f64; 4]) -> Vec<P> {
+pub(crate) fn clip(mut pts: Vec<P>, grenzen: [f64; 4]) -> Vec<P> {
     for (i, c) in grenzen.into_iter().enumerate() {
         let j = i / 2;
         let d = |p: P| (p[j] - c) * if i % 2 == 0 { 1. } else { -1. };
@@ -176,7 +176,15 @@ impl Geometrie {
         let [r, t, m] = sym(p[3], p[4], p[5]);
         [x, y, s, r, t, m, a * p[6] + b * p[7], c * p[6] + d * p[7]]
     }
-    pub fn schnitte(&self, w: &Wand, werte: &[[f64; 8]]) -> R<Vec<Value>> {
+    pub fn welt(&self, [x, z]: P) -> Punkt {
+        std::array::from_fn(|j| self.null[j] + x * self.achsen[0][j] + z * self.achsen[1][j])
+    }
+    pub fn schnitte(
+        &self,
+        w: &Wand,
+        werte: &[[f64; 8]],
+        verlauf: Option<&[crate::fem::Verlauf]>,
+    ) -> R<Vec<Value>> {
         let [links, rechts, unten, oben] = self.bereich;
         let mut zz = vec![unten, (unten + oben) * 0.5, oben];
         zz.extend(&w.schnitte);
@@ -189,7 +197,7 @@ impl Geometrie {
                     continue;
                 }
                 let mut stuecke = vec![];
-                for (f, p) in self.felder.iter().zip(werte) {
+                for (i, (f, p)) in self.felder.iter().zip(werte).enumerate() {
                     let mut xx = vec![];
                     for j in 0..3 {
                         let a = f.dreieck[j];
@@ -204,7 +212,14 @@ impl Geometrie {
                     }
                     if let [a, b] = xx[..] {
                         if (a - b).abs() > EPS {
-                            stuecke.push((a.min(b), a.max(b), f.index, p))
+                            // Qv ist auf diesem Stück affin. Das Integral wird
+                            // durch die Auswertung in der Streckenmitte exakt.
+                            let q = if let Some(v) = verlauf {
+                                self.drehen(v[i].bei(self.welt([(a + b) * 0.5, z])))
+                            } else {
+                                *p
+                            };
+                            stuecke.push((a.min(b), a.max(b), f.index, q))
                         }
                     }
                 }

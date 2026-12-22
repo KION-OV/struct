@@ -10,7 +10,7 @@ Diese Bilder stammen aus dem Windows-Build. Die Größen bezeichnen logische Fen
 
 ### Arbeitsplatz
 
-Fenster mit Projekt, Fachinhalt, Auswahl und Astra.
+Fenster mit Projekt, Fachinhalt, Auswahl und KI-Agent.
 
 ![Arbeitsplatz](Arbeitsplatz.png)
 
@@ -28,7 +28,7 @@ Der Arbeitsbereich mit kurzer Fensterhöhe. Die Fachinhalte sind scrollbar.
 
 ### 720 × 620
 
-Die Bereiche öffnen über ein Menü. Auswahl und Astra liegen unter Details.
+Die Bereiche öffnen über ein Menü. Auswahl und KI-Agent liegen unter Details.
 
 ![720 × 620](Schmal.png)
 

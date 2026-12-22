@@ -122,7 +122,7 @@ struct Modell<'a> {
     de: bool,
 }
 impl Modell<'_> {
-    fn pruefen(&self, p: [f64; 8], art: &str) -> R<(Value, f64)> {
+    fn pruefen(&self, p: [f64; 8], art: &str) -> R<(Value, f64, [f64; 2])> {
         let Self {
             w,
             r,
@@ -215,6 +215,7 @@ impl Modell<'_> {
         eta = eta.max(strebe);
         let mut dirs = vec![];
         let mut sum_v = 0.;
+        let mut widerstand = [0.; 2];
         let mut offen = vec![];
         for j in 0..2 {
             let a = [0, 1].map(|i| w.stahl[i][j].a());
@@ -246,6 +247,7 @@ impl Modell<'_> {
                         + r.k1 * sig_cp)
                         .max(0.);
                 let v = p[6 + j].abs();
+                widerstand[j] = vrd;
                 if vrd > 0. {
                     sum_v += v / vrd
                 } else if v > 1e-9 {
@@ -315,6 +317,7 @@ impl Modell<'_> {
         Ok((
             json!({"eta":eta,"unresolved":offen,"criteriaMet":eta<=1.&&offen.is_empty(),"diagonal":{"layers":schub,"sigma":sigma,"limit":grenze,"eta":strebe,"tieNM":zusatz},"directions":dirs,"etaShearSum":sum_v,"detailing":konstr,"stability":if uls{json!({"lambda":lambda,"limit":lim,"slender":schlank,"n":rel,"omega":omega,"Kr":kr,"Kphi":kphi,"ei":ei,"e2":e2,"eMin":emin,"Madd":dm,"high":hoch})}else{Value::Null}}),
             eta,
+            widerstand,
         ))
     }
 }
@@ -323,6 +326,9 @@ impl Wand {
     pub(super) fn rechnen(&self, e: &Eingabe, s: &System, run: &str, f: Fem) -> R<Value> {
         let t = self.basis(e, s, run)?;
         let (m, l) = f.ok_or("Bestätigten Gesamtmodelllauf öffnen")?;
+        if m.innenrotation {
+            return Err(crate::schalenexport::FELDGRENZE.into());
+        }
         let n = s.norm.as_ref().unwrap();
         if m.regelstand != hash(&(n, &m.design, &s.kombinationen))
             || l.faelle.len() != m.faelle.len()
@@ -348,6 +354,8 @@ impl Wand {
         let mut faelle = vec![];
         let mut count = [0; 4];
         let mut max = 0f64;
+        let mut rand_max: Option<(f64, usize, usize)> = None;
+        let mut rand_fehler = vec![];
         let mut key = (0, 0);
         let mut offen = vec![];
         let aktuell = self.key(e, run) == self.stand;
@@ -424,6 +432,7 @@ impl Wand {
             }
             let mut zeilen = Vec::new();
             let mut werte = vec![];
+            let mut verlauf = Vec::with_capacity(g.felder.len());
             let mut spitze = 0f64;
             let mut pos = 0;
             for (i, f) in g.felder.iter().enumerate() {
@@ -433,9 +442,11 @@ impl Wand {
                 }
                 let p = g.drehen(raw);
                 werte.push(p);
-                let (v, eta) = match modell.pruefen(p, d.kind) {
+                let vf = crate::fem::Verlauf::neu(m, fall, f.index)?;
+                verlauf.push(vf);
+                let (v, eta, vr) = match modell.pruefen(p, d.kind) {
                     Ok(a) => a,
-                    Err(x) => (json!({"criteriaMet":false,"blocked":x}), 0.),
+                    Err(x) => (json!({"criteriaMet":false,"blocked":x}), 0., [0.; 2]),
                 };
                 if v["criteriaMet"] != true {
                     probleme.push([j, f.index])
@@ -448,10 +459,57 @@ impl Wand {
                     max = eta;
                     key = (faelle.len(), i)
                 }
-                zeilen.push(json!({"element":f.index,"raw":raw,"wall":p,"check":v}));
+                let mut row = json!({"element":f.index,"raw":raw,"wall":p,"check":v});
+                if d.kind == "ULS_STR" {
+                    // N, M und damit beide VRdc sind im Dreieck konstant.
+                    // Die konvexe Summe der beiden Beträge affiner Funktionen
+                    // nimmt ihr Maximum an einer Ecke des Restpolygons an.
+                    let mut ecken = vec![];
+                    let mut peak = None;
+                    let mut gesperrt = false;
+                    for hz in netz::clip(f.dreieck.to_vec(), g.bereich) {
+                        let ort = g.welt(hz);
+                        let a = g.drehen(vf.bei(ort));
+                        let q = [a[6], a[7]];
+                        let mut u = 0.;
+                        let mut leer = false;
+                        for k in 0..2 {
+                            if vr[k] > 0. {
+                                u += q[k].abs() / vr[k]
+                            } else if q[k].abs() > 1e-9 {
+                                leer = true
+                            }
+                        }
+                        if !u.is_finite() {
+                            return Err("Ungültige Querkraftausnutzung am Feldrand".into());
+                        }
+                        if (leer && !gesperrt)
+                            || leer == gesperrt && peak.is_none_or(|(u0, _)| u > u0)
+                        {
+                            peak = Some((u, ecken.len()));
+                        }
+                        gesperrt |= leer;
+                        ecken.push(
+                            json!({"hzM":hz,"xyzM":ort,"QhQv":q,"etaSum":(!leer).then_some(u)}),
+                        );
+                    }
+                    let (u, k) = peak.ok_or("Kein auswertbarer Wandbereich")?;
+                    if gesperrt || u > 1. {
+                        rand_fehler.push([j, f.index])
+                    }
+                    let score = if gesperrt { f64::INFINITY } else { u };
+                    if rand_max.is_none_or(|(x, _, _)| score > x) {
+                        rand_max = Some((score, faelle.len(), i))
+                    }
+                    row["fieldShear"] = json!({"vertices":ecken,"governingVertex":k,"VRdc":vr,"eta":(!gesperrt).then_some(u),"capacityMissing":gesperrt});
+                }
+                zeilen.push(row);
             }
-            let schnitte = g.schnitte(self, &werte)?;
-            faelle.push(json!({"caseIndex":j,"combination":d,"eta":spitze,"governingRow":pos,"rows":zeilen,"cuts":schnitte}));
+            // Unveränderte Mittelpunktdaten für den reproduzierbaren
+            // Abgleich mit der Bewehrung im Format kionov.rc-wall/1.
+            let schnitte = g.schnitte(self, &werte, None)?;
+            let exakt = g.schnitte(self, &werte, Some(&verlauf))?;
+            faelle.push(json!({"caseIndex":j,"combination":d,"eta":spitze,"governingRow":pos,"rows":zeilen,"cuts":schnitte,"fieldCuts":exakt}));
         }
         if count.contains(&0) {
             return Err(
@@ -459,8 +517,12 @@ impl Wand {
                     .into(),
             );
         }
+        if !rand_fehler.is_empty() {
+            offen.push("Querkraft im angeschnittenen Dreiecksbereich überschritten oder ohne nachweisbare Reserve")
+        }
+        let (u, fi, ri) = rand_max.ok_or("STR-Querkraftprüfung fehlt")?;
         Ok(
-            json!({"sourceId":parent,"storey":t.geschoss,"material":t.material,"thicknessMm":h,"fcd":fcd,"fyd":fyd,"mesh":g,"reinforcement":self.stahl.map(|s|s.map(Stab::a)),"axisDistanceMm":([0,1]).map(|i|[0,1].map(|j|self.lage(i,j))),"AsMinDirectTensionPerFace":500.*h*self.fct/self.fyk,"assumptions":["§6.5 · Zwei 45°-Druckfelder bei ±h/4. Je Richtung addierte Zugbänder, verbleibende Breite aus Strebenanteil.","§6.1 · Dehnungsebene mit Parabel-Rechteck, εc2 / εcu2 = 2 / 3,5 ‰. M-Grenzen bei gleichem N.","§5.8.8 · Vertikalstreifen, e2 = Kr Kφ εyd l₀²/(8·0,45d). Zusatzmoment in beiden Richtungen.","§6.2.2 · Σ |Q|/VRdc ohne günstige Druckwirkung.","§7 · Gerissene elastische Streifen. Rissabschätzung ohne Zugversteifung. As,min je Seite mindestens 0,5 Ac fct,eff/fyk.","§9.6 · detailing = [Kriterium, Zähler, Nenner, Ausnutzung], erst −n, dann +n."],"cases":faelle,"eta":max,"governingCaseRow":key,"open":offen,"failedCaseElement":probleme,"reviewCurrent":aktuell,"criteriaMet":offen.is_empty()&&probleme.is_empty(),"designApproved":false}),
+            json!({"fieldShear":{"eta":u.is_finite().then_some(u),"governingCaseRow":[fi,ri],"failedCaseElement":rand_fehler,"scope":"fieldCuts integriert das affine Schubfeld. cuts, check und eta bleiben Mittelpunktwerte zum Datenabgleich."},"sourceId":parent,"storey":t.geschoss,"material":t.material,"thicknessMm":h,"fcd":fcd,"fyd":fyd,"mesh":g,"reinforcement":self.stahl.map(|s|s.map(Stab::a)),"axisDistanceMm":([0,1]).map(|i|[0,1].map(|j|self.lage(i,j))),"AsMinDirectTensionPerFace":500.*h*self.fct/self.fyk,"assumptions":["§6.5 · Zwei 45°-Druckfelder bei ±h/4. Je Richtung addierte Zugbänder, verbleibende Breite aus Strebenanteil.","§6.1 · Dehnungsebene mit Parabel-Rechteck, εc2 / εcu2 = 2 / 3,5 ‰. M-Grenzen bei gleichem N.","§5.8.8 · Vertikalstreifen, e2 = Kr Kφ εyd l₀²/(8·0,45d). Zusatzmoment in beiden Richtungen.","§6.2.2 · Σ |Q|/VRdc ohne günstige Druckwirkung.","§7 · Gerissene elastische Streifen. Rissabschätzung ohne Zugversteifung. As,min je Seite mindestens 0,5 Ac fct,eff/fyk.","§9.6 · detailing = [Kriterium, Zähler, Nenner, Ausnutzung], erst −n, dann +n."],"cases":faelle,"eta":max,"governingCaseRow":key,"open":offen,"failedCaseElement":probleme,"reviewCurrent":aktuell,"criteriaMet":offen.is_empty()&&probleme.is_empty(),"designApproved":false}),
         )
     }
 }

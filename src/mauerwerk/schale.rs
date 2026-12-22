@@ -57,6 +57,7 @@ struct Teil {
     element: usize,
     von: f64,
     bis: f64,
+    z: f64,
 }
 fn linie(
     m: &Netz,
@@ -94,6 +95,7 @@ fn linie(
                     element: i,
                     von: a.min(c),
                     bis: a.max(c),
+                    z,
                 })
             }
         }
@@ -113,14 +115,28 @@ fn linie(
     }
     Ok(teile)
 }
-fn integrieren(teile: &[Teil], werte: &[[f64; 8]], b: f64, ax: [Punkt; 3], x: Punkt) -> R<Schnitt> {
+fn integrieren(
+    teile: &[Teil],
+    m: &Netz,
+    f: &crate::fem::Fall,
+    b: f64,
+    ax: [Punkt; 3],
+    x: Punkt,
+    start: Punkt,
+) -> R<Schnitt> {
     let [u, v, _] = ax;
     let (a, c) = (u[2], v[2]);
     let (r, s) = (dot(u, x), dot(v, x));
     let mut sum = Schnitt::default();
     for p in teile {
+        // Der Schwerpunkt ist im Allgemeinen kein Punkt auf der
+        // Schnittlinie. Das affine Q und auch die quadratischen
+        // Biegemomente der angereicherten Platte exakt integrieren.
+        let feld = crate::fem::Verlauf::neu(m, f, p.element)?;
+        let [l, c0, r0] = [p.von, 0.5 * (p.von + p.bis), p.bis]
+            .map(|s| feld.bei([start[0] + s * x[0], start[1] + s * x[1], p.z]));
         let [nx, ny, nxy, mx, my, mxy, qx, qy] =
-            *werte.get(p.element).ok_or("Schalenergebnis fehlt")?;
+            std::array::from_fn(|j| (l[j] + 4. * c0[j] + r0[j]) / 6.);
         let dx = p.bis - p.von;
         let normal = -(nx * a * a + ny * c * c + 2. * nxy * a * c) * dx;
         sum.n += normal;
@@ -179,7 +195,7 @@ pub(super) fn lesen(id: &str, s: &System, (m, l): (&Netz, &Lauf)) -> R<(Vec<Fall
             .ok_or("Fall fehlt im Netz")?;
         let mut werte = [Schnitt::default(); 4];
         for (a, row) in werte.iter_mut().zip(&linien) {
-            *a = integrieren(row, &l.faelle[i].mitte, b, ax, x)?
+            *a = integrieren(row, m, &l.faelle[i], b, ax, x, start)?
         }
         out.push(Fall {
             name: k.case.clone(),
@@ -190,6 +206,6 @@ pub(super) fn lesen(id: &str, s: &System, (m, l): (&Netz, &Lauf)) -> R<(Vec<Fall
     }
     Ok((
         out,
-        json!({"origin":start,"horizontal":x,"vertical":Z,"basis":ax,"cuts":linien,"material":t.material,"storey":t.geschoss,"E_MPa":t.e_gpa*1000.,"method":"triangle-centroid constant, line integration","rules":m.regelstand}),
+        json!({"origin":start,"horizontal":x,"vertical":Z,"basis":ax,"cuts":linien,"material":t.material,"storey":t.geschoss,"E_MPa":t.e_gpa*1000.,"method":"one-sided raw triangle field, Simpson line integral","innerRotations":m.innenrotation,"rules":m.regelstand}),
     ))
 }

@@ -354,3 +354,24 @@ impl Sicht {
         });
     }
 }
+
+impl Sicht {
+    pub(crate) fn formen(
+        &self,
+        v: &Eingabe,
+        b: &Basis,
+        run: &str,
+    ) -> Option<crate::raum::Satz<'_>> {
+        let (key, daten) = self.erg.as_ref()?;
+        if b.erforderlich != Some(true) || b.vertikal != Some(true) || *key != schluessel(v, b, run)
+        {
+            return None;
+        }
+        crate::raum::Satz::modal(
+            key,
+            daten,
+            if self.seite == 0 { self.index } else { 0 },
+            true,
+        )
+    }
+}

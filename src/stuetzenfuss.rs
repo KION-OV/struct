@@ -284,3 +284,73 @@ pub fn ausgabe(v: &Eingabe, s: &System, run: &str, m: &Netz, l: &Lauf) -> Value 
         "review":"Offen","designApproved":false,"coverage":{"assigned":rows.len(),"calculated":rows.len()-blocked,"blockedCount":blocked,"partialCount":rows.iter().filter(|x|x["partial"]==true).count(),"exceededCount":exceed},
         "sources":produkt::quellen(s),"members":rows})
 }
+
+impl Fuss {
+    pub(crate) fn detail3d(&self, t: &Körper) -> R<crate::raum::metall::Bauteile> {
+        use crate::raum::metall::{Bauteile, Platte, Rahmen};
+        let [a, b] = t.punkte.ok_or("Stützenachse festlegen")?;
+        if (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-6 || t.versatz.unwrap_or_default() != [0.; 3] {
+            return Err("Fußplatte benötigt eine senkrechte Achse ohne Versatz".into());
+        }
+        let unten = a[2] > b[2];
+        let r = Rahmen::stab(t, unten)?;
+        let ort = Rahmen {
+            o: r.o,
+            u: if unten { r.v.map(|x| -x) } else { r.v },
+            v: r.n,
+            n: [0., 0., 1.],
+        };
+        let mut bild = Bauteile::default();
+        bild.platten.push(Platte {
+            name: "Fußplatte".into(),
+            rahmen: ort.ab([0., 0., -self.t_mm * 0.5]),
+            mass: [self.b_mm, self.l_mm, self.t_mm],
+            bohrungen: self
+                .ankerorte()
+                .into_iter()
+                .map(|[u, v]| [u, v, self.loch_mm])
+                .collect(),
+            farbe: [88, 132, 167],
+        });
+        let sohle = -self.t_mm - self.beton.t_moertel_mm;
+        let [a, b, c, d] = self.beton.seiten_mm;
+        let h = self.beton.h_mm;
+        if [a, b, c, d, h].iter().all(|v| *v > 0.) {
+            bild.platten.push(Platte {
+                name: "Betonsockel".into(),
+                rahmen: ort.ab([(b - a) / 2., (d - c) / 2., sohle - h * 0.5]),
+                mass: [a + b, c + d, h],
+                bohrungen: Vec::new(),
+                farbe: [174, 189, 201],
+            });
+        }
+        if self.beton.t_moertel_mm > 0. {
+            bild.platten.push(Platte {
+                name: "Verguss unter der Fußplatte".into(),
+                rahmen: ort.ab([0., 0., sohle + self.beton.t_moertel_mm / 2.]),
+                mass: [self.b_mm, self.l_mm, self.beton.t_moertel_mm],
+                bohrungen: Vec::new(),
+                farbe: [203, 189, 147],
+            });
+        }
+        match Anker::aus(self) {
+            Ok(anker) => {
+                for (i, [u, v]) in self.ankerorte().into_iter().enumerate() {
+                    bild.stifte.push((
+                        format!(
+                            "Anker {} · {} · hnom {:.1} mm",
+                            i + 1,
+                            anker.name,
+                            anker.hnom_mm
+                        ),
+                        ort.ort([u, v, sohle - anker.hnom_mm]),
+                        ort.ort([u, v, sohle + anker.ueberstand_mm]),
+                        anker.d_mm,
+                    ));
+                }
+            }
+            Err(e) => bild.hinweise.push(e),
+        }
+        Ok(bild)
+    }
+}

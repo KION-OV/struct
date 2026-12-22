@@ -287,5 +287,5 @@ pub fn ausgabe(e: &Eingabe, s: &System, run: &str, m: &Netz, l: &Lauf) -> Value 
             a
         })
         .collect();
-    json!({"schema":"kionov.prestress/1","input":e,"run":run,"revision":s.revision,"synthetic":s.norm.as_ref().map(|n|n.probe),"beams":beams,"designApproved":false,"units":"x m ab A, Tiefe mm ab OK, Kraft kN, Moment kNm, Spannung MPa (Zug positiv), Dehnung absolut","use":"Zusatzdaten zu memberResults. Keine erneute Gewichtung. Kein freigegebener REBAR-Nachweis."})
+    json!({"schema":"kionov.prestress/1","input":e,"run":run,"revision":s.revision,"synthetic":s.norm.as_ref().map(|n|n.probe),"beams":beams,"designApproved":false,"units":"x m ab A, Tiefe mm ab OK, Kraft kN, Moment kNm, Spannung MPa (Zug positiv), Dehnung absolut","use":"Zusatzdaten zu memberResults. Keine erneute Gewichtung. Keine Freigabe der Bewehrungsplanung."})
 }

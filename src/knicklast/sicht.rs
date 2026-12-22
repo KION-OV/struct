@@ -17,6 +17,42 @@ impl Drop for Sicht {
         self.stoppen();
     }
 }
+fn formstand(e: &Eingabe, run: &str, m: &Netz, l: &Lauf) -> String {
+    hash(&(
+        "Eigenformen/1",
+        run,
+        &e.fall,
+        e.formen,
+        e.innen,
+        l.anzahl,
+        m.punkte.len(),
+        m.staebe.len(),
+        m.schalen.len(),
+    ))
+}
+impl Sicht {
+    pub(crate) fn formen<'a>(
+        &'a self,
+        e: &'a Eingabe,
+        run: &str,
+        m: &Netz,
+        l: &Lauf,
+    ) -> Option<crate::raum::Satz<'a>> {
+        let r = self.fertig.as_ref()?.as_ref().ok()?;
+        if self.schluessel != formstand(e, run, m, l)
+            || r.positiv.is_empty() && r.negativ.is_empty()
+        {
+            return None;
+        }
+        Some(crate::raum::Satz::Knick {
+            key: &self.schluessel,
+            fall: &e.fall,
+            aktiv: self.blick.form,
+            positiv: &r.positiv,
+            negativ: &r.negativ,
+        })
+    }
+}
 impl Sicht {
     fn stoppen(&mut self) {
         if let Some((_, flag)) = self.lauf.take() {
@@ -134,17 +170,7 @@ impl Sicht {
         if vorher != (e.fall.clone(), e.formen, e.innen) {
             e.bestaetigung.clear();
         }
-        let key = hash(&(
-            "Eigenformen/1",
-            run,
-            &e.fall,
-            e.formen,
-            e.innen,
-            l.anzahl,
-            m.punkte.len(),
-            m.staebe.len(),
-            m.schalen.len(),
-        ));
+        let key = formstand(e, run, m, l);
         if self.schluessel != key {
             self.leeren();
             self.schluessel = key;

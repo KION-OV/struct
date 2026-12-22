@@ -312,3 +312,28 @@ mod tests {
         assert!((w.iter().map(|(&i, &a)| m.punkte[i][0] * a).sum::<f64>() - 7.5).abs() < 1e-10);
     }
 }
+
+/// Geometrische Vorschau im 3D-Eingabewerkzeug. Die tatsächlich angesetzten
+/// Knotenanteile entstehen erst am vollständigen FE-Netz in `anteile`.
+impl Linie {
+    pub(crate) fn auf_flaeche(&self, rand: &crate::polygon::Rand) -> R<()> {
+        let mut teile = Vec::new();
+        for &ind in &rand.dreiecke {
+            if let Some(q) = self.schneiden(ind, ind.map(|i| rand.punkte[i]))? {
+                teile.push((q.von, q.bis));
+            }
+        }
+        teile.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut ende = 0f64;
+        for (a, b) in teile {
+            if a > ende + 1e-8 {
+                break;
+            }
+            ende = ende.max(b);
+        }
+        if ende < 1. - 1e-8 {
+            return Err("Strecke liegt außerhalb des Bauteils oder durchquert eine Öffnung".into());
+        }
+        Ok(())
+    }
+}

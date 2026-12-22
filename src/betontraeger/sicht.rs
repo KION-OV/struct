@@ -289,6 +289,12 @@ fn edit(ui: &mut Ui, t: &mut Balken, s: &System, de: bool) {
     }
 }
 impl Sicht {
+    pub(crate) fn zeige_traeger(&mut self, index: usize) {
+        *self = Self {
+            index: index,
+            ..Default::default()
+        };
+    }
     pub fn zeigen(
         &mut self,
         ui: &mut Ui,

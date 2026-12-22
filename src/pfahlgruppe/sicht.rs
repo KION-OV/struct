@@ -3,6 +3,7 @@ use eframe::egui::*;
 #[derive(Default)]
 pub struct Sicht {
     index: usize,
+    sprung_pfahl: Option<usize>,
     wahl: usize,
     fall: usize,
     vorschau: Option<(String, Value)>,
@@ -281,7 +282,15 @@ fn faelle(ui: &mut Ui, g: &mut Gruppe, m: &Netz, s: &System, wahl: &mut usize) {
         );
     }
 }
-fn eingabe(ui: &mut Ui, g: &mut Gruppe, s: &System, run: &str, m: Option<&Netz>, wahl: &mut usize) {
+fn eingabe(
+    ui: &mut Ui,
+    g: &mut Gruppe,
+    s: &System,
+    run: &str,
+    m: Option<&Netz>,
+    wahl: &mut usize,
+    sprung_pfahl: &mut Option<usize>,
+) {
     text(ui, "Gruppenkennung", &mut g.id);
     bild(ui, g, None);
     ui.collapsing("Gutachten und Modellgrenzen",|ui|{
@@ -317,7 +326,13 @@ ui.checkbox(&mut g.modell,"Starre Platte, gelenkige Köpfe, Oberbaureaktionen oh
                 g.bindung.clear()
             }
             if g.bindung == run || g.knoten.is_empty() {
+                if crate::polster::gruppieren(ui, m, &mut g.knoten) {
+                    g.bindung = run.into();
+                }
                 for k in &m.lager {
+                    if crate::polster::einzelwert(m, *k).is_err() {
+                        continue;
+                    }
                     let p = m.punkte[*k];
                     let mut aktiv = g.knoten.contains_key(k);
                     if ui.checkbox(&mut aktiv, format!("K{k} · {p:?}")).changed() {
@@ -346,33 +361,39 @@ ui.checkbox(&mut g.modell,"Starre Platte, gelenkige Köpfe, Oberbaureaktionen oh
             g.typen.push(Default::default())
         }
     });
-    ui.collapsing("Pfahlköpfe relativ zur Plattenmitte", |ui| {
-        let mut i = 0;
-        g.pfaehle.retain_mut(|p| {
-            i += 1;
-            ui.push_id(i, |ui| {
-                text(ui, "Pfahl-ID", &mut p.id);
-                ComboBox::from_label("Typ")
-                    .selected_text(&p.typ)
-                    .show_ui(ui, |ui| {
-                        for t in &g.typen {
-                            ui.selectable_value(&mut p.typ, t.name.clone(), &t.name);
-                        }
-                    });
-                zahlen(ui, &mut p.xy, ["X m", "Y m"]);
-                optional(
-                    ui,
-                    "Freie Setzung mm · abwärts positiv, ggf. 0",
-                    &mut p.frei,
-                );
-                !ui.button("Pfahl entfernen").clicked()
-            })
-            .inner
+    CollapsingHeader::new("Pfahlköpfe relativ zur Plattenmitte")
+        .open(sprung_pfahl.is_some().then_some(true))
+        .show(ui, |ui| {
+            let mut i = 0;
+            g.pfaehle.retain_mut(|p| {
+                i += 1;
+                ui.push_id(i, |ui| {
+                    if *sprung_pfahl == Some(i - 1) {
+                        ui.scroll_to_cursor(Some(Align::Center));
+                        *sprung_pfahl = None;
+                    }
+                    text(ui, "Pfahl-ID", &mut p.id);
+                    ComboBox::from_label("Typ")
+                        .selected_text(&p.typ)
+                        .show_ui(ui, |ui| {
+                            for t in &g.typen {
+                                ui.selectable_value(&mut p.typ, t.name.clone(), &t.name);
+                            }
+                        });
+                    zahlen(ui, &mut p.xy, ["X m", "Y m"]);
+                    optional(
+                        ui,
+                        "Freie Setzung mm · abwärts positiv, ggf. 0",
+                        &mut p.frei,
+                    );
+                    !ui.button("Pfahl entfernen").clicked()
+                })
+                .inner
+            });
+            if ui.button("+ Pfahl").clicked() {
+                g.pfaehle.push(Default::default())
+            }
         });
-        if ui.button("+ Pfahl").clicked() {
-            g.pfaehle.push(Default::default())
-        }
-    });
     ui.collapsing("Wechselseitige Nachgiebigkeit", |ui| {
         ui.label("Nicht eingetragene Paare sind entkoppelt. Annahme im Bettungsbeleg begründen.");
         let mut i = 0;
@@ -525,6 +546,7 @@ impl Sicht {
             run,
             fem.map(|f| f.0),
             &mut self.wahl,
+            &mut self.sprung_pfahl,
         );
         let Some((m, l)) = fem else {
             ui.label("Bestätigten FEM-Lauf laden.");
@@ -554,5 +576,17 @@ impl Sicht {
                 e.gruppen[self.index].stand = key
             }
         }
+    }
+}
+
+impl Sicht {
+    pub(crate) fn sprung(&mut self, i: usize, daten: Option<&Eingabe>) {
+        let Some((index, pfahl)) = daten.and_then(|v| v.ziel(i)) else {
+            return;
+        };
+        self.index = index;
+        self.sprung_pfahl = pfahl;
+        self.wahl = 0;
+        self.fall = 0
     }
 }

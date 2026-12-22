@@ -8,6 +8,41 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 pub type R<T> = Result<T, String>;
+// Die frühere 6.000/12.000-Grenze stammte aus der Profilzerlegung.
+// Für große lineare Modelle begrenzt zusätzlich die tatsächlich ermittelte
+// Besetzung des dünnen Faktors den Speicher, auch bei ungünstiger Kopplung.
+pub(crate) const MAX_KNOTEN: usize = if cfg!(target_pointer_width = "64") {
+    40_000
+} else {
+    10_000
+};
+pub(crate) const MAX_ELEMENTE: usize = if cfg!(target_pointer_width = "64") {
+    80_000
+} else {
+    20_000
+};
+const MAX_ANTWORTEN: usize = if cfg!(target_pointer_width = "64") {
+    3_200_000
+} else {
+    1_000_000
+};
+
+fn netzumfang(m: &Netz, iteration: bool) -> R<()> {
+    let (n, e) = (m.punkte.len(), m.schalen.len() + m.staebe.len());
+    let (kn, el) = if iteration {
+        (6000, 12000)
+    } else {
+        (MAX_KNOTEN, MAX_ELEMENTE)
+    };
+    if n > kn || e > el {
+        return Err(format!("Netz zu groß · {n} Knoten und {e} Elemente, zulässig sind {kn} und {el}. Verdichtung eingrenzen oder Teilung reduzieren."));
+    }
+    let grenze = if iteration { 1_000_000 } else { MAX_ANTWORTEN };
+    if (n + e).saturating_mul(m.faelle.len()) > grenze {
+        return Err(format!("{} Netzobjekte × {} Fälle überschreiten {grenze} Ergebnisse. Fallzahl oder Netz prüfen.", n+e,m.faelle.len()));
+    }
+    Ok(())
+}
 pub fn hash<T: Serialize>(v: &T) -> String {
     format!(
         "sha256:{:x}",
@@ -18,6 +53,8 @@ pub fn hash<T: Serialize>(v: &T) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct System {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) eigenprobe: Option<Box<crate::erdbeben::vergleich::Eingabe>>,
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub modellkennung: String,
@@ -31,18 +68,38 @@ pub struct System {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub linienlager: Vec<crate::linienlager::Linie>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) auflagerflaechen: Vec<crate::polster::Auflager>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub arme: Vec<crate::anschluss::Anschluss>,
     pub lasten: Vec<Last>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raumlasten: Option<Box<crate::lastmanager::Buch>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) wetter: Option<Box<crate::lastmodelle::wetter::Buch>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stuetzwand: Option<crate::stuetzwand::Eingabe>,
     pub kombinationen: Vec<Kombination>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub norm: Option<crate::norm::Ansatz>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub ersatzbeben: Option<Box<crate::erdbeben::ersatz::Ansatz>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub iteration: Option<Iteration>,
     pub teilung: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zielweite: Option<f64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) innenrotation: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) schubkontrolle: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) verdichtung: Vec<crate::netzpruefung::lokal::Bereich>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kontrollnetz: Option<crate::netzpruefung::kontrolle::Vorgabe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) netzfolge: Option<crate::netzpruefung::kontrolle::folge::Auftrag>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schnitte: Option<crate::bauwerkslauf::schnitte::Plan>,
     pub annahmen: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub aenderungen: Vec<String>,
@@ -128,6 +185,8 @@ impl Default for Iteration {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Last {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raum: Option<Box<crate::lastmanager::Stempel>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub thermisch: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -440,7 +499,8 @@ impl System {
                 }
             }
         }
-        if self.lager.is_empty() && self.linienlager.is_empty() {
+        if self.lager.is_empty() && self.linienlager.is_empty() && self.auflagerflaechen.is_empty()
+        {
             let tief = self
                 .teile
                 .iter()
@@ -518,6 +578,12 @@ impl System {
     }
     pub fn netz(&self, p: &Plan) -> R<Netz> {
         self.modell(p, None)?;
+        if let Some(q) = &self.netzfolge {
+            q.pruefen(self)?;
+        }
+        if let Some(b) = &self.ersatzbeben {
+            b.aktuell(self, p)?;
+        }
         for t in self.teile.iter().filter(|t| t.kaltprofil.is_some()) {
             if t.flaeche
                 || t.bogen.is_some()
@@ -528,7 +594,13 @@ impl System {
                 return Err(format!("{} · Kaltprofil nur für gerade Stäbe ohne weiteres Profil oder PLAN-Stahlbetonzuordnung.", t.id));
             }
         }
+        let raumlasten = crate::lastmanager::pruefstand(self, p)?;
         crate::lastmodelle::pruefen(self, p)?;
+        let wetter = self
+            .wetter
+            .as_ref()
+            .map(|b| b.pruefen(self, p))
+            .transpose()?;
         if let Some(v) = &self.stuetzwand {
             v.pruefen(self)?;
         }
@@ -591,6 +663,12 @@ impl System {
         }
         if let Some(a) = &self.norm {
             let design = a.bilden(self)?;
+            if let Some(q) = &wetter {
+                q.fallbildung(&design)?;
+            }
+            if let Some(b) = raumlasten {
+                b.fallbildung(&design)?;
+            }
             for l in self.lasten.iter().filter(|l| l.thermisch) {
                 if !design.iter().any(|k| {
                     k.kind == "ULS_ACC"
@@ -609,8 +687,14 @@ impl System {
             s.norm = None;
             s.kombinationen.extend(design.iter().map(|f| f.kombi()));
             let mut m = s.aus_einwirkungen(p)?;
+            if let Some(q) = &wetter {
+                q.vergleichen(&m)?;
+            }
             m.regelstand = hash(&(a, &design, &self.kombinationen));
             m.design = design;
+            if let Some(b) = &self.ersatzbeben {
+                b.aufbringen(self, &mut m)?;
+            }
             return Ok(m);
         }
         self.aus_einwirkungen(p)
@@ -632,6 +716,16 @@ impl System {
         };
         crate::ideal::dacharme(self, p, &mut m)?;
         self.koppeln(&mut m, &orte)?;
+        m.innenrotation = self.innenrotation;
+        if m.innenrotation
+            && (m.schalen.is_empty()
+                || !m.orthotrop.is_empty()
+                || !m.segmentbasis.is_empty()
+                || m.schalen.iter().any(|t| t.0.len() != 3))
+        {
+            return Err("Schalen mit inneren Rotationen brauchen ebene, isotrope und je Element homogene Dreiecksflächen. Beim Standardansatz bleiben oder die Elementwahl prüfen.".into());
+        }
+        netzumfang(&m, self.iteration.is_some())?;
         for t in self.teile.iter().filter(|t| t.verhalten.is_some()) {
             if t.flaeche || t.bogen.is_some() || t.rolle != Rolle::Tragend {
                 return Err(format!(
@@ -682,7 +776,8 @@ impl System {
                 }
             }
         }
-        if !m.verhalten.is_empty() || !m.kontakt.is_empty() {
+        if !m.verhalten.is_empty() || !m.kontakt.is_empty() || m.polster.iter().any(|q| q.einseitig)
+        {
             let it = self
                 .iteration
                 .ok_or("Unter Netz und Lauf Lastschritte und Konvergenzkontrolle aktivieren")?;
@@ -695,7 +790,11 @@ impl System {
                         .into(),
                 );
             }
-            if (m.verhalten.len() + m.kontakt.len()) * it.schritte * m.faelle.len() > 300000 {
+            if (m.verhalten.len() + m.kontakt.len() + m.polster.len())
+                * it.schritte
+                * m.faelle.len()
+                > 300000
+            {
                 return Err(
                     "Lastschrittprotokoll zu groß · weniger Schritte oder Fälle wählen".into(),
                 );
@@ -706,6 +805,52 @@ impl System {
         }
         crate::brettsperrholz::einsetzen(self, &mut m)?;
         Ok(m)
+    }
+    /// Ein gemeinsamer Ansatz für das Tragwerk und die gesondert untersuchte
+    /// Lagerungsvariante. Die zugelassenen Knoten bestimmt das übergebene Netz.
+    pub(crate) fn lager_einsetzen(
+        &self,
+        m: &mut Netz,
+        anteile: &BTreeMap<String, BTreeMap<usize, f64>>,
+        zulässig: impl Fn(usize, Punkt) -> bool,
+    ) -> R<()> {
+        for l in &self.lager {
+            let i = m.knoten(l.ort);
+            if !zulässig(i, l.ort)
+                || !m.lager.insert(i)
+                || l.feder
+                    .iter()
+                    .enumerate()
+                    .any(|(j, &c)| !c.is_finite() || c < 0. || c > 0. && l.fix[j])
+                || !(l.fix.iter().any(|x| *x) || l.feder.iter().any(|x| *x > 0.))
+            {
+                return Err(format!(
+                    "Lager {:?} · Anschluss, Belegung oder Steifigkeit prüfen",
+                    l.ort
+                ));
+            }
+            m.fix.insert(i, l.fix);
+            m.federn.insert(i, l.feder);
+        }
+        let einzellager = m.lager.clone();
+        crate::linienlager::einsetzen(self, m)?;
+        for t in &self.teile {
+            if let Some(b) = &t.bettung {
+                b.anschliessen(
+                    t,
+                    m,
+                    anteile
+                        .get(&t.id)
+                        .ok_or("Flächenbettung ohne tragende Platte.")?,
+                )?;
+            }
+        }
+        crate::polster::einsetzen(self, m)?;
+        m.verteilt = m.lager.difference(&einzellager).copied().collect();
+        if m.lager.is_empty() {
+            return Err("Keine Lager definiert".into());
+        }
+        Ok(())
     }
     pub(crate) fn linear(&self, p: &Plan, orte: &[[Punkt; 2]]) -> R<Netz> {
         if self.teile.len() > 25000 || self.lasten.len() > 4096 || self.lager.len() > 6000 {
@@ -741,10 +886,15 @@ impl System {
         }
         let mut m = Netz::default();
         m.faelle = self.faelle();
+        if self.ersatzbeben.is_some() {
+            m.faelle
+                .extend(crate::erdbeben::ersatz::FAELLE.map(str::to_string));
+        }
         if m.faelle.is_empty() || m.faelle.iter().any(|x| x.trim().is_empty()) {
             return Err("Lastfall mit Kennung ergänzen".into());
         }
         let basis = m.faelle.clone();
+        m.basisanzahl = basis.len();
         for k in &self.kombinationen {
             if k.name.trim().is_empty()
                 || m.faelle.contains(&k.name)
@@ -851,9 +1001,22 @@ impl System {
                 }
             }
         }
-        let mut linien = crate::schnitt::sammeln(&ringe, &anschluesse, &mut anker)?;
+        let messkanten = crate::bauwerkslauf::schnitte::netzlinien(self)?;
+        let mut gemeinsam = anschluesse.clone();
+        for (kennung, a, b) in &messkanten {
+            anker.extend([*a, *b]);
+            gemeinsam.push((kennung, *a, *b));
+        }
+        let mut linien = crate::schnitt::sammeln(&ringe, &gemeinsam, &mut anker)?;
         crate::ideal::dachlinien(self, p, &mut anker, &mut linien)?;
         let mut vorab = crate::polygon::gemeinsam(&ringe, &mut anker, &linien, self.zielweite)?;
+        crate::netzpruefung::lokal::verdichten(
+            &self.verdichtung,
+            self.schnitte.as_ref(),
+            &mut vorab,
+            &mut anker,
+            self.teilung,
+        )?;
         for (t, a, b) in aktiv {
             let weights = anteile.entry(t.id.clone()).or_default();
             let d = minus(b, a);
@@ -928,46 +1091,15 @@ impl System {
             if weights.is_empty() {
                 return Err(format!("{} · keine Elemente übrig", t.id));
             }
-            if m.punkte.len() > 6000 || m.staebe.len() + m.schalen.len() > 12000 {
-                return Err("Netz zu groß · Teilung reduzieren".into());
-            }
+            netzumfang(&m, self.iteration.is_some())?;
         }
-        for l in &self.lager {
-            let i = m.knoten(l.ort);
-            if (!anteile.values().any(|w| w.contains_key(&i))
-                && !orte.iter().any(|[a, _]| norm(minus(*a, l.ort)) < 1e-9))
-                || !m.lager.insert(i)
-                || l.feder
-                    .iter()
-                    .enumerate()
-                    .any(|(j, &c)| c < 0. || c > 0. && l.fix[j])
-                || !(l.fix.iter().any(|x| *x) || l.feder.iter().any(|x| *x > 0.))
-            {
-                return Err(format!(
-                    "Lager {:?} · Anschluss, Belegung oder Steifigkeit prüfen",
-                    l.ort
-                ));
-            }
-            m.fix.insert(i, l.fix);
-            m.federn.insert(i, l.feder);
-        }
-        crate::linienlager::einsetzen(self, &mut m)?;
-        for t in &self.teile {
-            if let Some(b) = &t.bettung {
-                b.anschliessen(
-                    t,
-                    &mut m,
-                    anteile
-                        .get(&t.id)
-                        .ok_or("Flächenbettung ohne tragende Platte.")?,
-                )?;
-            }
-        }
-        if m.lager.is_empty() {
-            return Err("Keine Lager definiert".into());
-        }
+        self.lager_einsetzen(&mut m, &anteile, |i, p| {
+            anteile.values().any(|w| w.contains_key(&i))
+                || orte.iter().any(|[a, _]| norm(minus(*a, p)) < 1e-9)
+        })?;
         let mut eigen = BTreeSet::new();
-        for l in &self.lasten {
+        m.eingabezeilen = vec![[0.; 6]; self.lasten.len()];
+        for (zeile, l) in self.lasten.iter().enumerate() {
             // Für Ad ohne direkte Ersatzkraft bleibt der Lastvektor null.
             // Der Ereignisfaktor gehört trotzdem zur außergewöhnlichen Kombination.
             if l.thermisch {
@@ -1025,6 +1157,17 @@ impl System {
             }
             let fall = basis.iter().position(|k| k == &l.fall).unwrap();
             if punkt.is_none() && !t.flaeche {
+                let [a, b]: [Punkt; 2] = t.eckpunkte().try_into().map_err(|_| {
+                    format!("{} · keine eindeutige Stabachse zur Lastbilanz.", t.id)
+                })?;
+                let laenge = crate::fem::norm(minus(b, a));
+                let [x, y, z] = v.map(|d| d * laenge);
+                crate::bauwerkslauf::schnitte::addiere(
+                    &mut m.eingabezeilen[zeile],
+                    [x, y, z, 0., 0., 0.],
+                    plus(a, b).map(|d| 0.5 * d),
+                    1.,
+                );
                 let q = m
                     .linien
                     .entry(t.id.clone())
@@ -1038,7 +1181,9 @@ impl System {
                 }
                 continue;
             }
-            let zonen = if let Some(b) = l.gewichtshoehe {
+            let zonen = if let Some(q) = l.raum.as_ref().filter(|r| !r.kontur.is_empty()) {
+                Some(q.netz(&l.id, &m)?)
+            } else if let Some(b) = l.gewichtshoehe {
                 Some(crate::streckenlast::band(&m, t, l, b)?)
             } else if let Some(q) = &l.linie {
                 q.pruefen(l, t)?;
@@ -1050,6 +1195,14 @@ impl System {
                 if punkt.is_some_and(|k| k != i) {
                     continue;
                 }
+                let [x, y, z] = v;
+                let [mx, my, mz] = moment;
+                crate::bauwerkslauf::schnitte::addiere(
+                    &mut m.eingabezeilen[zeile],
+                    [x, y, z, mx, my, mz],
+                    m.punkte[i],
+                    if punkt.is_some() { 1. } else { a },
+                );
                 for (j, &z) in v
                     .iter()
                     .chain(&moment)
@@ -1057,12 +1210,23 @@ impl System {
                     .filter(|(_, v)| **v != 0.)
                 {
                     let f = z * if punkt.is_some() { 1. } else { a };
-                    if m.lasten.len() > 1_000_000 {
-                        return Err("Zu viele Lastanteile".into());
+                    // Auch gegenläufige Beiträge einzeln halten. Aus einer
+                    // saldierten Kraft ließe sich z.B. die Eignung für die
+                    // Erdbebenmasse nicht mehr sicher ableiten.
+                    let grenze = if self.iteration.is_some() {
+                        1_000_000
+                    } else {
+                        MAX_ANTWORTEN
+                    };
+                    if m.lasten.len() >= grenze {
+                        return Err(format!("Mehr als {grenze} Knotenlastanteile einschließlich Kombinationen. Laststellungen und Netzumfang prüfen."));
                     }
                     m.lasten.push((i, j, f, fall));
                     for (k, c) in self.kombinationen.iter().enumerate() {
                         if let Some(r) = c.faktoren.get(&l.fall) {
+                            if m.lasten.len() >= grenze {
+                                return Err(format!("Mehr als {grenze} Knotenlastanteile einschließlich Kombinationen. Laststellungen und Netzumfang prüfen."));
+                            }
                             m.lasten.push((i, j, f * r, k + basis.len()))
                         }
                     }
@@ -1070,10 +1234,25 @@ impl System {
             }
         }
         if let Some(v) = &self.stuetzwand {
+            let anfang = m.lasten.len();
             v.aufbringen(self, &mut m, &basis)?;
+            for &(i, j, x, k) in &m.lasten[anfang..] {
+                if k >= m.basisanzahl {
+                    continue;
+                }
+                let mut a = [0.; 6];
+                a[j] = x;
+                crate::bauwerkslauf::schnitte::addiere(
+                    m.sonderlasten.entry(k).or_default(),
+                    a,
+                    m.punkte[i],
+                    1.,
+                );
+            }
         }
-        if (m.punkte.len() + m.schalen.len() + m.staebe.len()) * m.faelle.len() > 1_000_000 {
-            return Err("Über eine Million Netzobjekte × Fälle · Fallzahl oder Netz prüfen".into());
+        netzumfang(&m, self.iteration.is_some())?;
+        if let Some(v) = &self.schnitte {
+            v.pruefen(self, &m)?;
         }
         Ok(m)
     }
@@ -1148,13 +1327,63 @@ impl System {
     }
     pub fn fortschreiben(&self, alt: &Plan, neu: &Plan) -> Self {
         let mut s = System::quelle(neu);
+        s.eigenprobe = self.eigenprobe.clone();
+        if s.eigenprobe.is_some() {
+            s.aenderungen.push(
+                "Schwingungsvergleich · Massen, Messpunkte und Bezugsformen erneut zuordnen."
+                    .into(),
+            );
+        }
         s.teilung = self.teilung;
         s.zielweite = self.zielweite;
+        s.innenrotation = self.innenrotation;
+        s.schubkontrolle = self.schubkontrolle;
+        s.kontrollnetz = self.kontrollnetz.clone();
+        s.netzfolge = self.netzfolge.clone();
+        s.wetter = self.wetter.clone();
+        if s.wetter.is_some() {
+            s.aenderungen.push("Gebäudelasten · Dach und Fassade, Öffnungen und Wetterstellungen an der neuen Revision prüfen und erneut übernehmen.".into());
+        }
+        if let Some(v) = s.kontrollnetz.as_mut().and_then(|v| v.lagerbild.as_mut()) {
+            v.zuordnung.clear();
+            for f in &mut v.flaechen {
+                f.beleg.clear();
+            }
+            s.aenderungen.push("Zweite Lagerannahme · Punkte, Tragflächen, Beleg und Zuständigkeit nach dem Wechsel der PLAN-Revision prüfen.".into());
+        }
+        s.verdichtung = self.verdichtung.clone();
+        s.schnitte = self.schnitte.clone();
+        if let Some(plan) = s.schnitte.as_mut().filter(|v| !v.wege.is_empty()) {
+            for v in &mut plan.wege {
+                v.grundlage.clear();
+            }
+            s.aenderungen.push("Wegmessungen · Messorte, Bezugsfläche, Grenzwerte und Quellen für die neue PLAN-Revision belegen.".into());
+        }
+        if !s.verdichtung.is_empty() || s.schnitte.is_some() {
+            s.aenderungen.push("Schnittlagen, Wandöffnungen und Verdichtungsbereiche an der neuen Geometrie überprüfen.".into());
+        }
+        s.ersatzbeben = self.ersatzbeben.clone();
+        if let Some(b) = &mut s.ersatzbeben {
+            b.revision();
+            s.aenderungen.push("Erdbeben · Massen, Geschosse, Modalbezug und Bemessungsspektrum an der neuen Revision prüfen.".into());
+        }
         s.arme = self.arme.clone();
         s.norm = self.norm.clone();
         s.stuetzwand = self.stuetzwand.clone();
+        s.raumlasten = self.raumlasten.clone();
+        if let Some(r) = &mut s.raumlasten {
+            r.stand.clear();
+            s.aenderungen.push("Lastmanager · Raumgrenzen, Empfänger und bestehende Lasten mit der neuen Revision abgleichen.".into());
+        }
         s.profile = self.profile.clone();
         s.linienlager = self.linienlager.clone();
+        s.auflagerflaechen = self.auflagerflaechen.clone();
+        if !s.auflagerflaechen.is_empty() {
+            for auflager in &mut s.auflagerflaechen {
+                auflager.beleg.clear();
+            }
+            s.aenderungen.push("Auflagerflächen · Lage, Abmessungen, Bettungsmodul und Kontakt für die neue PLAN-Revision belegen.".into());
+        }
         if !self.linienlager.is_empty() {
             s.aenderungen
                 .push("Linienlager mit den neuen Schalenrändern abgleichen.".into());
@@ -1195,6 +1424,7 @@ impl System {
         altvorschlag.hoehen = self.hoehen.clone();
         altvorschlag.regeln(alt);
         s.lager = if self.linienlager.is_empty()
+            && self.auflagerflaechen.is_empty()
             && !self.lager.is_empty()
             && self.lager == altvorschlag.lager
         {

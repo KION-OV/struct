@@ -173,7 +173,7 @@ fn leer(x: &str) -> bool {
     x.trim().is_empty()
 }
 impl Wand {
-    fn key(&self, e: &Eingabe, run: &str) -> String {
+    pub(crate) fn key(&self, e: &Eingabe, run: &str) -> String {
         let mut w = self.clone();
         w.stand.clear();
         hash(&(
@@ -189,7 +189,7 @@ impl Wand {
             w,
         ))
     }
-    fn lage(&self, i: usize, j: usize) -> f64 {
+    pub(crate) fn lage(&self, i: usize, j: usize) -> f64 {
         self.decke[i]
             + self.stahl[i][j].d * 0.5
             + if self.vert_aussen[i] == (j == 1) {

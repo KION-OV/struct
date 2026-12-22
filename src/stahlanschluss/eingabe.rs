@@ -1116,3 +1116,10 @@ impl Sicht {
         }
     }
 }
+
+impl Sicht {
+    pub(crate) fn sprung(&mut self, id: &str) {
+        self.id = id.into();
+        self.filter.clear()
+    }
+}

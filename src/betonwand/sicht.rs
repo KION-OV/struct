@@ -360,6 +360,12 @@ fn grafik(ui: &mut Ui, m: &Value, wahl: &mut usize) {
 }
 
 impl Sicht {
+    pub(crate) fn zeige_abschnitt(&mut self, index: usize) {
+        *self = Self {
+            wahl: index,
+            ..Default::default()
+        };
+    }
     fn result(&mut self, ui: &mut Ui, r: &Value) {
         ui.strong(format!(
             "Größter berechneter Quotient {:.3} · {} offene oder überschrittene Elementfälle",
@@ -374,6 +380,17 @@ impl Sicht {
             self.feld = num(&r["governingCaseRow"][1]) as usize;
         }
         let faelle = r["cases"].as_array().unwrap();
+        let schub = &r["fieldShear"];
+        ui.horizontal_wrapped(|ui| {
+            let eta = schub["eta"]
+                .as_f64()
+                .map_or_else(|| "Widerstand offen".into(), |u| format!("η = {u:.3}"));
+            ui.label(format!("Querkraft am Feldrand · {eta}"));
+            if ui.button("Maßgebende Stelle").clicked() {
+                self.fall = num(&schub["governingCaseRow"][0]) as usize;
+                self.feld = num(&schub["governingCaseRow"][1]) as usize;
+            }
+        });
         self.fall = self.fall.min(faelle.len() - 1);
         ComboBox::from_id_salt("fall")
             .selected_text(faelle[self.fall]["combination"]["case"].as_str().unwrap())
@@ -480,7 +497,23 @@ impl Sicht {
                 }
             }
             if uls {
-                ui.label(format!("Σ V/VRd,c {:.3}", num(&q["etaShearSum"])));
+                ui.label(format!(
+                    "Mittelpunkt · Σ V/VRd,c {:.3}",
+                    num(&q["etaShearSum"])
+                ));
+                let sp = &a["fieldShear"];
+                let punkt = &sp["vertices"][num(&sp["governingVertex"]) as usize];
+                ui.label(format!(
+                    "Feldrand bei h/v {:.3} / {:.3} m · Qh {:.2} · Qv {:.2} kN/m · {}",
+                    num(&punkt["hzM"][0]),
+                    num(&punkt["hzM"][1]),
+                    num(&punkt["QhQv"][0]),
+                    num(&punkt["QhQv"][1]),
+                    sp["eta"].as_f64().map_or_else(
+                        || "Widerstand offen".into(),
+                        |u| format!("Σ V/VRd,c {u:.3}")
+                    )
+                ));
                 ui.collapsing("Konstruktive Grenzen · je Seite −n / +n", |ui| {
                     for a in q["detailing"].as_array().unwrap() {
                         ui.label(format!(
@@ -495,7 +528,7 @@ impl Sicht {
             }
         }
         ui.collapsing("Höhenschnitte · Nettoabschnitte", |ui| {
-            for z in f["cuts"].as_array().unwrap() {
+            for z in f["fieldCuts"].as_array().unwrap() {
                 ui.strong(format!(
                     "Z {:.3} m · {}",
                     num(&z["globalZ"]),
@@ -507,11 +540,12 @@ impl Sicht {
                 ));
                 for a in z["segments"].as_array().unwrap() {
                     ui.label(format!(
-                        "{:.3}–{:.3} m · Nv {:.2} kN · Vh {:.2} kN · M Scheibe {:.2} kNm",
+                        "{:.3}–{:.3} m · Nv {:.2} kN · Vh {:.2} kN · Qv {:.2} kN · M Scheibe {:.2} kNm",
                         num(&a["from"]),
                         num(&a["to"]),
                         num(&a["Nv_Vh_Mv_Mhv_Qv_Mplane"][0]),
                         num(&a["Nv_Vh_Mv_Mhv_Qv_Mplane"][1]),
+                        num(&a["Nv_Vh_Mv_Mhv_Qv_Mplane"][4]),
                         num(&a["Nv_Vh_Mv_Mhv_Qv_Mplane"][5])
                     ));
                 }

@@ -147,14 +147,36 @@ pub(super) struct Moden {
     pub deckung: [f64; 2],
 }
 pub(super) fn loesen(v: &Eingabe, m: &Netz, b: &Modell, stop: &AtomicBool) -> R<Moden> {
-    let dofs: Vec<_> = b
-        .masse
+    let operator = fem::Nachgiebigkeit::neu(m, stop)?;
+    let mut moden = frei(v.anzahl, m, &b.masse, b.gesamt, &operator, stop, false)?;
+    for f in &mut moden.formen {
+        f.sd = v.spektrum.sd(f.periode_s)?;
+    }
+    Ok(moden)
+}
+/// Derselbe Operator auch für den Vergleich mit einer Bauwerksmessung.
+/// Keine Festlegung eines Spektrums oder eines Verhaltensbeiwerts erforderlich.
+pub(super) fn frei(
+    anzahl: usize,
+    m: &Netz,
+    masse: &[f64],
+    gesamt: f64,
+    operator: &fem::Nachgiebigkeit<'_>,
+    stop: &AtomicBool,
+    horizontal: bool,
+) -> R<Moden> {
+    if anzahl == 0 || !pos(gesamt) || masse.len() != m.punkte.len() {
+        return Err("Ungültiger Massenraum.".into());
+    }
+    let dofs: Vec<_> = masse
         .iter()
         .enumerate()
         .filter(|(_, mass)| **mass > 0.)
-        .flat_map(|(i, mass)| (0..3).map(move |d| (3 * i + d, mass.sqrt())))
+        .flat_map(|(i, mass)| {
+            (0..if horizontal { 2 } else { 3 }).map(move |d| (3 * i + d, mass.sqrt()))
+        })
         .collect();
-    let breite = (v.anzahl + 8).min(dofs.len());
+    let breite = (anzahl + 8).min(dofs.len());
     let n = m.punkte.len() * 3;
     if breite * (m.punkte.len() + m.staebe.len() + m.schalen.len()) > 480000 {
         return Err(
@@ -192,15 +214,11 @@ pub(super) fn loesen(v: &Eingabe, m: &Netz, b: &Modell, stop: &AtomicBool) -> R<
         if q.is_empty() {
             return Err("Massenraum ohne Beweglichkeit".into());
         }
-        let rhs = q.iter().map(|x| kraft(x)).collect();
-        let antwort = statik(m, &rhs, stop)?;
+        let rhs = q.iter().map(|x| kraft(x)).collect::<Matrix>();
+        let antwort = operator.verschieben(&rhs, stop)?;
         let y: Matrix = antwort
             .iter()
-            .map(|r| {
-                dofs.iter()
-                    .map(|&(k, a)| r.u[k / 3][k % 3] * a / 1000.)
-                    .collect()
-            })
+            .map(|r| dofs.iter().map(|&(k, a)| r[k] * a).collect())
             .collect();
         drop(antwort);
         let ritz = jacobi(
@@ -213,7 +231,7 @@ pub(super) fn loesen(v: &Eingabe, m: &Netz, b: &Modell, stop: &AtomicBool) -> R<
         let mut orth: f64 = 0.;
         rest = 0.;
         let mut vektoren: Matrix = vec![];
-        for (d, w) in ritz.iter().take(v.anzahl) {
+        for (d, w) in ritz.iter().take(anzahl) {
             let x = kombi(&q, w);
             let z = kombi(&y, w);
             let residuum = norm(&z.iter().zip(&x).map(|(a, b)| a - d * b).collect::<Vec<_>>()) / d;
@@ -227,7 +245,7 @@ pub(super) fn loesen(v: &Eingabe, m: &Netz, b: &Modell, stop: &AtomicBool) -> R<
             orth = orth.max((dot(&x, &x) - 1.).abs());
             let last = kraft(&x);
             let gamma = std::array::from_fn(|i| last.iter().skip(i).step_by(3).sum::<f64>());
-            let anteil = gamma.map(|a| a * a / b.gesamt);
+            let anteil = gamma.map(|a| a * a / gesamt);
             for i in 0..2 {
                 deckung[i] += anteil[i];
             }
@@ -250,13 +268,10 @@ pub(super) fn loesen(v: &Eingabe, m: &Netz, b: &Modell, stop: &AtomicBool) -> R<
             if orth > 1e-8 || deckung.iter().any(|&a| a > 1. + 1e-7) {
                 return Err("Orthogonalität oder Massenbilanz verletzt".into());
             }
-            if ritz.len() > v.anzahl
-                && (ritz[v.anzahl - 1].0 - ritz[v.anzahl].0) < 1e-5 * ritz[v.anzahl - 1].0
+            if ritz.len() > anzahl
+                && (ritz[anzahl - 1].0 - ritz[anzahl].0) < 1e-5 * ritz[anzahl - 1].0
             {
                 return Err("Grenze schneidet eine Eigenwertgruppe · mehr Formen wählen".into());
-            }
-            for f in &mut formen {
-                f.sd = v.spektrum.sd(f.periode_s)?;
             }
             return Ok(Moden {
                 formen,

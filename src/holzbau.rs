@@ -23,6 +23,7 @@ mod verformung;
 pub use ansicht::Sicht;
 use feld::{Pol, Segment};
 use tragfaehigkeit::{Gzt, Profil};
+pub(crate) use verformung::korrespondierend;
 use verformung::Gzg;
 #[cfg(test)]
 mod pruefung;

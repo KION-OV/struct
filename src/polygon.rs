@@ -745,8 +745,11 @@ impl Rand {
         anteile: &mut BTreeMap<usize, f64>,
         belegt: &mut BTreeSet<[usize; 4]>,
     ) -> R<()> {
-        if self.dreiecke.len() * n * n + m.schalen.len() > 12000 {
-            return Err("Zu viele Flächenelemente · Teilung reduzieren".into());
+        if self.dreiecke.len() * n * n + m.schalen.len() > crate::system::MAX_ELEMENTE {
+            return Err(format!(
+                "Mehr als {} Flächenelemente · Teilung reduzieren",
+                crate::system::MAX_ELEMENTE
+            ));
         }
         m.rahmen.insert(t.id.clone(), self.achsen);
         for tri in &self.dreiecke {

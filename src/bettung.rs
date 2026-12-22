@@ -17,6 +17,20 @@ pub struct Bettung {
     pub setzung_mm: Option<f64>,
 }
 impl Bettung {
+    /// Gemeinsame Plausibilitätskontrolle für Bericht und 3D-Messstellen.
+    /// Rz in kN, Nettoeinzugsfläche in m², uz in mm.
+    pub(crate) fn knotenwerte(&self, a: f64, r: f64, uz: f64) -> Option<(f64, f64)> {
+        let druck = r / a;
+        let setz = -uz;
+        let soll = if self.nur_druck { setz.max(0.) } else { setz } * self.ks;
+        (a.is_finite()
+            && a > 0.
+            && druck.is_finite()
+            && setz.is_finite()
+            && soll.is_finite()
+            && (druck - soll).abs() * a <= 1e-5 + 1e-6 * r.abs())
+        .then_some((druck, setz))
+    }
     pub fn anschliessen(&self, t: &Körper, m: &mut Netz, anteile: &BTreeMap<usize, f64>) -> R<()> {
         if !t.flaeche
             || t.rolle != crate::bilanz::Rolle::Tragend
@@ -196,7 +210,7 @@ pub fn ergebnis(ui: &mut eframe::egui::Ui, s: &System, m: &Netz, l: &Lauf, fall:
     }
 }
 
-fn koeffizienten(m: &Netz, id: &str) -> BTreeMap<usize, f64> {
+pub(crate) fn koeffizienten(m: &Netz, id: &str) -> BTreeMap<usize, f64> {
     let mut q = BTreeMap::new();
     for (ind, _, obj) in &m.schalen {
         if obj != id || ind.len() != 3 {
@@ -237,18 +251,12 @@ pub fn ausgabe(s: &System, m: &Netz, l: &Lauf, run: &str) -> R<Value> {
             let mut smax = 0;
             for (&i, &a) in &anteile {
                 let r = f.lager[*lager.get(&i).ok_or("Bettungsknoten verloren.")?][2];
-                let druck = r / a;
-                let setz = -f.u[i][2];
-                let rechnerisch = if b.nur_druck { setz.max(0.) } else { setz } * b.ks;
-                if !druck.is_finite()
-                    || !setz.is_finite()
-                    || (druck - rechnerisch).abs() * a > 1e-5 + 1e-6 * r.abs()
-                {
-                    return Err(format!(
+                let (druck, setz) = b.knotenwerte(a, r, f.u[i][2]).ok_or_else(|| {
+                    format!(
                         "{} · Feder und Auflagerreaktion an K{i} widersprechen sich.",
                         t.id
-                    ));
-                }
+                    )
+                })?;
                 unten = unten.min(druck);
                 if druck > oben {
                     oben = druck;

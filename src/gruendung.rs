@@ -222,6 +222,7 @@ impl Fundament {
                     "Lagergruppe für diesen geprüften Gesamtlauf auswählen und bestätigen".into(),
                 );
             }
+            crate::polster::zusammen(m, &self.knoten)?;
             for (i, p) in &self.knoten {
                 if !m.lager.contains(i) || m.punkte.get(*i) != Some(p) {
                     return Err(format!("K{i} · Lager oder Lage geändert"));

@@ -4,12 +4,20 @@ Das Arbeitsblatt unter **Bauteile → PLAN-Gebäude** liest die Geometrie aus de
 
 ## Von der Geometrie zum Lastweg
 
+Unter **Bauteile → PLAN-Gebäude** kannst du neue, noch unveränderte Körper gruppieren. Prüfe je Gruppe die Objektliste, Tragwirkung, Höhe, Dicke und Herkunft. Die Option zur Trennung nach Geschossen verhindert eine pauschale Zuordnung über mehrere Ebenen. Nur ausgewählte Gruppen werden vorbereitet. Abweichende Einzelentscheidungen, bestehende Gewichtslasten, Profilkörper, Bögen und offene Annahmen bleiben in der Einzelbearbeitung.
+
+Für gerade rechteckige Träger, Dachstäbe und Stützen sind die Achse, beide Querschnittsmaße, der Versatz und die Freigaben an A und B maßgebend. Bei Stützen ist die Bauteilhöhe kein zweites Querschnittsmaß. Das Eigengewicht ergibt sich aus der tatsächlichen Stablänge mal Breite, Höhe und Wichte. Querschnitt und Achse in der Vorschau prüfen.
+
+Ein optionaler Lageransatz sucht auf der eingegebenen Höhenkote untere Wandkanten und Stabenden. Translationen und Federn pro Richtung sowie den Beleg angeben. Drehungen bleiben dabei frei. Punkt- und Linienfedern haben unterschiedliche Einheiten und erfordern getrennte Eingaben. Bestehende Lager und Bettungen werden geschützt. Bei Versätzen, Gelenken oder Bettungen den Lastweg vom Bauteil bis zum Lager kontrollieren. Die Vorschau lässt sich mit dem Anlegen der [Räume im Lastmanager](Lastmanager.md) verbinden.
+
+Kontrolliere bei der Übernahme die gesamte Liste, verbleibende offene Positionen und die Lastbilanz. Eine fachliche Bestätigung und die Rechnung folgen separat. Im Ergebnis sind jetzt [physische Schnitte, Messfelder und begründete Netzgrenzen](Bauwerkspruefung.md) verfügbar.
+
 1. **Arbeitsblatt anlegen** und das Bauteil über Auswahl, Modell oder „Nächste ohne Zuordnung“ öffnen. Bei gleicher Art und Dicke kann eine Vorgabe auf mehrere Bauteile übertragen werden. Die Auswahl über weitere Geschosse und das Ersetzen bearbeiteter Einträge jeweils ausdrücklich einschalten.
 2. Für ebene tragende Wände und Platten Material, E-Modul, Querdehnzahl, Wichte und Lastfälle festlegen. Bei geschosshohen Wänden verbindet die Berechnung die Bezugsflächen der Platten. Für das Wandgewicht gilt die tatsächlich vorhandene lichte Wandzone. Öffnungen werden abgezogen. Geschoss-, Dach- und Gründungsplatten rechnen mit ihrem Nettoumring.
 3. Zusätzliche Aufbauten werden der angegebenen Rohplatte zugeordnet. Feste Trennwände erzeugen abschnittsweise Streckenlasten mit Abzug der Öffnungen. Füllungen wie Fenster und Türen sind eigene Gewichtsansätze. Der Treppenansatz verteilt die vertikale Last aus der horizontal projizierten Fläche hälftig an Fuß und Kopf des Einfeldlaufs. Er berücksichtigt weder Einspannmomente noch eine aussteifende Wirkung des Laufs.
 4. Eine Quelle ohne eigenen Lastansatz braucht einen Grund. Bauteile mit besonderen Wandprofilen oder nicht abgebildeter Tragwirkung einzeln modellieren. Die Vorschau zeigt Zuordnungen und Lastsummen. **Bauteile und Lasten übernehmen** ersetzt nur die zum Arbeitsblatt gehörenden, unveränderten Daten. Eine abweichende Last derselben Quelle muss vorher geklärt werden. Beim Lösen des Arbeitsblatts die verbleibenden Ansätze im Modell beachten.
 5. Die Lastweiterleitung, Aussteifung, gelenkigen und starren Verbindungen und die Lagerung eigenständig einrichten. Für den Baugrund stehen [Flächenbettung](Bettung.md) und [Linienlager](Brettsperrholz.md) zur Verfügung. Die [Einwirkungen](Einwirkung.md) einschließlich Alternativen und Kombinationsregeln für Ort, Nutzung und Ausgabestand festlegen. Im Arbeitsblatt gibt es keine automatische Wahl des Baurechts.
-6. Unter **Netz und Lauf** die räumliche Verbindung der Bauteile kontrollieren, Eingaben bestätigen und das gesamte Tragwerk rechnen. Änderungen in der Vorschau sind noch keine Änderung des berechneten Tragwerks. Für REBAR eine eindeutige Modellkennung festlegen und den JSON-Bericht zusammen mit der zugehörigen PLAN-Datei verwenden.
+6. Unter **Netz und Lauf** die räumliche Verbindung der Bauteile kontrollieren, Eingaben bestätigen und das gesamte Tragwerk rechnen. Änderungen in der Vorschau sind noch keine Änderung des berechneten Tragwerks. Für die [Bewehrungsplanung](Module.md) die eindeutige Modellkennung prüfen und die Gesamtberechnung im selben Entwurf zuordnen.
 
 ## Netz und lokale Ergebnisse
 

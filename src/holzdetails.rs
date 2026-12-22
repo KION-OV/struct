@@ -452,3 +452,58 @@ pub fn ausgabe(
         "scope":UMFANG,"rules":if s.norm.as_ref().is_some_and(|n|n.country=="DE"){DE}else{AT},
         "units":{"dimensions":"mm","stress":"N/mm²","actions":"N,Vy,Vz [kN], Mt,My,Mz [kNm]","orientation":"A nach B, +z oben, Schnittufer +x, N positiv bei Zug"}})
 }
+
+// Eingabekonturen der EC5-Bemessung. Nur das Werkmodell enthält tatsächlich
+// abgezogene Bearbeitungsvolumen und erzeugt Fertigungsdaten.
+impl Eingabe {
+    pub(crate) fn kennungen(&self) -> impl Iterator<Item = &str> {
+        self.staebe.keys().map(String::as_str)
+    }
+    pub(crate) fn detail3d(
+        &self,
+        t: &crate::system::Körper,
+    ) -> Option<R<crate::raum::metall::Bauteile>> {
+        let s = self.staebe.get(&t.id)?;
+        Some((|| {
+            use crate::raum::metall::{Bauteile, Rahmen};
+            let r = Rahmen::stab(t, false)?;
+            let mut bild = Bauteile::default();
+            for (i, h) in s.oeffnungen.iter().enumerate() {
+                let [a, b] = h.rand();
+                let z = h.unten_mm - t.h * 500.;
+                let oben = z + h.hd_mm;
+                if a < 0. || b <= a || h.hd_mm <= 0. {
+                    bild.hinweise.push(format!("Öffnung {} prüfen", i + 1));
+                    continue;
+                }
+                let p: Vec<_> = if h.form == Form::Rund {
+                    (0..32)
+                        .map(|j| {
+                            let (s, c) = (std::f64::consts::TAU * j as f64 / 32.).sin_cos();
+                            [(a + b + (b - a) * c) / 2., (z + oben + h.hd_mm * s) / 2.]
+                        })
+                        .collect()
+                } else {
+                    vec![[a, z], [b, z], [b, oben], [a, oben]]
+                };
+                for (u, v) in p.iter().zip(p.iter().cycle().skip(1)) {
+                    for y in [-t.b * 500., t.b * 500.] {
+                        let punkt = |p: &[f64; 2]| r.ort([p[0], y, p[1]]);
+                        bild.naehte.push((
+                            format!(
+                                "Öffnung {} · EC5-Bemessungskontur · {:.0} × {:.0} mm",
+                                i + 1,
+                                b - a,
+                                h.hd_mm
+                            ),
+                            punkt(u),
+                            punkt(v),
+                            0.,
+                        ))
+                    }
+                }
+            }
+            Ok(bild)
+        })())
+    }
+}

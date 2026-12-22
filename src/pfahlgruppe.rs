@@ -25,6 +25,27 @@ pub struct Eingabe {
     pub geltung: String,
     pub gruppen: Vec<Gruppe>,
 }
+impl Eingabe {
+    /// Dialogziele im aktuellen Entwurf. Die ersten n Einträge sind die
+    /// Kopfplatten. Darauf folgen die Pfähle in Reihenfolge der Gruppen.
+    pub(crate) fn ziele(&self) -> impl Iterator<Item = (usize, &Gruppe)> {
+        self.gruppen.iter().scan(self.gruppen.len(), |start, g| {
+            let von = *start;
+            *start += g.pfaehle.len();
+            Some((von, g))
+        })
+    }
+    pub(crate) fn ziel(&self, i: usize) -> Option<(usize, Option<usize>)> {
+        if i < self.gruppen.len() {
+            return Some((i, None));
+        }
+        self.ziele().enumerate().find_map(|(j, (von, g))| {
+            i.checked_sub(von)
+                .filter(|k| *k < g.pfaehle.len())
+                .map(|k| (j, Some(k)))
+        })
+    }
+}
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Gruppe {
@@ -222,6 +243,7 @@ impl Gruppe {
                 "Bestätigten Gesamtlauf und erneute Zuordnung der FEM-Lager erforderlich".into(),
             );
         }
+        crate::polster::zusammen(m, &self.knoten)?;
         for (k, p) in &self.knoten {
             if !m.lager.contains(k)
                 || m.punkte.get(*k) != Some(p)

@@ -81,6 +81,16 @@ fn euler_gelenke_einspannung_lastumkehr_und_mechanismus() {
         1.,
         1e-9,
     );
+    // Beide Knotenwege sind null. Der innere Stabweg muss im Raum
+    // trotzdem zehn Prozent der Modelldiagonale erreichen.
+    let formen = crate::raum::Satz::Knick {
+        key: "Euler",
+        fall: "Druck",
+        aktiv: 0,
+        positiv: &r.positiv,
+        negativ: &r.negativ,
+    };
+    nah(crate::raum::eulerausschlag(&m, &l, formen), 0.1 * L, 1e-8);
     let zug = pruefen(&m, &l, 1, 6);
     assert!(zug.vorwaerts.faktor.is_none());
     nah(zug.rueckwaerts.faktor.unwrap(), -PI * PI * mass, 1e-9);

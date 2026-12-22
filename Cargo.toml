@@ -6,11 +6,20 @@ license = "AGPL-3.0-only"
 publish = false
 description = "KIONOV.struct · Tragwerksplanung und FEM mit KIONOV.plan"
 
+[workspace]
+members = ["module/agent", "module/ansicht3d", "module/bewehrung", "module/holzwerk", "module/gleichungen"]
+default-members = ["."]
+resolver = "2"
+
 [dependencies]
+gleichungen = { package = "struct-gleichungen", path = "module/gleichungen" }
+agenten = { package = "struct-agent", path = "module/agent" }
+bewehrung = { package = "struct-bewehrung", path = "module/bewehrung" }
+holzwerk = { package = "struct-holzwerk", path = "module/holzwerk" }
 ansicht3d = { package = "kionov-ansicht3d", path = "module/ansicht3d", version = "=0.2.1", features = ["nativ", "plan"] }
-eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+eframe = { version = "=0.31.1", default-features = false, features = ["wgpu", "glow", "default_fonts", "x11", "wayland"] }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 sha2 = "0.10"
@@ -21,6 +30,11 @@ rfd = { version = "0.15", default-features = false }
 
 [profile.dev]
 debug = 0
+
+# Die dünn besetzte Zerlegung muss auch in der prüfbaren lokalen
+# Anwendung große Netze lösen. Debug-Prüfungen bleiben aktiv.
+[profile.dev.package.struct-gleichungen]
+opt-level = 3
 
 [profile.release]
 opt-level = 2

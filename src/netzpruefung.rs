@@ -7,6 +7,9 @@ use crate::{
 };
 use eframe::egui;
 use serde::Serialize;
+
+pub(crate) mod kontrolle;
+pub(crate) mod lokal;
 use std::collections::BTreeMap;
 
 #[derive(Default, Serialize, Clone, Debug)]
@@ -22,16 +25,22 @@ pub struct Kennwerte {
     worst_face: usize,
     smallest_angle_face: usize,
 }
+/// Dieselben geometrischen Größen für den Netzbericht und jede 3D-Zelle.
+/// Winkel in Grad, Formzahl, kürzeste und längste Kante in m, Fläche in m².
+pub(crate) fn dreieck(punkte: [Punkt; 3]) -> [f64; 5] {
+    let [a, b, c] = punkte;
+    let mut l = [norm(minus(a, b)), norm(minus(b, c)), norm(minus(c, a))];
+    l.sort_by(f64::total_cmp);
+    let doppelt = norm(kreuz(minus(b, a), minus(c, a)));
+    let h = l[2].powi(2) / doppelt;
+    let winkel = doppelt
+        .atan2((l[1].powi(2) + l[2].powi(2) - l[0].powi(2)) * 0.5)
+        .to_degrees();
+    [winkel, h, l[0], l[2], doppelt / 2.]
+}
 impl Kennwerte {
     fn zelle(&mut self, i: usize, punkte: [Punkt; 3]) {
-        let [a, b, c] = punkte;
-        let mut l = [norm(minus(a, b)), norm(minus(b, c)), norm(minus(c, a))];
-        l.sort_by(f64::total_cmp);
-        let doppelt = norm(kreuz(minus(b, a), minus(c, a)));
-        let h = l[2].powi(2) / doppelt;
-        let winkel = doppelt
-            .atan2((l[1].powi(2) + l[2].powi(2) - l[0].powi(2)) * 0.5)
-            .to_degrees();
+        let [winkel, h, kurz, lang, flaeche] = dreieck(punkte);
         if self.triangles == 0 || winkel < self.min_angle_deg {
             self.min_angle_deg = winkel;
             self.smallest_angle_face = i;
@@ -40,11 +49,11 @@ impl Kennwerte {
             self.max_aspect = h;
             self.worst_face = i;
         }
-        if self.triangles == 0 || l[0] < self.min_edge_m {
-            self.min_edge_m = l[0];
+        if self.triangles == 0 || kurz < self.min_edge_m {
+            self.min_edge_m = kurz;
         }
-        self.max_edge_m = self.max_edge_m.max(l[2]);
-        self.area_m2 += doppelt / 2.;
+        self.max_edge_m = self.max_edge_m.max(lang);
+        self.area_m2 += flaeche;
         self.triangles += 1;
     }
     pub fn zeigen(&self, ui: &mut egui::Ui, m: &Netz) {
@@ -149,6 +158,8 @@ pub struct Studie {
     basis: String,
     teilung: usize,
     zielweite_m: Option<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    verdichtung: Vec<lokal::Bereich>,
     knoten: usize,
     elemente: usize,
     gesamt: Kennwerte,
@@ -159,6 +170,9 @@ impl Studie {
         let mut basis = s.clone();
         basis.teilung = 0;
         basis.zielweite = None;
+        basis.kontrollnetz = None;
+        basis.netzfolge = None;
+        basis.verdichtung.clear();
         basis.stand(p)
     }
     pub fn neu(s: &System, p: &Plan, m: &Netz, l: &Lauf) -> Self {
@@ -166,6 +180,7 @@ impl Studie {
             basis: Self::key(s, p),
             teilung: s.teilung,
             zielweite_m: s.zielweite,
+            verdichtung: s.verdichtung.clone(),
             knoten: m.punkte.len(),
             elemente: m.schalen.len(),
             gesamt: qualitaet(m),
@@ -179,7 +194,10 @@ impl Studie {
     }
     pub fn aufnehmen(self, liste: &mut Vec<Self>) {
         liste.retain(|v| {
-            v.basis != self.basis || v.teilung != self.teilung || v.zielweite_m != self.zielweite_m
+            v.basis != self.basis
+                || v.teilung != self.teilung
+                || v.zielweite_m != self.zielweite_m
+                || v.verdichtung != self.verdichtung
         });
         liste.push(self);
         if liste.len() > 48 {
@@ -217,6 +235,23 @@ pub fn vergleich(ui: &mut egui::Ui, liste: &[Studie], s: &System, p: &Plan, fall
             "{h} · Teilung {} · {} Knoten · {} Flächen",
             k.teilung, k.knoten, k.elemente
         ));
+        for b in &k.verdichtung {
+            if let Some(z) = b.raumzugabe_m {
+                ui.small(format!(
+                    "{} · Anschlussraum · {} lokale Halbierungen · {:.3} m Zugabe an allen Seiten",
+                    b.id, b.stufen, z
+                ));
+                continue;
+            }
+            ui.small(format!(
+                "{} · {} lokale Halbierungen {}",
+                b.id,
+                b.stufen,
+                b.kreis
+                    .as_ref()
+                    .map_or("der ganzen Fläche", lokal::Kreis::gebiet)
+            ));
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label("Verschiebungsbetrag");
             zelle(ui, &a.weg_mm, vorher.map(|v| v.weg_mm.wert), "mm", "Knoten");

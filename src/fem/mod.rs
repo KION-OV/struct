@@ -1,15 +1,24 @@
 //! Gemeinsame lineare FEM für Fachmodelle und P27. Keine Bemessung.
 mod arm;
+pub(crate) mod biegelinie;
 pub use arm::Arm;
 mod dreieck;
-pub(crate) use dreieck::eckwerte;
+pub(crate) use dreieck::{eckwerte, Verlauf};
 mod element;
 mod netz;
 mod solver;
 pub use netz::{aufbauen, Netz};
-pub(crate) use solver::{knickbasis, profilfaktor, Knickbasis};
+pub(crate) use solver::{knickbasis, profilfaktor, Knickbasis, Nachgiebigkeit};
 pub use solver::{mit_abbruch, rechnen, Fall, Lauf};
 pub type Punkt = [f64; 3];
+/// Skalare erst am gemeinsamen Ort des gleichzeitigen Vektors bilden.
+pub(crate) fn schalenwert(v: &[f64; 8], j: usize) -> f64 {
+    match j {
+        8 => 0.5 * (v[3] + v[4]).abs() + (0.5 * (v[3] - v[4])).hypot(v[5]),
+        9 => v[6].hypot(v[7]),
+        _ => v[j],
+    }
+}
 fn abzug(a: Punkt, b: Punkt) -> Punkt {
     std::array::from_fn(|i| a[i] - b[i])
 }
@@ -103,5 +112,49 @@ mod tests {
     #[test]
     fn referenz_fe06() {
         pruefe(6)
+    }
+}
+
+// Eingang des linearen Solvers vor der Starrarmtransformation, einschließlich
+// der konsistenten Stablasten und der statischen Gelenkkondensation.
+impl Netz {
+    pub(crate) fn eingangsvektor(
+        &self,
+        fall: usize,
+    ) -> std::collections::BTreeMap<usize, [f64; 6]> {
+        let mut v = std::collections::BTreeMap::new();
+        for &(i, j, x, k) in &self.lasten {
+            if k == fall {
+                v.entry(i).or_insert([0.; 6])[j] += x;
+            }
+        }
+        for (i, (a, b, w, h, id)) in self.staebe.iter().enumerate() {
+            let Some(q) = self
+                .segmentlast
+                .get(&i)
+                .or_else(|| self.linien.get(id))
+                .and_then(|q| q.get(fall))
+            else {
+                continue;
+            };
+            let (_, _, _, global) = element::stab(
+                self.punkte[*a],
+                self.punkte[*b],
+                *w,
+                *h,
+                self.material[id],
+                self.frei.get(&i).copied().unwrap_or_default(),
+                std::slice::from_ref(q),
+                None,
+                0.,
+                self.querschnitte.get(id).copied(),
+            );
+            for (p, f) in [*a, *b].into_iter().zip(global[0].chunks_exact(6)) {
+                for (s, x) in v.entry(p).or_insert([0.; 6]).iter_mut().zip(f) {
+                    *s += x;
+                }
+            }
+        }
+        v
     }
 }

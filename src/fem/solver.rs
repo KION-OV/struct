@@ -1,5 +1,8 @@
 //! Eine globale Matrix je Variante, gemeinsame Cholesky-Zerlegung für alle Lastfälle.
-//! Symmetrischer Profilspeicher mit nach X, Y, Z sortierten Knoten.
+//! Profil für kleine Modelle und Eigenwertbasis. In größeren
+//! Gebäudeläufen wird der tatsächliche Kopplungsgraph faktorisiert.
+mod compliance;
+mod duenn;
 use super::{
     abzug,
     element::{self, Matrix},
@@ -7,6 +10,7 @@ use super::{
     netz::Netz,
     norm, Punkt,
 };
+pub(crate) use compliance::Nachgiebigkeit;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,6 +66,15 @@ impl Teil {
 }
 #[derive(Clone, serde::Serialize)]
 pub struct Fall {
+    /// Nur bei einem abgeschlossenen zweiten Gebäudelauf verknüpft.
+    /// Ausgang, Kontrolle, Differenz jeweils als Querkraft-RMS [kN/m],
+    /// anschließend maximale räumliche Wegdifferenz je Ausgangsdreieck [mm].
+    /// Im Bericht unter meshStudy.cases, kein Teil des linearen Zustands.
+    #[serde(skip)]
+    pub(crate) netzvergleich: Option<std::sync::Arc<Vec<[f64; 4]>>>,
+    #[serde(skip)]
+    pub(crate) schubfeld:
+        Option<std::sync::Arc<Vec<Option<crate::bauwerkslauf::schnitte::schub::Feld>>>>,
     pub schritte: Vec<Schritt>,
     pub zusatzmoment: Punkt,
     pub u: Vec<Punkt>,
@@ -95,6 +108,8 @@ impl Lauf {
             std::array::from_fn(|i| a * x[i] + b * y[i])
         }
         Ok(Fall {
+            netzvergleich: None,
+            schubfeld: None,
             schritte: vec![],
             zusatzmoment: [0.; 3],
             u: f.u.iter().zip(&g.u).map(|(x, y)| sum(x, y, a, b)).collect(),
@@ -203,7 +218,18 @@ fn loese(
     stop: &AtomicBool,
 ) -> Ergebnis<()> {
     profilfaktor(&mut rows, left, stop)?;
+    einsetzen(&rows, left, lasten, stop)
+}
+fn einsetzen(
+    rows: &Matrix,
+    left: &[usize],
+    lasten: &mut [Vec<f64>],
+    stop: &AtomicBool,
+) -> Ergebnis<()> {
     for f in lasten {
+        if stop.load(Ordering::Relaxed) {
+            return Err("Rechnung abgebrochen.".into());
+        }
         for (i, r) in rows.iter().enumerate() {
             let s = left[i];
             let mut v = f[i];
@@ -231,6 +257,9 @@ pub fn mit_abbruch(m: &Netz, gelenk: bool, stop: &AtomicBool) -> Ergebnis<Lauf> 
     if let Some(it) = m.iteration {
         return iterieren(m, it, stop);
     }
+    if m.polster.iter().any(|q| q.einseitig) {
+        return Err("Für abhebende Auflagerflächen Lastschritte aktivieren.".into());
+    }
     linear(m, gelenk, stop, &Zustand::default())
 }
 struct Aufbau {
@@ -241,6 +270,7 @@ struct Aufbau {
     ids: Vec<usize>,
     left: Vec<usize>,
     rows: Matrix,
+    duenn: Option<duenn::Faktor>,
     f: Vec<Vec<f64>>,
 }
 fn materialdaten(m: &Netz, id: &str) -> Ergebnis<[f64; 2]> {
@@ -253,7 +283,13 @@ fn materialdaten(m: &Netz, id: &str) -> Ergebnis<[f64; 2]> {
             .ok_or_else(|| format!("{id} · Material fehlt"))
     }
 }
-fn assemblieren(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergebnis<Aufbau> {
+fn assemblieren(
+    m: &Netz,
+    gelenk: bool,
+    stop: &AtomicBool,
+    z: &Zustand,
+    profil: bool,
+) -> Ergebnis<Aufbau> {
     let k = 6 * m.punkte.len();
     let referenz = m.faelle.is_empty();
     let mut lasten = vec![vec![0.; k]; if referenz { 2 } else { m.faelle.len() }];
@@ -297,6 +333,13 @@ fn assemblieren(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergeb
         });
     }
     let mut cache = BTreeMap::new();
+    if m.innenrotation
+        && (!m.orthotrop.is_empty()
+            || m.schalen.is_empty()
+            || m.schalen.iter().any(|q| q.0.len() != 3))
+    {
+        return Err("Innere Rotationen erfordern homogene isotrope Dreiecksschalen.".into());
+    }
     let mut normal = vec![None::<Punkt>; m.punkte.len()];
     let mut gekoppelt = vec![false; m.punkte.len()];
     for (a, b, ..) in &m.staebe {
@@ -321,6 +364,7 @@ fn assemblieren(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergeb
                 *t,
                 material(id)?,
                 m.orthotrop.get(id),
+                m.innenrotation,
             );
             let nr = q.iter().flat_map(|i| 6 * i..6 * i + 6).collect();
             teile.push(Teil {
@@ -373,7 +417,21 @@ fn assemblieren(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergeb
         lasten[fall][6 * i + d] += z;
     }
     let bindung = super::arm::Bindung::neu(m)?;
-    let reduziert: Vec<_> = teile.iter().map(|t| t.reduzieren(&bindung)).collect();
+    let mut reduziert: Vec<_> = teile.iter().map(|t| t.reduzieren(&bindung)).collect();
+    // Die Auflagerenergie gehört zur linken Seite. Zum Rückrechnen der
+    // Reaktionen bleiben die inneren Kräfte des Tragwerks davon getrennt.
+    for feld in &m.polster {
+        for zelle in &feld.zellen {
+            if zelle.knoten.iter().any(|&i| bindung.abhaengig[i]) {
+                return Err("Auflagerfläche an einem abhängigen Starrarmende.".into());
+            }
+            reduziert.push(Teil {
+                nr: zelle.knoten.map(|i| 6 * i + 2).to_vec(),
+                k: Rc::new(zelle.k.iter().map(|r| r.to_vec()).collect()),
+                lokal: None,
+            });
+        }
+    }
     for a in &m.arme {
         gekoppelt[a.bezug] = true;
         gekoppelt[a.ende] = true;
@@ -447,6 +505,24 @@ fn assemblieren(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergeb
     if ids.is_empty() && m.iteration.is_none() {
         return Err("Das Modell enthält keine freien Gleichungen.".into());
     }
+    if !profil && !referenz && ids.len() > 768 {
+        let (ids, matrix) = duenn::Faktor::aufbau(m, &reduziert, &ids, stop)?;
+        let f = rechts
+            .iter()
+            .map(|v| ids.iter().map(|id| v[*id]).collect())
+            .collect();
+        return Ok(Aufbau {
+            teile,
+            lasten,
+            stablast,
+            bindung,
+            ids,
+            left: vec![],
+            rows: vec![],
+            duenn: Some(matrix),
+            f,
+        });
+    }
     let mut index = vec![AUS; k];
     for (i, nr) in ids.iter().enumerate() {
         index[*nr] = i;
@@ -506,6 +582,7 @@ fn assemblieren(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergeb
         ids,
         left,
         rows,
+        duenn: None,
         f,
     })
 }
@@ -541,7 +618,7 @@ pub(crate) fn knickbasis(
         teile,
         stablast,
         ..
-    } = assemblieren(m, false, stop, &Zustand::default())?;
+    } = assemblieren(m, false, stop, &Zustand::default(), true)?;
     let lasten = f.get(fall).ok_or("Bezugsfall fehlt im Netz.")?;
     if zustand.u.len() != m.punkte.len()
         || zustand.drehung.len() != m.punkte.len()
@@ -629,8 +706,15 @@ fn linear(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergebnis<La
         left,
         rows,
         mut f,
-    } = assemblieren(m, gelenk, stop, z)?;
-    loese(rows, &left, &mut f, stop).map_err(|e| {
+        duenn,
+    } = assemblieren(m, gelenk, stop, z, false)?;
+    match duenn {
+        Some(mut matrix) => matrix
+            .zerlegen(stop)
+            .and_then(|_| matrix.einsetzen(&mut f, stop)),
+        None => loese(rows, &left, &mut f, stop),
+    }
+    .map_err(|e| {
         if let Some(i) = e
             .trim_end_matches('.')
             .split_whitespace()
@@ -688,6 +772,7 @@ fn linear(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergebnis<La
                         material(id)?,
                         std::array::from_fn(|r| u[t.nr[r]]),
                         m.orthotrop.get(id),
+                        m.innenrotation,
                     ));
                     schalen.push(
                         (0..3)
@@ -718,9 +803,23 @@ fn linear(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergebnis<La
             }
         }
         let armkraefte = bindung.kraefte(m, &mut r);
+        let mut polster = vec![0.; m.punkte.len()];
+        for feld in &m.polster {
+            for zelle in &feld.zellen {
+                let uz = zelle.knoten.map(|j| u[6 * j + 2]);
+                for (i, z) in zelle.knoten.into_iter().zip(zelle.k) {
+                    polster[i] += crate::polygon::dot(z, uz)
+                }
+            }
+        }
         let mut fehler = ids
             .iter()
-            .map(|j| (r[*j] + m.federn.get(&(j / 6)).map_or(0., |c| c[j % 6] * u[*j])).abs())
+            .map(|j| {
+                (r[*j]
+                    + m.federn.get(&(j / 6)).map_or(0., |c| c[j % 6] * u[*j])
+                    + if j % 6 == 2 { polster[j / 6] } else { 0. })
+                .abs()
+            })
             .fold(0., f64::max);
         if r.iter().chain(&u).any(|x| !x.is_finite()) || fehler >= 1e-5 {
             return Err("Restkräfte sind zu groß oder nicht endlich.".into());
@@ -768,6 +867,8 @@ fn linear(m: &Netz, gelenk: bool, stop: &AtomicBool, z: &Zustand) -> Ergebnis<La
             .map(|q| [q[0] * 1000., q[1] * 1000., q[2] * 1000.])
             .collect();
         Ok(Fall {
+            netzvergleich: None,
+            schubfeld: None,
             schritte: vec![],
             zusatzmoment,
             drehung,

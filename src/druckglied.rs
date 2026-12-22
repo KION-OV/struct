@@ -291,17 +291,7 @@ impl Eingabe {
                     .into(),
             )
         }
-        let mut bars = Vec::new();
-        for j in 0..k.nz {
-            for i in 0..k.ny {
-                if j == 0 || j + 1 == k.nz || i == 0 || i + 1 == k.ny {
-                    bars.push(Stab {
-                        y: rand + dy * i as f64,
-                        z: rand + dz * j as f64,
-                    })
-                }
-            }
-        }
+        let bars = k.achsen(rand, dy, dz);
         let area = stahl(k.d) * bars.len() as f64;
         if area > g.rho_max * b * h {
             meldungen.push("Höchstbewehrung überschritten.".into())
@@ -1068,7 +1058,12 @@ impl Sicht {
         &mut self,
         ui: &mut Ui,
         s: &System,
-        plan: (&crate::plan::Plan, Option<&str>, &mut Belege),
+        plan: (
+            &crate::plan::Plan,
+            Option<&str>,
+            &mut Belege,
+            Option<&crate::module::Eisen>,
+        ),
         liste: &mut Liste,
         wahl: &mut Option<String>,
         run: &str,
@@ -1168,6 +1163,7 @@ impl Sicht {
             ui,
             v,
             plan.2,
+            plan.3,
             korbwechsel::Kontext {
                 p: plan.0,
                 modell: plan.1,
@@ -1396,5 +1392,72 @@ pub(crate) mod tests {
         assert!(bad["columnDesign"]["members"][0]["blocked"].is_string());
         std::fs::remove_file(file).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+}
+
+impl Eingabe {
+    /// Dieselben Achsen ab Ecke wie in der Querschnittsintegration, hier in
+    /// Bezug auf den Schwerpunkt. Überstände erfordern den Bewehrungsplan.
+    pub(crate) fn raumkorb(&self, t: &Körper, run: &str) -> R<crate::raum::stahl::Korb> {
+        use crate::raum::stahl::{Korb, Rahmen};
+        let r = Rahmen::neu(t)?;
+        let k = &self.korb;
+        let [b, h] = [t.b * 1000., t.h * 1000.];
+        if t.beton_gurt.is_some()
+            || !(2..=32).contains(&k.ny)
+            || !(2..=32).contains(&k.nz)
+            || k.c <= 0.
+            || k.d <= 0.
+        {
+            return Err("Stützenkorb · Rechteck, Anzahl, Deckung und Ø prüfen".into());
+        }
+        let rand = k.rand();
+        let dy = (b - 2. * rand) / (k.ny - 1) as f64;
+        let dz = (h - 2. * rand) / (k.nz - 1) as f64;
+        if dy.min(dz) <= k.d {
+            return Err("Stützenstäbe überlappen sich".into());
+        }
+        let mut korb = Korb::neu(
+            &t.id,
+            "Stütze",
+            !run.is_empty() && self.bestaetigt == self.schluessel(run, &t.id),
+        );
+        for stab in k.achsen(rand, dy, dz) {
+            r.laengs(
+                &mut korb,
+                "Stütze · Längsstab",
+                k.d,
+                stab.y - b / 2.,
+                stab.z - h / 2.,
+            )?;
+        }
+        r.buegel(
+            &mut korb,
+            "Stützenbügel",
+            [0., 0.],
+            [b, h],
+            k.c,
+            k.buegel,
+            k.s,
+            Some((b.max(h), k.s_ende)),
+        )?;
+        Ok(korb)
+    }
+}
+
+impl Korb {
+    fn achsen(&self, rand: f64, dy: f64, dz: f64) -> Vec<Stab> {
+        let mut bars = Vec::new();
+        for j in 0..self.nz {
+            for i in 0..self.ny {
+                if j == 0 || j + 1 == self.nz || i == 0 || i + 1 == self.ny {
+                    bars.push(Stab {
+                        y: rand + dy * i as f64,
+                        z: rand + dz * j as f64,
+                    })
+                }
+            }
+        }
+        bars
     }
 }

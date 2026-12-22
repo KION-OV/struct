@@ -4,7 +4,7 @@ use crate::{
     system::{hash, R},
 };
 use serde::{Deserialize, Serialize};
-mod katalog;
+pub(crate) mod katalog;
 mod sicht;
 #[cfg(test)]
 mod test;
@@ -441,4 +441,161 @@ pub(crate) fn pruefen(id: &str, land: &str, region: &str, basis: &str, v: &Aktio
 fn lesen(v: &Aktion) -> Option<Wahl> {
     let data = v.quelle.split_once(MARK)?.1.rsplit_once(" · ")?.0;
     serde_json::from_str(data).ok()
+}
+/// Eine Wetterstellung erhält einen eigenen, am Ziel neu geprüften Beleg.
+pub(crate) fn wetterfall(
+    n: &crate::norm::Ansatz,
+    v: &Aktion,
+    code: &str,
+    vorlage: &str,
+    id: &str,
+) -> R<Aktion> {
+    if v.quelle.contains(MARK) {
+        pruefen(vorlage, &n.country, &n.region, &n.basis, v)?;
+        let w = lesen(v).ok_or("Katalogbeleg für das Lastbild fehlt.")?;
+        if w.code != code {
+            return Err(format!("{id} · Katalogzeile passt nicht zur Wetterart."));
+        }
+        return Ok(w
+            .vorbereiten(id, &n.country, &n.region, &n.basis, v)?
+            .aktion);
+    }
+    if v.art != crate::norm::Art::Q || v.kategorie.trim().is_empty() || v.quelle.trim().len() < 8 {
+        return Err(format!(
+            "{id} · Lastart und belastbare Quelle der Kombinationsfaktoren angeben."
+        ));
+    }
+    Ok(v.clone())
+}
+
+/// Die Einwirkungsart bleibt gleich. Flächenreduktionen dürfen nach
+/// dem Aufteilen der Bezugsfläche nicht einfach übernommen werden.
+pub(crate) fn flaechenstellung(
+    n: &crate::norm::Ansatz,
+    von: &str,
+    id: &str,
+    qk: f64,
+    klasse: &str,
+    grund: &str,
+) -> R<Aktion> {
+    let a = n
+        .aktionen
+        .get(von)
+        .ok_or("Erst die Flächenaktion klassifizieren.")?;
+    if a.art != Art::Q
+        || a.psi.is_none()
+        || a.gamma[1] <= 0.
+        || a.quelle.trim().len() < 5
+        || a.alpha != 1.
+    {
+        return Err(format!("{von} · Belegte qk-Aktion ohne Flächen- oder Geschossreduktion erforderlich. Die maßgebende Fläche ändert sich."));
+    }
+    pruefen(von, &n.country, &n.region, &n.basis, a)?;
+    let mut neu = a.clone();
+    if let Some(w) = lesen(a) {
+        if w.punkt || w.reduktion != 0 {
+            return Err("Katalogansatz für unverminderte Flächenlast auswählen.".into());
+        }
+        neu = w
+            .vorbereiten(id, &n.country, &n.region, &n.basis, a)?
+            .aktion;
+        raumwert(&neu, klasse, false, std::iter::once(qk))?;
+    } else if id != von {
+        neu.quelle = format!(
+            "{} · Feld {} aus {} · {} · {}",
+            n.country, id, von, grund, a.quelle
+        );
+    }
+    Ok(neu)
+}
+
+/// Eine Punktstellung erhält einen eigenen Beleg. Die fallgebundene
+/// Signatur einer geprüften Flächenaktion ist nicht übertragbar.
+pub(crate) fn einzelstellung(
+    n: &crate::norm::Ansatz,
+    quelle: &str,
+    ziel: &str,
+    q: f64,
+    klasse: &str,
+) -> R<Aktion> {
+    let a = n
+        .aktionen
+        .get(quelle)
+        .ok_or("Erst die Flächenaktion eingeben.")?;
+    let mut neu = n
+        .aktionen
+        .get(ziel)
+        .ok_or("Lastbilanz zuerst übernehmen.")?
+        .clone();
+    if a.art != Art::Q
+        || neu.art != Art::Q
+        || a.psi.is_none()
+        || a.gamma[1] <= 0.
+        || a.quelle.trim().len() < 5
+        || !neu.quelle.is_empty()
+        || neu.gamma != [0.; 2]
+        || neu.equ != [0.; 2]
+        || neu.psi.is_some()
+        || neu.kategorie != klasse
+        || neu.alpha != 1.
+        || !neu.gruppe.is_empty()
+        || neu.muster != Muster::Zusammen
+        || neu.xi != 0.
+        || neu.unfall.is_some()
+    {
+        return Err(
+            "Gültige Q-Flächenaktion und unbearbeitete örtliche Stellung erforderlich.".into(),
+        );
+    }
+    pruefen(quelle, &n.country, &n.region, &n.basis, a)?;
+    if let Some(mut w) = lesen(a) {
+        if w.punkt {
+            return Err("Quellaktion ist keine Flächenlast.".into());
+        }
+        w.punkt = true;
+        w.reduktion = 0;
+        w.alpha = "1".into();
+        w.wert = q.to_string();
+        neu = w
+            .vorbereiten(ziel, &n.country, &n.region, &n.basis, &neu)?
+            .aktion;
+        raumwert(&neu, klasse, true, std::iter::once(q))?;
+    } else {
+        neu.gamma = a.gamma;
+        neu.psi = a.psi;
+        neu.equ = a.equ;
+        neu.quelle = format!(
+            "{} · {} · Lage {} · Qk {q:.6} kN · α 1 · Projektfaktoren aus {} · {}",
+            n.country, n.region, ziel, quelle, a.quelle
+        );
+    }
+    Ok(neu)
+}
+
+/// Ein Lastkatalogeintrag ist keine zweite Last. Belegt er qk oder Qk einer
+/// Raumzuweisung, müssen Lastform und charakteristischer Wert übereinstimmen.
+pub(crate) fn raumwert(
+    v: &Aktion,
+    klasse: &str,
+    lokal: bool,
+    werte: impl Iterator<Item = f64>,
+) -> R<()> {
+    let Some(w) = lesen(v) else { return Ok(()) };
+    let de = v.quelle.contains(DE);
+    let z = liste(de)
+        .into_iter()
+        .find(|q| q.code == w.code)
+        .ok_or("Katalogbezug fehlt.")?;
+    for q in werte {
+        if lokal != w.punkt || (de && z.code != klasse && z.code != "Q") {
+            return Err("Raumkategorie oder Lastform weicht vom Einwirkungskatalog ab.".into());
+        }
+        let (k, e, _) = w.last(&z, de)?;
+        if e != if lokal { "kN" } else { "kN/m²" } || (k - q).abs() > 1e-8 * (1. + q.abs()) {
+            return Err(format!(
+                "Raumlast {q:.4} stimmt nicht mit dem Katalogbezug {k:.4} {e} überein."
+            ));
+        }
+    }
+    Ok(())
 }

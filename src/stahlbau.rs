@@ -17,6 +17,7 @@ use crate::{
 pub use eingabe::{profil_ui, Sicht};
 use gebrauch::{Gebrauch, Grenze};
 pub use profil::Profil;
+pub(crate) use profil::Umriss;
 use profil::{Form, Werte};
 pub use querschnitt::Brandprofil;
 use querschnitt::{Druckteile, Schnitt};

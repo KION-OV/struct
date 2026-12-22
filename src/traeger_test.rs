@@ -204,6 +204,9 @@ fn rechnen() {
             .any(|a| (a["xM"].as_f64().unwrap() - x).abs() < 1e-8));
     }
     assert_eq!(m["sectionExtremes"]["My"]["min"]["case"], "K");
+    let getrennt = &m["sectionExtremesByFamily"];
+    assert_eq!(getrennt["Freie Fälle"]["My"]["min"]["case"], "G");
+    assert_eq!(getrennt["Freie Kombinationen"]["My"]["min"]["case"], "K");
     fs::write(
         dir.join("Bericht.json"),
         serde_json::to_vec_pretty(&r).unwrap(),

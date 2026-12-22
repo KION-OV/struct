@@ -225,3 +225,102 @@ fn integral(x: Punkt, [lo, hi]: [f64; 2], [p, q]: [f64; 2], area: f64) -> Punkt 
     }
     sum
 }
+
+// In die räumliche Ansicht gehen dieselben Bänder, die auch in das gemeinsame
+// Netz integriert werden. Keine Addition verschiedener Basislastfälle.
+pub(crate) struct Wandbild {
+    pub schichten: Vec<([Punkt; 4], String)>,
+    pub last: Vec<(String, String, [Punkt; 2], [Punkt; 2])>,
+    pub wand: String,
+    pub sohle: String,
+    pub wasser: Vec<([Punkt; 4], String)>,
+}
+impl Eingabe {
+    pub(crate) fn detailbild(&self, s: &System, fall: Option<&str>) -> R<Wandbild> {
+        let bands = self.bänder(s)?;
+        let [w, b] = self.teile(s)?;
+        let mut bild = Wandbild {
+            wand: self.wand.clone(),
+            sohle: self.sohle.clone(),
+            schichten: vec![],
+            wasser: vec![],
+            last: vec![],
+        };
+        let d = b.b * 0.5;
+        let mut oben = self.h();
+        for (i, p) in self.profil.iter().enumerate() {
+            let unten = oben - p.d;
+            for (u, v, max) in [
+                (-self.vorn, -w.b * 0.5, self.front),
+                (w.b * 0.5, self.hinten, self.h()),
+            ] {
+                let z = oben.min(max);
+                if z > unten {
+                    let ort = |y, h| self.ort(0., y, h + d);
+                    bild.schichten.push((
+                        [ort(u, unten), ort(v, unten), ort(v, z), ort(u, z)],
+                        format!(
+                            "Schicht {} · {:.3} m · φ {:.1}°\n{}",
+                            i + 1,
+                            p.d,
+                            p.phi,
+                            p.quelle
+                        ),
+                    ));
+                }
+            }
+            oben = unten;
+        }
+        for (i, &h) in self.wasser.iter().enumerate() {
+            if h > 0. {
+                let [u, v] = if i == 0 {
+                    [-self.vorn, -w.b * 0.5]
+                } else {
+                    [w.b * 0.5, self.hinten]
+                };
+                let ort = |x, y| self.ort(x, y, h - d);
+                bild.wasser.push((
+                    [
+                        ort(0., u),
+                        ort(0., v),
+                        ort(self.laenge, v),
+                        ort(self.laenge, u),
+                    ],
+                    format!(
+                        "Wasser {} · {:.3} m über Sohlenunterkante",
+                        if i == 0 { "vorn" } else { "hinten" },
+                        h
+                    ),
+                ));
+            }
+        }
+        if let Some(f) = fall {
+            for band in bands.into_iter().filter(|x| x.fall == f) {
+                let ort = |a| {
+                    if band.wand {
+                        self.ort(self.laenge * 0.5, 0., a)
+                    } else {
+                        self.ort(self.laenge * 0.5, a, band.arm)
+                    }
+                };
+                bild.last.push((
+                    if band.wand {
+                        self.wand.clone()
+                    } else {
+                        self.sohle.clone()
+                    },
+                    format!(
+                        "{} · {}\n{:.3} bis {:.3} kN/m² · Arm {:.3} m",
+                        f, band.art, band.p[0], band.p[1], band.arm
+                    ),
+                    band.grenzen.map(ort),
+                    band.p.map(|p| mal(band.richtung, p)),
+                ));
+            }
+            if bild.last.is_empty() {
+                return Err(format!("Für {f} sind keine Lastbänder vorhanden"));
+            }
+        }
+        Ok(bild)
+    }
+}

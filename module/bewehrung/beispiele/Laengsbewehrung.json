@@ -1,0 +1,746 @@
+{
+  "format": "kionov.rebar/1",
+  "modul": "rebar",
+  "quelle": {
+    "projekt_id": "rebar-synthetisch-2",
+    "revision": "lokal",
+    "digest": "",
+    "beispiel": false
+  },
+  "entwurf": {
+    "name": "Testprojekt · geneigter Zweifeldträger",
+    "blatt": {
+      "land": "AT",
+      "beton": "C30/37",
+      "exposition": "XC1 · Testwert",
+      "datum": "17.12.2026",
+      "profile": {
+        "[\"T-17\",\"V2\",\"V2\",\"lokal\"]": {
+          "quelle": "Synthetische Eingabe, kein Normnachweis",
+          "groesstkorn": "16",
+          "cmin": "20",
+          "vorhalt": "10",
+          "verlegemass": "30",
+          "masse": "10=0,617 14=1,21",
+          "abschnitte": [
+            {
+              "stand": "Test links",
+              "von": "100",
+              "bis": "2100",
+              "asw": "7,8",
+              "teilung": "200",
+              "quer": "300",
+              "gerade": "60"
+            },
+            {
+              "stand": "Test Mitte",
+              "von": "2100",
+              "bis": "2900",
+              "asw": "15",
+              "teilung": "100",
+              "quer": "300",
+              "gerade": "60"
+            },
+            {
+              "stand": "Test rechts",
+              "von": "2900",
+              "bis": "4900",
+              "asw": "7,8",
+              "teilung": "200",
+              "quer": "300",
+              "gerade": "60"
+            }
+          ]
+        }
+      },
+      "bundesland": "Tirol",
+      "nummer": "TEST-17",
+      "index": "02",
+      "zeichner": "REBAR · Testdaten",
+      "grundlage": "Testwerte ohne Normnachweis",
+      "deckung": "30",
+      "abstand": "200",
+      "rolle": "40",
+      "anker": "100",
+      "licht": "25",
+      "hinweis": "Nur zur Funktionsprüfung",
+      "massstab": "10"
+    },
+    "fach": {
+      "feld": {
+        "quelle": {
+          "fixtureOnly": false,
+          "request": {
+            "schemaVersion": "rebar.local/1",
+            "source": "KIONOV.rebar",
+            "appId": "rebar",
+            "projectId": "rebar-synthetisch-2",
+            "modelId": "rebar-synthetisch-2",
+            "revisionId": "lokal",
+            "snapshotHash": "",
+            "scope": "local",
+            "focus": [
+              "T-17"
+            ],
+            "tool": "layoutLinks",
+            "operationId": "lokal-T-17"
+          },
+          "plan": {
+            "modelId": "rebar-synthetisch-2",
+            "snapshotHash": "",
+            "revisionDigest": "",
+            "canDraft": false,
+            "memberId": "T-17",
+            "objectVersion": "V2",
+            "release": "",
+            "axisMm": [
+              [
+                0,
+                0,
+                0
+              ],
+              [
+                4000,
+                0,
+                3000
+              ]
+            ],
+            "sectionMm": [
+              300,
+              550
+            ],
+            "sectionsMm": [
+              [
+                2100,
+                300,
+                550
+              ],
+              [
+                2900,
+                340,
+                600
+              ]
+            ],
+            "coverMm": [
+              30,
+              30,
+              30,
+              30,
+              30,
+              30
+            ]
+          },
+          "structure": {
+            "memberId": "T-17",
+            "modelId": "rebar-synthetisch-2",
+            "revisionId": "lokal",
+            "snapshotHash": "",
+            "designRevision": "V2",
+            "resultType": "manual",
+            "status": "draft",
+            "release": null,
+            "axisM": [
+              [
+                0,
+                0,
+                0
+              ],
+              [
+                4,
+                0,
+                3
+              ]
+            ],
+            "sectionM": [
+              0.3,
+              0.55
+            ],
+            "sectionsM": [
+              [
+                2.1,
+                0.3,
+                0.55
+              ],
+              [
+                2.9,
+                0.34,
+                0.6
+              ]
+            ],
+            "mark": "B-17",
+            "longitudinalMm": [
+              [
+                "L1",
+                60,
+                60,
+                14
+              ],
+              [
+                "L2",
+                240,
+                60,
+                14
+              ],
+              [
+                "L3",
+                60,
+                490,
+                14
+              ],
+              [
+                "L4",
+                240,
+                490,
+                14
+              ],
+              [
+                "L5",
+                100,
+                490,
+                14
+              ]
+            ],
+            "supportsMm": [],
+            "initial": {
+              "start": 100,
+              "end": 2100,
+              "spacing": "200 mm",
+              "maximum": false,
+              "diameter": 10,
+              "radius": 25,
+              "steel": "Teststahl",
+              "hook": "Doppelhaken",
+              "zugabe": null,
+              "anchorage": [
+                100,
+                100
+              ],
+              "shift": 0,
+              "locks": [],
+              "zones": [
+                {
+                  "name": "Mitte",
+                  "support": true,
+                  "distribution": {
+                    "start": 2100,
+                    "end": 2900,
+                    "spacing": "100 mm",
+                    "maximum": false,
+                    "diameter": 10,
+                    "radius": 25,
+                    "steel": "Teststahl",
+                    "hook": "Doppelhaken",
+                    "zugabe": null,
+                    "anchorage": [
+                      100,
+                      100
+                    ],
+                    "shift": 0,
+                    "locks": [],
+                    "haken": {
+                      "unten": false,
+                      "abstand": 70,
+                      "links": [
+                        135,
+                        25,
+                        60
+                      ],
+                      "rechts": [
+                        135,
+                        25,
+                        60
+                      ]
+                    }
+                  }
+                },
+                {
+                  "name": "Ost",
+                  "support": false,
+                  "distribution": {
+                    "start": 2900,
+                    "end": 4900,
+                    "spacing": "200 mm",
+                    "maximum": false,
+                    "diameter": 10,
+                    "radius": 25,
+                    "steel": "Teststahl",
+                    "hook": "Doppelhaken",
+                    "zugabe": null,
+                    "anchorage": [
+                      100,
+                      100
+                    ],
+                    "shift": 0,
+                    "locks": [],
+                    "haken": {
+                      "unten": false,
+                      "abstand": 70,
+                      "links": [
+                        135,
+                        25,
+                        60
+                      ],
+                      "rechts": [
+                        135,
+                        25,
+                        60
+                      ]
+                    }
+                  }
+                }
+              ],
+              "haken": {
+                "unten": false,
+                "abstand": 70,
+                "links": [
+                  135,
+                  25,
+                  60
+                ],
+                "rechts": [
+                  135,
+                  25,
+                  60
+                ]
+              }
+            },
+            "proposal": {
+              "start": 100,
+              "end": 2100,
+              "spacing": "200 mm",
+              "maximum": false,
+              "diameter": 10,
+              "radius": 25,
+              "steel": "Teststahl",
+              "hook": "Doppelhaken",
+              "zugabe": null,
+              "anchorage": [
+                100,
+                100
+              ],
+              "shift": 0,
+              "locks": [],
+              "zones": [
+                {
+                  "name": "Mitte",
+                  "support": true,
+                  "distribution": {
+                    "start": 2100,
+                    "end": 2900,
+                    "spacing": "100 mm",
+                    "maximum": false,
+                    "diameter": 10,
+                    "radius": 25,
+                    "steel": "Teststahl",
+                    "hook": "Doppelhaken",
+                    "zugabe": null,
+                    "anchorage": [
+                      100,
+                      100
+                    ],
+                    "shift": 0,
+                    "locks": [],
+                    "haken": {
+                      "unten": false,
+                      "abstand": 70,
+                      "links": [
+                        135,
+                        25,
+                        60
+                      ],
+                      "rechts": [
+                        135,
+                        25,
+                        60
+                      ]
+                    }
+                  }
+                },
+                {
+                  "name": "Ost",
+                  "support": false,
+                  "distribution": {
+                    "start": 2900,
+                    "end": 4900,
+                    "spacing": "200 mm",
+                    "maximum": false,
+                    "diameter": 10,
+                    "radius": 25,
+                    "steel": "Teststahl",
+                    "hook": "Doppelhaken",
+                    "zugabe": null,
+                    "anchorage": [
+                      100,
+                      100
+                    ],
+                    "shift": 0,
+                    "locks": [],
+                    "haken": {
+                      "unten": false,
+                      "abstand": 70,
+                      "links": [
+                        135,
+                        25,
+                        60
+                      ],
+                      "rechts": [
+                        135,
+                        25,
+                        60
+                      ]
+                    }
+                  }
+                }
+              ],
+              "haken": {
+                "unten": false,
+                "abstand": 70,
+                "links": [
+                  135,
+                  25,
+                  60
+                ],
+                "rechts": [
+                  135,
+                  25,
+                  60
+                ]
+              }
+            }
+          }
+        },
+        "entwurf": {
+          "start": 100,
+          "end": 2100,
+          "spacing": "200 mm",
+          "maximum": false,
+          "diameter": 10,
+          "radius": 25,
+          "steel": "Teststahl",
+          "hook": "Doppelhaken",
+          "zugabe": null,
+          "anchorage": [
+            100,
+            100
+          ],
+          "shift": 0,
+          "locks": [],
+          "zones": [
+            {
+              "name": "Mitte",
+              "support": true,
+              "distribution": {
+                "start": 2100,
+                "end": 2900,
+                "spacing": "100 mm",
+                "maximum": false,
+                "diameter": 10,
+                "radius": 25,
+                "steel": "Teststahl",
+                "hook": "Doppelhaken",
+                "zugabe": null,
+                "anchorage": [
+                  100,
+                  100
+                ],
+                "shift": 0,
+                "locks": [],
+                "haken": {
+                  "unten": false,
+                  "abstand": 70,
+                  "links": [
+                    135,
+                    25,
+                    60
+                  ],
+                  "rechts": [
+                    135,
+                    25,
+                    60
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Ost",
+              "support": false,
+              "distribution": {
+                "start": 2900,
+                "end": 4900,
+                "spacing": "200 mm",
+                "maximum": false,
+                "diameter": 10,
+                "radius": 25,
+                "steel": "Teststahl",
+                "hook": "Doppelhaken",
+                "zugabe": null,
+                "anchorage": [
+                  100,
+                  100
+                ],
+                "shift": 0,
+                "locks": [],
+                "haken": {
+                  "unten": false,
+                  "abstand": 70,
+                  "links": [
+                    135,
+                    25,
+                    60
+                  ],
+                  "rechts": [
+                    135,
+                    25,
+                    60
+                  ]
+                }
+              }
+            }
+          ],
+          "haken": {
+            "unten": false,
+            "abstand": 70,
+            "links": [
+              135,
+              25,
+              60
+            ],
+            "rechts": [
+              135,
+              25,
+              60
+            ]
+          }
+        },
+        "eingabe": {
+          "start": 100,
+          "end": 2100,
+          "spacing": "200 mm",
+          "maximum": false,
+          "diameter": 10,
+          "radius": 25,
+          "steel": "Teststahl",
+          "hook": "Doppelhaken",
+          "zugabe": null,
+          "anchorage": [
+            100,
+            100
+          ],
+          "shift": 0,
+          "locks": [],
+          "zones": [
+            {
+              "name": "Mitte",
+              "support": true,
+              "distribution": {
+                "start": 2100,
+                "end": 2900,
+                "spacing": "100 mm",
+                "maximum": false,
+                "diameter": 10,
+                "radius": 25,
+                "steel": "Teststahl",
+                "hook": "Doppelhaken",
+                "zugabe": null,
+                "anchorage": [
+                  100,
+                  100
+                ],
+                "shift": 0,
+                "locks": [],
+                "haken": {
+                  "unten": false,
+                  "abstand": 70,
+                  "links": [
+                    135,
+                    25,
+                    60
+                  ],
+                  "rechts": [
+                    135,
+                    25,
+                    60
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Ost",
+              "support": false,
+              "distribution": {
+                "start": 2900,
+                "end": 4900,
+                "spacing": "200 mm",
+                "maximum": false,
+                "diameter": 10,
+                "radius": 25,
+                "steel": "Teststahl",
+                "hook": "Doppelhaken",
+                "zugabe": null,
+                "anchorage": [
+                  100,
+                  100
+                ],
+                "shift": 0,
+                "locks": [],
+                "haken": {
+                  "unten": false,
+                  "abstand": 70,
+                  "links": [
+                    135,
+                    25,
+                    60
+                  ],
+                  "rechts": [
+                    135,
+                    25,
+                    60
+                  ]
+                }
+              }
+            }
+          ],
+          "haken": {
+            "unten": false,
+            "abstand": 70,
+            "links": [
+              135,
+              25,
+              60
+            ],
+            "rechts": [
+              135,
+              25,
+              60
+            ]
+          }
+        },
+        "vorher": null,
+        "laengs": {
+          "quelle": "Testvorgabe V2 · keine Bemessung",
+          "person": "Synthetischer Test",
+          "stahl": "Teststahl",
+          "schluss": "Doppelhaken",
+          "staebe": {
+            "L1": {
+              "von": "80",
+              "bis": "4960",
+              "links": [
+                "220",
+                "240"
+              ],
+              "rechts": [
+                "260",
+                "240"
+              ],
+              "winkel": [
+                {
+                  "richtung": "unten",
+                  "radius": "35",
+                  "schenkel": "80"
+                },
+                null
+              ]
+            },
+            "L2": {
+              "von": "40",
+              "bis": "4960",
+              "links": [
+                "260",
+                "240"
+              ],
+              "rechts": [
+                "260",
+                "240"
+              ]
+            },
+            "L3": {
+              "von": "40",
+              "bis": "2800",
+              "links": [
+                "260",
+                "240"
+              ],
+              "rechts": [
+                "",
+                ""
+              ]
+            },
+            "L4": {
+              "von": "40",
+              "bis": "4960",
+              "links": [
+                "260",
+                "240"
+              ],
+              "rechts": [
+                "260",
+                "240"
+              ]
+            },
+            "L5": {
+              "von": "2200",
+              "bis": "4960",
+              "links": [
+                "",
+                ""
+              ],
+              "rechts": [
+                "260",
+                "240"
+              ]
+            }
+          },
+          "stoesse": [
+            {
+              "links": "L3",
+              "rechts": "L5",
+              "soll": "550",
+              "uebergang": "2500",
+              "licht_max": "30"
+            }
+          ],
+          "felder": [
+            {
+              "bezug": "oben",
+              "von": "300",
+              "bis": "4700",
+              "soll": "3,0",
+              "ids": [
+                "L1",
+                "L2"
+              ]
+            },
+            {
+              "bezug": "unten",
+              "von": "300",
+              "bis": "4700",
+              "soll": "3,0",
+              "ids": [
+                "L3",
+                "L4",
+                "L5"
+              ]
+            }
+          ],
+          "verbund": {
+            "land": "AT",
+            "beleg": "Synthetische Prüfdaten · keine Normwerte",
+            "sigma": "180",
+            "fbd": "3",
+            "faktor": "1",
+            "minimum": "200",
+            "stoss": "1,5",
+            "lmin": "350",
+            "fenster": "390",
+            "anteil": "50",
+            "dorn": "56"
+          }
+        }
+      }
+    },
+    "notiz": "Synthetische Maße und Prüfwerte. Nicht zur Ausführung.",
+    "markierung": "T-17",
+    "vorschlag": null
+  }
+}

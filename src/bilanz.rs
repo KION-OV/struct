@@ -177,7 +177,7 @@ impl Bilanz {
             .cloned()
             .unwrap_or_else(|| Self::basis(t, p.bezug.beispiel))
     }
-    pub fn astra(&mut self, p: &Plan) {
+    pub fn agent(&mut self, p: &Plan) {
         self.korrektur.retain(|_, e| e.gesperrt);
         if !p.bezug.beispiel {
             for t in &p.teile {
@@ -457,7 +457,7 @@ impl Bilanz {
                 }
             }
         });
-        ui.checkbox(&mut e.gesperrt, "Vor neuen Astra-Vorschlägen schützen");
+        ui.checkbox(&mut e.gesperrt, "Für Vorschläge des KI-Agenten sperren");
         ui.add_enabled_ui(!e.gesperrt, |ui| {
             if ui.button("Quellwerte wiederherstellen").clicked() {
                 e = Self::basis(t, p.bezug.beispiel)
@@ -546,7 +546,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        b.astra(&p);
+        b.agent(&p);
         assert!(!b.bereit(&p, &m));
         b.korrektur.clear();
         p.teile.pop();

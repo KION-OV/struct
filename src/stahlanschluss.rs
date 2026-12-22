@@ -474,3 +474,131 @@ pub fn ausgabe(liste: &Liste, s: &System, run: &str, m: &Netz, l: &Lauf) -> Valu
         "units":{"actions":"N, Vy, Vz in kN, Mt, My, Mz in kNm am positiven x-Schnittufer. Anschlusswirkung in u,v,w.","length":"mm","stress":"MPa","ratio":"1 entspricht 100 %"}
     })
 }
+
+// In lokalen Achsen wie in last::Satz. Der Hebel zeigt zum Stabende,
+// deshalb wird er zur Bestimmung des Gruppenursprungs abgezogen.
+impl Eingabe {
+    pub(crate) fn detail3d(&self, t: &Körper) -> R<crate::raum::metall::Bauteile> {
+        use crate::raum::metall::{Bauteile, Platte, Rahmen};
+        let b = self.ende == Ende::B;
+        let r = Rahmen::stab(t, b)?;
+        let spiegel = |p: [f64; 3], s: bool| if s { p } else { p.map(|v| -v) };
+        let (u, v, n) = match self.ebene {
+            Ebene::YZ => (r.v, spiegel(r.n, !b), spiegel(r.u, !b)),
+            Ebene::XY => (
+                r.u,
+                spiegel(r.v, self.seite_plus),
+                spiegel(r.n, self.seite_plus),
+            ),
+            Ebene::XZ => (
+                r.u,
+                spiegel(r.n, !self.seite_plus),
+                spiegel(r.v, self.seite_plus),
+            ),
+        };
+        let raum = Rahmen { u, v, n, ..r }.ab(self.hebel_mm.map(|v| -v));
+        let mut detail = Bauteile::default();
+        let q = &self.schrauben;
+        let verschraubt = self.art.schrauben();
+        let zwei = verschraubt && q.zwei;
+        let [b1, b2] = &self.bleche;
+        let (h, t) = (b1.t_mm, b2.t_mm);
+        let mut loecher = Vec::new();
+        if verschraubt {
+            if !q.raster_ok() {
+                return Err("Schraubenraster ergänzen".into());
+            }
+            if q.futter_mm > 0. {
+                detail.hinweise.push("Futterseite nicht bestimmt. Futter und zusätzliche Klemmlänge bleiben in der Ansicht offen.".into())
+            }
+            if zwei {
+                detail.hinweise.push(
+                    "Zwei Scherfugen · symmetrische Darstellung zur Mitte des Innenblechs".into(),
+                )
+            }
+            for i in 0..q.anzahl[0] {
+                for j in 0..q.anzahl[1] {
+                    let [x, y] = q.punkt(i, j);
+                    loecher.push([x, y]);
+                    let (a, b) = if zwei {
+                        (-h * 0.5 - t, h * 0.5 + t)
+                    } else {
+                        (-t, h)
+                    };
+                    if q.d_mm > 0. {
+                        detail.stifte.push((
+                            format!(
+                                "Schraube {} · Loch Ø {:.1} mm · Klemmbereich",
+                                loecher.len(),
+                                q.d0_mm
+                            ),
+                            raum.ort([x, y, a]),
+                            raum.ort([x, y, b]),
+                            q.d_mm,
+                        ));
+                    }
+                }
+            }
+            if q.d_mm <= 0. || q.d_mm > q.d0_mm {
+                detail
+                    .hinweise
+                    .push("Schrauben- und Lochdurchmesser prüfen".into())
+            }
+        }
+        let mut blech = |name: &str, p: &Blech, z: f64, farbe| {
+            let [x, y] = p.versatz_mm;
+            detail.platten.push(Platte {
+                name: name.into(),
+                rahmen: raum.ab([x, y, z]),
+                mass: [p.b_mm, p.h_mm, p.t_mm],
+                bohrungen: loecher
+                    .iter()
+                    .map(|[a, b]| [a - x, b - y, q.d0_mm])
+                    .collect(),
+                farbe,
+            })
+        };
+        blech(
+            "Blech 1",
+            b1,
+            if zwei {
+                0.
+            } else if verschraubt {
+                h * 0.5
+            } else {
+                -h * 0.5
+            },
+            [119, 159, 187],
+        );
+        if verschraubt {
+            blech(
+                "Blech 2",
+                b2,
+                if zwei { -(h + t) * 0.5 } else { -t * 0.5 },
+                [92, 121, 152],
+            );
+            if zwei {
+                blech("Blech 2 · Gegenlasche", b2, (h + t) * 0.5, [92, 121, 152]);
+            }
+        }
+        if self.art.naehte() {
+            let z = if self.art == Art::Stirnplatte { h } else { 0. };
+            for (i, p) in self.naehte.linien.iter().enumerate() {
+                let [x, y] = p.von;
+                let [u, v] = p.bis;
+                detail.naehte.push((
+                    format!(
+                        "Nahtwurzel {} · a = {:.1} mm · {} der Linie",
+                        i + 1,
+                        p.a_mm,
+                        if p.links { "links" } else { "rechts" }
+                    ),
+                    raum.ort([x, y, z]),
+                    raum.ort([u, v, z]),
+                    p.a_mm,
+                ))
+            }
+        }
+        Ok(detail)
+    }
+}

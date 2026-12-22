@@ -2,6 +2,9 @@
 //! Das Original wird nie als Fachentwurf verwendet oder verändert.
 pub(crate) mod bim;
 mod haus;
+#[cfg(test)]
+pub(crate) use haus::Geschoss;
+pub(crate) mod raumdaten;
 use crate::kplan;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -20,7 +23,7 @@ pub struct Pt {
     pub x: f64,
     pub y: f64,
 }
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Bauteil {
     pub token: String,
     pub fach: crate::bilanz::Quelle,
@@ -40,6 +43,7 @@ impl Bauteil {
         format!("{} · {}", self.art, self.token)
     }
 }
+#[derive(Clone)]
 pub struct Plan {
     pub raummodell: ansicht3d::plan::Grundlage,
     pub raumkennung: String,
@@ -53,6 +57,7 @@ pub struct Plan {
     pub aktiv: usize,
     pub klimakoerper: Vec<serde_json::Value>,
     pub klimaeinheit: f64,
+    pub raeume: Vec<raumdaten::Raum>,
 }
 #[derive(Deserialize)]
 struct Header {
@@ -68,6 +73,8 @@ struct Header {
 #[derive(Deserialize)]
 struct Book {
     meta: Meta,
+    #[serde(default)]
+    rooms: raumdaten::Buch,
     #[serde(default)]
     decken: bim::Decken,
     #[serde(default)]
@@ -164,6 +171,7 @@ impl Plan {
             aktiv: 0,
             klimakoerper: Vec::new(),
             klimaeinheit: 1.,
+            raeume: Vec::new(),
         }
     }
 
@@ -256,6 +264,7 @@ impl Plan {
             aktiv: 0,
             klimakoerper: Vec::new(),
             klimaeinheit: 1.,
+            raeume: Vec::new(),
         }
     }
     pub fn oeffnen(path: &Path, stop: &AtomicBool) -> Result<Self, String> {
@@ -324,6 +333,7 @@ impl Plan {
             }
         }
         let mut formen = h.book.volumes.forms;
+        let mut raumachsen = raumdaten::Waende::default();
         let mut teile = Vec::with_capacity(bild.rows.len());
         for (token, row) in &bild.rows {
             if stop.load(Ordering::Relaxed) {
@@ -392,6 +402,9 @@ impl Plan {
             }
             if let Some(h) = e.sill {
                 fach.bruestung_m = Some(h * faktor);
+            }
+            if kind == "wall" {
+                raumachsen.hinzu(row.floor as usize, e.id, token, e.a, e.b, e.thick);
             }
             teile.push(Bauteil {
                 token: token.clone(),
@@ -466,6 +479,7 @@ impl Plan {
             aktiv,
             klimakoerper: h.book.volumes.bodies,
             klimaeinheit: faktor,
+            raeume: h.book.rooms.aufloesen(&h.levels, &h.other, raumachsen),
             teile,
         })
     }

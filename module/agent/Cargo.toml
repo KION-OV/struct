@@ -1,0 +1,15 @@
+[package]
+name = "struct-agent"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Gemeinsame persönliche Einrichtung und kontrollierte Modellauswahl in KIONOV.struct"
+
+[dependencies]
+egui = { version = "=0.31.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+url = "2"
+ureq = {version = "3", default-features=false, features=["rustls-no-provider","rustls-webpki-roots","json"]}
+rustls = {version="0.23",default-features=false,features=["std","ring","tls12"]}
+webbrowser = "1"

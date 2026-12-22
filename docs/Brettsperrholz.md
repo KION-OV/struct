@@ -11,7 +11,7 @@ STRUCT berechnet ebene Brettsperrholzplatten aus einem symmetrischen KLH-Aufbau 
 5. Die nationale Grundlage, den trockenen Einbau in Nutzungsklasse 1 oder 2, die Dauerklassen der Grundlasten, die wirksamen Breiten, die Reduktionen kv und die Verformungsgrenzen belegen. Die Fachangaben am aktuellen Rechenstand bestätigen.
 6. In der Elementkarte die STR-Hülle oder einen einzelnen Fall wählen. Ein Klick zeigt die drei Ecksätze der gewählten Kombination. Die Lasten an den Ecken werden auch dann getrennt ausgewertet, wenn die Darstellung einen Hüllwert zeigt.
 
-Ändert sich der Aufbau, kann der bisherige isotrope oder abweichende Lauf keinen Nachweis liefern. Beim Entfernen der Schichtzuordnung werden E und ν geleert. Der folgende Lauf setzt eine neue Materialentscheidung voraus. Ein aktiver Schichtaufbau schließt die gleichzeitige Bemessung als Betonwand, Holztafelwand oder Mauerwerk aus. Im STRUCT-Export kennzeichnen `materialSystem = CLT`, die gedrehte Steifigkeit und ein Sperrvermerk diese Fläche auch für REBAR.
+Ändert sich der Aufbau, kann der bisherige isotrope oder abweichende Lauf keinen Nachweis liefern. Beim Entfernen der Schichtzuordnung werden E und ν geleert. Der folgende Lauf setzt eine neue Materialentscheidung voraus. Ein aktiver Schichtaufbau schließt die gleichzeitige Bemessung als Betonwand, Holztafelwand oder Mauerwerk aus. Im STRUCT-Export kennzeichnen `materialSystem = CLT`, die gedrehte Steifigkeit und ein Sperrvermerk diese Fläche auch für die Bewehrungsplanung.
 
 ## Rechenverfahren
 
@@ -67,7 +67,7 @@ Für die Anfangsverformung wird die charakteristische Kombination verwendet. Die
 
 ## Linienlager für ebene Schalen
 
-Eine Linie enthält Name, Bauteilkennung, Anfangs- und Endpunkt in globalen Metern, die drei translatorischen Fixierungen und gegebenenfalls verteilte Federn in kN/m². Die Punkte müssen lückenlos auf einer geraden Außenkante oder Öffnungskante der zugeordneten Schale liegen. Endpunkte werden vor dem Vermaschen eingebracht. Verdrehungen bleiben durch die Linie frei. Eine Belegung desselben Freiheitsgrads durch Punktlager und Linienlager oder überlappende Linien ist gesperrt.
+Eine Linie enthält Name, Bauteilkennung, Anfangs- und Endpunkt in globalen Metern, die drei translatorischen Fixierungen und gegebenenfalls verteilte Federn in kN/m². Die Punkte müssen lückenlos auf einer geraden Außenkante oder Öffnungskante der zugeordneten Schale liegen. Endpunkte werden vor dem Vermaschen eingebracht. Verdrehungen sind im Ausgangszustand frei. Bei einem tatsächlich biegesteifen oder nachgiebigen Anschluss lassen sich [Drehungen halten oder Drehfedern zuweisen](Anschlusskontrolle.md#drehungen-am-linienlager). Eine Belegung desselben Freiheitsgrads durch Punktlager und Linienlager oder überlappende Linien ist gesperrt.
 
 Je Knoten wird die halbe Länge jedes anschließenden Randsegments zugerechnet. Eine Feder mit 14 000 kN/m² ergibt bei einer Einflusslänge von 0,25 m eine Knotensteifigkeit von 3500 kN/m. Aufeinandertreffende Federn aus benachbarten Abschnitten addieren sich. Bei der gemeinsamen starren Fixierung einer Ecke wird die Kraft genau einmal ausgewiesen. Eine willkürliche Aufteilung dieser Kraft auf die angrenzenden Linien unterbleibt. Der Zweig `lineSupports` enthält Lage, Einflusslänge, Federwerte, Gruppierung, Linienanteile, gemeinsame Eckreaktionen und die Gesamtsumme mit Momenten um den globalen Nullpunkt. Richtungen und Knoten werden ab null gezählt.
 

@@ -9,6 +9,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+mod serien;
 mod sicht;
 pub use sicht::Sicht;
 #[cfg(test)]
@@ -18,6 +19,7 @@ enum Art {
     #[default]
     Einzel,
     Schale,
+    Stab,
     Fest,
     Aufbau,
     Treppe,
@@ -29,6 +31,7 @@ impl Art {
         match self {
             Self::Einzel => "Einzeln bearbeiten",
             Self::Schale => "Tragende Schale",
+            Self::Stab => "Tragender Rechteckstab",
             Self::Fest => "Feste Trennwand",
             Self::Aufbau => "Auflast der Platte",
             Self::Treppe => "Zwei Treppenauflager",
@@ -39,6 +42,12 @@ impl Art {
     fn passt(self, t: &Bauteil) -> bool {
         match self {
             Self::Einzel | Self::Ohne => true,
+            Self::Stab => {
+                matches!(t.art.as_str(), "Stütze" | "Träger" | "Dachstab")
+                    && t.fach.bogen.is_none()
+                    && t.fach.bim.is_none()
+                    && t.fach.kontur.is_empty()
+            }
             Self::Schale => {
                 matches!(t.art.as_str(), "Decke" | "Gründung" | "Dach" | "Wand")
                     && t.fach.bogen.is_none()
@@ -72,6 +81,15 @@ struct Ansatz {
     q: f64,
     fall_g: String,
     fall_q: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stab: Option<Stab>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stab {
+    hoehe_m: f64,
+    gelenke: [bool; 2],
+    versatz: [f64; 3],
 }
 impl Default for Ansatz {
     fn default() -> Self {
@@ -86,6 +104,7 @@ impl Default for Ansatz {
             q: 0.,
             fall_g: "G".into(),
             fall_q: "Q".into(),
+            stab: None,
         }
     }
 }
@@ -118,7 +137,24 @@ impl Ansatz {
         if matches!(self.art, Art::Treppe | Art::Aufbau | Art::Fuellung) && self.g <= 0. {
             return Err("Ständige Last in kN/m² angeben.".into());
         }
-        if self.art == Art::Schale
+        if self.art == Art::Stab {
+            let a = self
+                .stab
+                .as_ref()
+                .ok_or("Stabhöhe, Achslage und Gelenke fehlen.")?;
+            if !(1e-5..=100.).contains(&a.hoehe_m)
+                || a.versatz.iter().any(|x| !x.is_finite() || x.abs() > 100.)
+                || self.g != 0.
+                || t.fach.exzentrizitaet_m.is_some_and(|v| v != a.versatz)
+                || t.fach
+                    .anschluss
+                    .as_ref()
+                    .is_some_and(|x| x != "starr" || a.gelenke != [false; 2])
+            {
+                return Err("Stabquerschnitt, Achsversatz oder Endfreigaben fehlen oder widersprechen PLAN. Abweichungen einzeln bearbeiten.".into());
+            }
+        }
+        if matches!(self.art, Art::Schale | Art::Stab)
             && (self.material.trim().is_empty()
                 || self.material.len() > 255
                 || !(1e-6..=5e3).contains(&self.e_gpa)
@@ -126,7 +162,7 @@ impl Ansatz {
         {
             return Err("Material, Elastizitätsmodul und Querdehnzahl belegen.".into());
         }
-        if matches!(self.art, Art::Fest | Art::Schale)
+        if matches!(self.art, Art::Fest | Art::Schale | Art::Stab)
             && (!(0.001..=500.).contains(&self.wichte) || !(1e-5..=100.).contains(&t.dicke))
         {
             return Err("Wichte in kN/m³ und Bauteildicke prüfen.".into());
@@ -152,6 +188,10 @@ pub struct Eingabe {
     digest: String,
     ansaetze: BTreeMap<String, Ansatz>,
     bindung: Bindung,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    serie: Option<serien::Vorlage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    herleitung: Option<serien::Herleitung>,
 }
 struct Vorschau {
     system: System,
@@ -456,6 +496,40 @@ impl Eingabe {
             let mut gewicht = 0.;
             match a.art {
                 Art::Einzel => unreachable!(),
+                Art::Stab => {
+                    let mut b = vorschlag.teile[j].clone();
+                    let [start, end] = b.punkte.ok_or_else(|| format!("{id} · Achse ergänzen."))?;
+                    if b.flaeche
+                        || !b.offen.is_empty()
+                        || !b.ersatz.is_empty()
+                        || t.fach.rolle == Rolle::Nichttragend
+                    {
+                        return Err(format!("{id} · Rollen, Lasten oder offene Vorgaben des Stabs einzeln klären. {}",b.offen));
+                    }
+                    let v = a.stab.as_ref().ok_or("Stabeingaben fehlen.")?;
+                    b.rolle = Rolle::Tragend;
+                    b.gelenke = Some(v.gelenke);
+                    b.versatz = Some(v.versatz);
+                    b.material = a.material.clone();
+                    b.nu = Some(a.nu);
+                    b.e_gpa = a.e_gpa;
+                    b.wichte = Some(a.wichte);
+                    b.h = v.hoehe_m;
+                    let l = crate::fem::norm(crate::system::minus(end, start));
+                    if l < 1e-6 {
+                        return Err(format!("{id} · Stabachse zu kurz."));
+                    }
+                    gewicht = l * b.b * b.h * a.wichte;
+                    info=format!("A {start:.4?} bis B {end:.4?} m · Rechteck {:.4} × {:.4} m · konstante Exzentrizität {:.4?} m · Endfreigaben {:?}.",b.b,b.h,v.versatz,v.gelenke);
+                    berechnet.push(Last {
+                        fall: a.fall_g.clone(),
+                        id: id.clone(),
+                        quelle: id.clone(),
+                        eigengewicht: true,
+                        ..Default::default()
+                    });
+                    k_neu = b;
+                }
                 Art::Ohne => {
                     if t.fach.rolle == Rolle::Tragend
                         || t.fach.bim.is_some()
@@ -469,6 +543,7 @@ impl Eingabe {
                 Art::Schale => {
                     let mut b = vorschlag.teile[j].clone();
                     if !b.flaeche
+                        || t.fach.rolle == Rolle::Nichttragend
                         || b.versatz.is_some_and(|v| v != [0.; 3])
                         || !b.offen.trim().is_empty()
                         || !b.ersatz.is_empty()
@@ -618,10 +693,9 @@ impl Eingabe {
             }
         }
         for l in &lasten {
-            if idx
-                .get(l.id.as_str())
-                .is_none_or(|&i| neu.teile[i].rolle != Rolle::Tragend || !neu.teile[i].flaeche)
-            {
+            if idx.get(l.id.as_str()).is_none_or(|&i| {
+                neu.teile[i].rolle != Rolle::Tragend || !neu.teile[i].flaeche && !l.eigengewicht
+            }) {
                 return Err(format!(
                     "{} · Die vorgesehene Lastfläche {} ist nicht tragend.",
                     l.quelle, l.id

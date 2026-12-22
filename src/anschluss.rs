@@ -113,6 +113,7 @@ impl System {
                 ));
             }
             if a.ziel.is_empty() {
+                crate::polster::einzelwert(m, bezug)?;
                 if !m.lager.contains(&bezug) {
                     return Err(format!("Arm {} · kein Lager am Bezugspunkt {p:?}", i + 1));
                 }

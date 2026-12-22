@@ -399,3 +399,35 @@ impl Profil {
         })
     }
 }
+
+/// Validierte Außen- und Innenkontur in Metern, um dieselbe Stabachse wie in der FEM.
+pub(crate) enum Umriss {
+    Voll,
+    I { steg: f64, gurt: f64, radius: f64 },
+    Kasten { wand: f64, aussen: f64, innen: f64 },
+    Rund { wand: f64 },
+}
+impl Profil {
+    pub(crate) fn umriss(&self, b: f64, h: f64) -> R<(&'static str, Umriss)> {
+        self.werte(b, h)?;
+        let wand = self.steg_mm * 0.001;
+        let radius = self.radius_mm * 0.001;
+        Ok((
+            self.form.titel(),
+            match self.form {
+                Form::Voll => Umriss::Voll,
+                Form::Geschweisst | Form::Walz => Umriss::I {
+                    steg: wand,
+                    gurt: self.gurt_mm * 0.001,
+                    radius,
+                },
+                Form::KastenKalt | Form::KastenWarm => Umriss::Kasten {
+                    wand,
+                    aussen: radius,
+                    innen: self.innenradius_mm * 0.001,
+                },
+                Form::RohrWarm | Form::RohrKalt => Umriss::Rund { wand },
+            },
+        ))
+    }
+}

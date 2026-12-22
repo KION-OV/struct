@@ -129,6 +129,7 @@ impl Modell {
             }
             let vor = if q.umkehren { -1. } else { 1. };
             if !q.schnitt {
+                crate::polster::einzelwert(m, q.lager)?;
                 let idx = m
                     .lager
                     .iter()

@@ -1,6 +1,6 @@
 //! Gerichtete Linienlager an geraden Schalenrändern. Einheiten kN und m.
-//! Federn werden über die halben angrenzenden Randsegmentlängen auf die
-//! Translationen des echten FEM-Netzes konzentriert. Keine Rotationsfedern.
+//! Federsteifigkeiten für Wege und Drehungen werden über die halben
+//! angrenzenden Segmentlängen den echten FE-Knoten zugeordnet.
 use crate::{
     bilanz::Rolle,
     fem::{norm, Fall, Lauf, Netz, Punkt},
@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(test)]
+mod proben;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Linie {
@@ -21,7 +24,47 @@ pub struct Linie {
     pub b: Punkt,
     pub fix: [bool; 3],
     pub feder: [f64; 3],
+    #[serde(default, skip_serializing_if = "Drehung::frei")]
+    pub drehung: Drehung,
     pub beleg: String,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Drehung {
+    pub fix: [bool; 3],
+    /// Steifigkeit pro Meter Lagerlänge, kNm/(rad·m).
+    pub feder: [f64; 3],
+}
+const ACHSEN: [&str; 6] = ["X", "Y", "Z", "φx", "φy", "φz"];
+impl Drehung {
+    pub(crate) fn frei(&self) -> bool {
+        self.fix == [false; 3] && self.feder == [0.; 3]
+    }
+
+    pub(crate) fn eingabe(&mut self, ui: &mut Ui) {
+        let titel = if self.frei() {
+            "Drehungen · frei"
+        } else {
+            "Drehungen · Randmomente"
+        };
+        ui.collapsing(titel,|ui|{
+            ui.small("Globale Drehachsen in der Schalenebene oder alle drei fest. Keine einzelne Feder um die Flächennormale. Drehsteifigkeit je m Randlänge.");
+            ui.horizontal_wrapped(|ui|{
+                if ui.button("Alle Drehungen fest").clicked(){
+                    self.fix=[true;3];self.feder=[0.;3];
+                }
+                if ui.button("Alle Drehungen frei").clicked(){*self=Default::default();}
+            });
+            for j in 0..3 {
+                ui.horizontal_wrapped(|ui|{
+                    if ui.checkbox(&mut self.fix[j],format!("{} fest",ACHSEN[j+3])).changed() && self.fix[j]{
+                        self.feder[j]=0.;
+                    }
+                    ui.add_enabled(!self.fix[j],egui::DragValue::new(&mut self.feder[j]).speed(5.).max_decimals(6).suffix(" kNm/(rad·m)"));
+                });
+            }
+        });
+    }
 }
 #[derive(Clone, Debug, Serialize)]
 struct Knoten {
@@ -29,6 +72,7 @@ struct Knoten {
     station_m: f64,
     einfluss_m: f64,
     feder_kn_m: [f64; 3],
+    drehfeder_knm_rad: [f64; 3],
 }
 #[derive(Serialize)]
 struct Reihe {
@@ -54,7 +98,24 @@ fn gleich(a: f64, b: f64) -> bool {
     (a - b).abs() <= EPS * (1. + a.abs().max(b.abs()))
 }
 impl Linie {
-    fn pruefen(&self, s: &System) -> R<()> {
+    pub(crate) fn gehalten(&self, j: usize) -> bool {
+        if j < 3 {
+            self.fix[j]
+        } else {
+            self.drehung.fix[j - 3]
+        }
+    }
+    pub(crate) fn steifigkeit(&self, j: usize) -> f64 {
+        if j < 3 {
+            self.feder[j]
+        } else {
+            self.drehung.feder[j - 3]
+        }
+    }
+    pub(crate) fn belegt(&self, j: usize) -> bool {
+        self.gehalten(j) || self.steifigkeit(j) > 0.
+    }
+    pub(crate) fn pruefen(&self, s: &System) -> R<()> {
         if self.name.trim().is_empty()
             || self.id.trim().is_empty()
             || self.beleg.trim().len() < 5
@@ -72,19 +133,43 @@ impl Linie {
             .iter()
             .find(|t| t.id == self.id)
             .ok_or("Das Last abtragende Bauteil fehlt.")?;
-        if !t.flaeche || t.rolle != Rolle::Tragend || t.gesperrt || t.bogen.is_some() {
+        // „Für den KI-Agenten sperren“ betrifft die automatische Bearbeitung. Manuell
+        // zugeordnete gerade Ränder bleiben Teil der regulären Netzprüfung.
+        if !t.flaeche || t.rolle != Rolle::Tragend || t.bogen.is_some() {
             return Err(
                 "Linienlager auf einen geraden Rand einer tragenden ebenen Schale legen.".into(),
             );
         }
-        if !(0..3).any(|j| self.fix[j] || self.feder[j] > 0.)
-            || self
-                .feder
-                .iter()
-                .enumerate()
-                .any(|(j, &k)| !k.is_finite() || k < 0. || k > 0. && self.fix[j])
+        if !(0..6).any(|j| self.belegt(j))
+            || (0..6).any(|j| {
+                let k = self.steifigkeit(j);
+                !k.is_finite() || k < 0. || k > 0. && self.gehalten(j)
+            })
         {
-            return Err("Mindestens eine Translation fixieren oder elastisch lagern. Je Achse eine eindeutige Vorgabe, Feder in kN/m².".into());
+            return Err("Mindestens einen Weg oder eine Drehung halten. Pro Richtung entweder fest oder positive Feder je m Lagerlänge.".into());
+        }
+        if !self.drehung.frei() && self.drehung.fix != [true; 3] {
+            let ringe = ringe(t)?;
+            let r = ringe
+                .first()
+                .filter(|v| v.len() >= 3)
+                .ok_or("Schalenebene fehlt.")?;
+            let v = minus(r[1], r[0]);
+            let a = r
+                .iter()
+                .skip(2)
+                .map(|p| crate::system::kreuz(v, minus(*p, r[0])))
+                .max_by(|a, b| norm(*a).total_cmp(&norm(*b)))
+                .ok_or("Schalenebene fehlt.")?;
+            let l = norm(a);
+            if l <= 1e-14 || !l.is_finite() {
+                return Err("Entartete Schalenebene.".into());
+            }
+            for j in 0..3 {
+                if self.belegt(3 + j) && a[j].abs() > 1e-10 * l {
+                    return Err(format!("{} liegt nicht in der Schalenebene. Keine unbestimmte Bohrrotation halten. Tangentiale globale Achse wählen oder bei räumlich starrem Anschluss alle Drehungen fixieren.",ACHSEN[j+3]));
+                }
+            }
         }
         Ok(())
     }
@@ -108,11 +193,11 @@ impl Linie {
                 continue;
             }
             if let (Some(u), Some(v)) = (ort(i), ort(j)) {
-                for r in 0..3 {
-                    if (self.fix[r] || self.feder[r] > 0.) && !belegt.insert(([i, j], r)) {
+                for r in 0..6 {
+                    if self.belegt(r) && !belegt.insert(([i, j], r)) {
                         return Err(format!(
                             "Überlappende Linienlager an Kante K{i} bis K{j} in {}.",
-                            ["X", "Y", "Z"][r]
+                            ACHSEN[r]
                         ));
                     }
                 }
@@ -126,6 +211,7 @@ impl Linie {
             station_m: x,
             einfluss_m: 0.,
             feder_kn_m: [0.; 3],
+            drehfeder_knm_rad: [0.; 3],
         };
         for (u, v, i, j) in seg {
             if knoten.is_empty() {
@@ -151,7 +237,12 @@ impl Linie {
         }
         for k in &mut knoten {
             k.feder_kn_m = self.feder.map(|v| v * k.einfluss_m);
-            if k.feder_kn_m.iter().any(|x| !x.is_finite()) {
+            k.drehfeder_knm_rad = self.drehung.feder.map(|v| v * k.einfluss_m);
+            if k.feder_kn_m
+                .iter()
+                .chain(&k.drehfeder_knm_rad)
+                .any(|x| !x.is_finite())
+            {
                 return Err("Abgeleitete Knotenfeder ist nicht endlich.".into());
             }
         }
@@ -208,34 +299,54 @@ fn zuordnen(s: &System, m: &Netz) -> R<Zuordnung> {
             .reihe(m, &map[l.id.as_str()], &mut belegt)
             .map_err(|e| format!("{} · {e}", l.name))?;
         for k in &r.knoten {
-            for j in 0..3 {
-                if !l.fix[j] && l.feder[j] == 0. {
+            for j in 0..6 {
+                if !l.belegt(j) {
                     continue;
                 }
                 let a = grad.entry((k.node, j)).or_default();
-                if !a.eigentuemer.is_empty() && a.fix != l.fix[j] {
+                if !a.eigentuemer.is_empty() && a.fix != l.gehalten(j) {
                     return Err(format!(
                         "{} · Feder und Fixierung treffen an K{} in {} zusammen.",
-                        l.name,
-                        k.node,
-                        ["X", "Y", "Z"][j]
+                        l.name, k.node, ACHSEN[j]
                     ));
                 }
                 // Ein Eckknoten hat nur eine Fixierung. Federbeiträge
                 // benachbarter, nicht überlappender Längen sind additiv.
-                a.fix = l.fix[j];
-                a.k += k.feder_kn_m[j];
+                a.fix = l.gehalten(j);
+                let fed = l.steifigkeit(j) * k.einfluss_m;
+                a.k += fed;
                 if !a.k.is_finite() {
                     return Err("Summenfeder ist nicht endlich.".into());
                 }
                 a.eigentuemer.push(index);
-                a.federn.push(k.feder_kn_m[j]);
+                a.federn.push(fed);
             }
         }
         reihen.push(r);
     }
     Ok(Zuordnung { reihen, grad })
 }
+/// Tatsächlich gelagerte Netzkanten, unabhängig vom Verlauf am Nachbarrand.
+/// Translationen und Rotationen bleiben getrennt. Eine rein rotatorische
+/// Bindung liefert keine äußere Transversalkraft.
+pub(crate) fn spuren(s: &System, m: &Netz) -> R<BTreeMap<[usize; 2], [bool; 6]>> {
+    let mut aus = BTreeMap::<[usize; 2], [bool; 6]>::new();
+    if s.linienlager.is_empty() {
+        return Ok(aus);
+    }
+    for (r, l) in zuordnen(s, m)?.reihen.iter().zip(&s.linienlager) {
+        for w in r.knoten.windows(2) {
+            let mut k = [w[0].node, w[1].node];
+            k.sort_unstable();
+            let p = aus.entry(k).or_default();
+            for (j, a) in p.iter_mut().enumerate() {
+                *a |= l.belegt(j);
+            }
+        }
+    }
+    Ok(aus)
+}
+
 pub(crate) fn einsetzen(s: &System, m: &mut Netz) -> R<()> {
     if s.linienlager.is_empty() {
         return Ok(());
@@ -248,7 +359,7 @@ pub(crate) fn einsetzen(s: &System, m: &mut Netz) -> R<()> {
         {
             return Err(format!(
                 "K{i} · Punkt- und Linienlager belegen beide die Richtung {}.",
-                ["X", "Y", "Z"][j]
+                ACHSEN[j]
             ));
         }
     }
@@ -259,12 +370,41 @@ pub(crate) fn einsetzen(s: &System, m: &mut Netz) -> R<()> {
     }
     Ok(())
 }
+
+/// (Knoten, Freiheitsgrad, beteiligte Linien, Anteil an der Reaktion).
+/// Nur additive Federn haben ein eindeutiges Teilungsverhältnis.
+/// Eine mehrfach fixierte Ecke bleibt gemeinsam ausgewiesen.
+pub(crate) fn reaktionsanteile(s: &System, m: &Netz) -> R<Vec<(usize, usize, Vec<usize>, f64)>> {
+    let mut aus = Vec::new();
+    if s.linienlager.is_empty() {
+        return Ok(aus);
+    }
+    for ((i, j), a) in zuordnen(s, m)?.grad {
+        if m.fix.get(&i).is_none_or(|x| x[j] != a.fix)
+            || m.federn.get(&i).is_none_or(|x| !gleich(x[j], a.k))
+        {
+            return Err(format!(
+                "Linienlager an K{i} stimmt mit der Rechengeometrie nicht überein."
+            ));
+        }
+        if a.fix {
+            aus.push((i, j, a.eigentuemer, 1.));
+        } else {
+            for (linie, steifigkeit) in a.eigentuemer.into_iter().zip(a.federn) {
+                aus.push((i, j, vec![linie], steifigkeit / a.k));
+            }
+        }
+    }
+    Ok(aus)
+}
 #[derive(Serialize)]
 struct Reaktionen {
     fall: String,
     kraft_kn: Punkt,
     moment_um_null_knm: Punkt,
     anteile_kn: Vec<Punkt>,
+    drehanteile_knm: Vec<Punkt>,
+    moment_je_linie_um_null_knm: Vec<Punkt>,
     gemeinsam_gehalten: Vec<(usize, usize, f64)>,
 }
 impl Zuordnung {
@@ -278,6 +418,8 @@ impl Zuordnung {
             kraft_kn: [0.; 3],
             moment_um_null_knm: [0.; 3],
             anteile_kn: vec![[0.; 3]; self.reihen.len()],
+            drehanteile_knm: vec![[0.; 3]; self.reihen.len()],
+            moment_je_linie_um_null_knm: vec![[0.; 3]; self.reihen.len()],
             gemeinsam_gehalten: vec![],
         };
         for (&(i, j), a) in &self.grad {
@@ -290,32 +432,89 @@ impl Zuordnung {
                     "K{i} · Linienlager weicht von der Systemeingabe ab."
                 ));
             }
+            let moment = |q: f64| {
+                let mut v = [0.; 3];
+                v[j % 3] = q;
+                if j >= 3 {
+                    v
+                } else {
+                    crate::system::kreuz(m.punkte[i], v)
+                }
+            };
+            let mut add = |k: usize, q: f64| {
+                if j < 3 {
+                    r.anteile_kn[k][j] += q;
+                } else {
+                    r.drehanteile_knm[k][j - 3] += q;
+                }
+                for (e, m) in r.moment_je_linie_um_null_knm[k].iter_mut().zip(moment(q)) {
+                    *e += m;
+                }
+            };
             if !a.fix {
-                let feder = -a.k * f.u[i][j] * 0.001;
+                let weg = if j < 3 {
+                    f.u[i][j] * 0.001
+                } else {
+                    f.drehung.get(i).ok_or("Verdrehung der Lagerlinie fehlt.")?[j - 3]
+                };
+                let feder = -a.k * weg;
                 if !feder.is_finite() || (feder - wert).abs() > 1e-5 * (1. + wert.abs()) {
                     return Err(format!(
                         "K{i} · Federkraft und Knotenreaktion widersprechen sich."
                     ));
                 }
                 for (&k, &fed) in a.eigentuemer.iter().zip(&a.federn) {
-                    r.anteile_kn[k][j] += -fed * f.u[i][j] * 0.001;
+                    add(k, -fed * weg);
                 }
             } else if let &[k] = a.eigentuemer.as_slice() {
-                r.anteile_kn[k][j] += wert;
+                add(k, wert);
             } else {
                 r.gemeinsam_gehalten.push((i, j, wert));
             }
-            let mut kraft = [0.; 3];
-            kraft[j] = wert;
-            let moment = crate::system::kreuz(m.punkte[i], kraft);
-            r.kraft_kn[j] += wert;
-            for (v, w) in r.moment_um_null_knm.iter_mut().zip(moment) {
+            if j < 3 {
+                r.kraft_kn[j] += wert;
+            }
+            for (v, w) in r.moment_um_null_knm.iter_mut().zip(moment(wert)) {
                 *v += w;
             }
         }
         Ok(r)
     }
 }
+/// Eindeutige Linienanteile und separat geführte gemeinsame Fixierungen
+/// aus derselben Zuordnung und Federkontrolle wie im Prüfbericht.
+pub(crate) struct Bildlinie {
+    pub id: String,
+    pub name: String,
+    pub knoten: Vec<usize>,
+    pub r: Punkt,
+    pub drehmoment: Punkt,
+    pub um_null: Punkt,
+}
+pub(crate) fn bild(
+    s: &System,
+    m: &Netz,
+    f: &Fall,
+) -> R<(Vec<Bildlinie>, Vec<(usize, usize, f64)>)> {
+    let z = zuordnen(s, m)?;
+    let r = z.reaktionen(m, f, "")?;
+    let linien = z
+        .reihen
+        .into_iter()
+        .zip(r.anteile_kn)
+        .enumerate()
+        .map(|(i, (a, kraft))| Bildlinie {
+            id: a.id,
+            name: a.name,
+            knoten: a.knoten.into_iter().map(|n| n.node).collect(),
+            r: kraft,
+            drehmoment: r.drehanteile_knm[i],
+            um_null: r.moment_je_linie_um_null_knm[i],
+        })
+        .collect();
+    Ok((linien, r.gemeinsam_gehalten))
+}
+
 pub(crate) fn ausgabe(s: &System, m: &Netz, l: &Lauf, run: &str) -> R<Value> {
     let z = zuordnen(s, m)?;
     if m.faelle.len() != l.faelle.len() {
@@ -325,9 +524,13 @@ pub(crate) fn ausgabe(s: &System, m: &Netz, l: &Lauf, run: &str) -> R<Value> {
         .grad
         .iter()
         .map(|(&(i, j), a)| {
-            json!({
-                "node":i,"axis":j,"lineIndices":a.eigentuemer,"fixed":a.fix,"stiffnessKNM":a.k
-            })
+            let mut v = json!({"node":i,"axis":j,"lineIndices":a.eigentuemer,"fixed":a.fix});
+            v[if j < 3 {
+                "stiffnessKNM"
+            } else {
+                "stiffnessKnmRad"
+            }] = json!(a.k);
+            v
         })
         .collect::<Vec<_>>();
     let ergebnis = m
@@ -336,11 +539,16 @@ pub(crate) fn ausgabe(s: &System, m: &Netz, l: &Lauf, run: &str) -> R<Value> {
         .zip(&l.faelle)
         .map(|(name, f)| z.reaktionen(m, f, name))
         .collect::<R<Vec<_>>>()?;
+    let schema = if s.linienlager.iter().any(|l| !l.drehung.frei()) {
+        "kionov.line-supports/2"
+    } else {
+        "kionov.line-supports/1"
+    };
     Ok(
-        json!({"schema":"kionov.line-supports/1","run":run,"input":s.linienlager,"lines":z.reihen,
+        json!({"schema":schema,"run":run,"input":s.linienlager,"lines":z.reihen,
         "groups":gruppen,"cases":ergebnis,"designApproved":false,
-        "axes":"Globales XYZ, 0 bis 2. Knoten und Linien ab 0. Kräfte in kN, Momente um den globalen Ursprung in kNm.",
-        "method":"Knotenfeder = verteilte Steifigkeit in kN/m² mal halbe Längen der angrenzenden Segmente. Eindeutige Linienanteile und separat geführte gemeinsame Fixierungen ergeben zusammen die Reaktion. Bei gemeinsam_gehalten gelten Knoten, Achse, Kraft."}),
+        "axes":"Globales XYZ, 0 bis 2 Wege, 3 bis 5 Drehungen. Knoten und Linien ab 0. Kräfte in kN, Momente in kNm.",
+        "method":"Knotenfeder aus verteilter Steifigkeit je m Länge mal halbe Längen der angrenzenden Segmente. drehanteile_knm enthält nur Reaktionsmomente. moment_je_linie_um_null_knm enthält auch den Hebelarm der Kräfte. Gemeinsame Fixierungen sind einmal im Gesamtergebnis und separat mit Knoten, Achse und Kraft oder Moment ausgewiesen."}),
     )
 }
 
@@ -360,8 +568,8 @@ fn punkt(ui: &mut Ui, name: &str, x: &mut Punkt) {
 }
 pub(crate) fn zeigen(ui: &mut Ui, s: &mut System) {
     ui.collapsing(format!("Linienlager an Schalenrändern · {}",s.linienlager.len()),|ui|{
-        ui.small("Den geraden Außen- oder Öffnungsrand ganz oder teilweise lagern. Je globaler Translation ist eine Fixierung oder eine verteilte Feder möglich. Den gleichen Freiheitsgrad am Punktlager frei lassen.");
-        let teile=s.teile.iter().filter(|t|t.rolle==Rolle::Tragend&&t.flaeche&&t.bogen.is_none()&&!t.gesperrt).collect::<Vec<_>>();
+        ui.small("Am geraden Außen- oder Öffnungsrand lassen sich Wege und Drehungen global fixieren oder elastisch lagern. Die Federwerte gelten je Meter. Am Punktlager dieselbe Richtung frei lassen.");
+        let teile=s.teile.iter().filter(|t|t.rolle==Rolle::Tragend&&t.flaeche&&t.bogen.is_none()).collect::<Vec<_>>();
         let mut weg=None;
         for (index,l)in s.linienlager.iter_mut().enumerate(){
             ui.push_id(("linienlager",index),|ui|{
@@ -396,6 +604,7 @@ pub(crate) fn zeigen(ui: &mut Ui, s: &mut System) {
                         ui.add_enabled(!l.fix[j],egui::DragValue::new(&mut l.feder[j]).speed(5.).max_decimals(5).prefix("Feder ").suffix(" kN/m²"));
                     });
                 }
+                l.drehung.eingabe(ui);
                 ui.label("Lastabtrag und Beleg für Lagerung oder Federsteifigkeit");
                 ui.add(egui::TextEdit::singleline(&mut l.beleg).desired_width(ui.available_width()));
                 if ui.button("Linienlager entfernen").clicked(){weg=Some(index);}
@@ -419,16 +628,17 @@ pub(crate) fn ergebnis(ui: &mut Ui, s: &System, m: &Netz, f: &Fall) {
         match z{
             Ok((z,r))=>{
                 ui.label(format!("Gesamt XYZ {:+.4?} kN · Moment um Null {:+.4?} kNm",r.kraft_kn,r.moment_um_null_knm));
-                for (a,k)in z.reihen.iter().zip(r.anteile_kn){
+                for (i,(a,k))in z.reihen.iter().zip(r.anteile_kn).enumerate(){
                     ui.collapsing(format!("{} · {:.3} m · {k:+.4?} kN",a.name,a.laenge_m),|ui|{
+                        ui.label(format!("Reines Drehmoment {:+.4?} kNm · mit Hebelarm um Null {:+.4?} kNm",r.drehanteile_knm[i], r.moment_je_linie_um_null_knm[i]));
                         for n in &a.knoten{
-                            ui.small(format!("K{} · s {:.3} m · Einfluss {:.3} m · Federn {:.3?} kN/m",n.node,n.station_m,n.einfluss_m,n.feder_kn_m));
+                            ui.small(format!("K{} · s {:.3} m · Einfluss {:.3} m · Federn {:.3?} kN/m · Drehfedern {:.3?} kNm/rad",n.node,n.station_m,n.einfluss_m,n.feder_kn_m,n.drehfeder_knm_rad));
                         }
                     });
                 }
                 if !r.gemeinsam_gehalten.is_empty(){
                     ui.small("Gemeinsam fixierte Ecken werden einmal zusätzlich zu den einzelnen Linienanteilen gezählt.");
-                    for (i,j,w)in r.gemeinsam_gehalten{ui.label(format!("K{i} · {} · {w:+.4} kN",["X","Y","Z"][j]));}
+                    for (i,j,w)in r.gemeinsam_gehalten{ui.label(format!("K{i} · {} · {w:+.4} {}",ACHSEN[j],if j<3 {"kN"}else{"kNm"}));}
                 }
             }
             Err(e)=>{ui.colored_label(ui.visuals().error_fg_color,e);}

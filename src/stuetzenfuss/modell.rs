@@ -147,6 +147,7 @@ pub(super) fn uebernehmen(t: &Körper, s: &System, run: &str, m: &Netz, l: &Lauf
         .position(|k| m.punkte.get(*k).is_some_and(|p| gleich(*p, unten)))
         .ok_or("Am unteren Stützenende fehlt ein passendes Lager.")?;
     let knoten = *m.lager.iter().nth(i).ok_or("Lager fehlt.")?;
+    crate::polster::einzelwert(m, knoten)?;
     let lager = s
         .lager
         .iter()

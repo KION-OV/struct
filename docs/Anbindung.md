@@ -1,4 +1,4 @@
-# KIONOV.plan und Astra in KIONOV.struct
+# KIONOV.plan und der KI-Agent in KIONOV.struct
 
 ## Im aktuellen Programm
 
@@ -23,7 +23,7 @@ Komplettes Bauwerk mit Geschossen, Achsen, Stützen, Trägern, Wänden, Decken, 
 
 ### Fachdaten ergänzen
 
-Astra schlägt das statische System vor. STRUCT führt Idealisierung, Lagerung, Gelenke, Lastannahmen, FE-Netz, Solverlauf und Rechenergebnisse. Die verantwortliche Fachperson prüft das Modell.
+Der KI-Agent schlägt das statische System vor. STRUCT führt Idealisierung, Lagerung, Gelenke, Lastannahmen, FE-Netz, Solverlauf und Rechenergebnisse. Die verantwortliche Fachperson prüft das Modell.
 
 ### Bei neuer Revision
 

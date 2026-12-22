@@ -20,7 +20,7 @@ Kein Objekt verschwindet. Ein nicht behandelter tragender Körper verhindert die
 
 PLAN · wholeBuilding
 
-## STRUCT-02 · Astra schlägt das statische System vor
+## STRUCT-02 · Der KI-Agent schlägt das statische System vor
 
 Stabachsen, Mittelflächen, Knoten, Lager, biegesteife oder gelenkige Anschlüsse, Versätze und Deckenwirkung aus dem Modell vorschlagen. Quelle und Begründung je Annahme mit alternativer Interpretation zeigen.
 

@@ -6,7 +6,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-mod last;
+pub(crate) mod last;
 mod nachweis;
 mod sicht;
 pub use sicht::Sicht;
@@ -96,6 +96,9 @@ impl Eingabe {
             self.ursprung,
             plus(mal(self.x(), x), plus(mal(self.y(), y), mal(Z, z))),
         )
+    }
+    pub(crate) fn kennungen(&self) -> (&str, &str) {
+        (&self.wand, &self.sohle)
     }
     pub(crate) fn faelle(&self) -> Vec<String> {
         self.faelle

@@ -53,6 +53,7 @@ pub type Achse = (usize, usize, f64, f64, String);
 pub type Feld = (Vec<usize>, f64, String);
 #[derive(Default, Clone)]
 pub struct Netz {
+    pub(crate) innenrotation: bool,
     pub design: Vec<crate::norm::Fall>,
     pub regelstand: String,
     pub iteration: Option<crate::system::Iteration>,
@@ -66,8 +67,18 @@ pub struct Netz {
     pub segmentlast: HashMap<usize, Vec<Punkt>>,
     pub rahmen: HashMap<String, [Punkt; 3]>,
     pub lager: BTreeSet<usize>,
+    /// Lagerknoten ausschließlich aus Linienlagern oder Flächenbettung.
+    /// Ein zusätzliches Punktlager am selben Knoten behält sein eigenes Zeichen.
+    pub(crate) verteilt: BTreeSet<usize>,
+    /// Über reale Teilflächen integrierte Bettungen. Die Freiheitsgrade
+    /// bleiben auch bei einem Teilkontakt die der ursprünglichen Schale.
+    pub(crate) polster: Vec<crate::polster::Feld>,
     pub lasten: Vec<(usize, usize, f64, usize)>,
+    /// Resultierende jeder Eingabezeile im globalen Nullpunkt, kN / kNm.
+    pub(crate) eingabezeilen: Vec<[f64; 6]>,
+    pub(crate) sonderlasten: std::collections::BTreeMap<usize, [f64; 6]>,
     pub faelle: Vec<String>,
+    pub(crate) basisanzahl: usize,
     pub linien: HashMap<String, Vec<Punkt>>,
     pub material: HashMap<String, [f64; 2]>,
     /// Lokale Membran-, Biege- und Schubsteifigkeit je ebener Schale in kN, m.
@@ -407,19 +418,63 @@ impl Netz {
                 return Err(format!("{id} · Anschluss zum Lager fehlt bei Knoten {a}"));
             }
         }
-        for (i, p) in self.punkte.iter().enumerate() {
-            for (j, q) in self.punkte[..i].iter().enumerate() {
-                let dist = norm(abzug(*p, *q));
-                if dist <= 0.01200001 && !gekoppelt.contains(&(j, i)) {
-                    return Err(format!(
-                        "{} und {} · Abstand {:.2} mm. Kopplung ungeklärt.",
-                        self.bezug(j),
-                        self.bezug(i),
-                        dist * 1000.
-                    ));
+        // 20-mm-Würfel sind breiter als der Prüfbereich. Alle in Frage
+        // kommenden Paare liegen im selben Würfel oder in einem der 26
+        // Nachbarn. Den exakten Abstand und Ausnahmen erst am Paar prüfen.
+        let mut raster = HashMap::<[i64; 3], Vec<usize>>::with_capacity(self.punkte.len());
+        for (i, &p) in self.punkte.iter().enumerate() {
+            if p.iter().any(|v| !v.is_finite() || v.abs() > 1e9) {
+                return Err(format!(
+                    "Knoten {i} außerhalb des räumlichen Rechenbereichs."
+                ));
+            }
+            let z = p.map(|x| (x * 50.).floor() as i64);
+            let mut fund = None;
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(q) = raster.get(&[z[0] + dx, z[1] + dy, z[2] + dz]) {
+                            for &j in q {
+                                let dist = norm(abzug(p, self.punkte[j]));
+                                if dist <= 0.01200001
+                                    && !gekoppelt.contains(&(j, i))
+                                    && fund.is_none_or(|(k, _)| j < k)
+                                {
+                                    fund = Some((j, dist));
+                                }
+                            }
+                        }
+                    }
                 }
             }
+            if let Some((j, dist)) = fund {
+                return Err(format!(
+                    "{} und {} · Abstand {:.2} mm. Kopplung ungeklärt.",
+                    self.bezug(j),
+                    self.bezug(i),
+                    dist * 1000.
+                ));
+            }
+            raster.entry(z).or_default().push(i);
         }
         Ok(())
     }
+}
+
+#[test]
+fn abstand_auch_ueber_raumzellengrenzen() {
+    let mut m = Netz::default();
+    for xyz in [
+        [-0.002, -0.002, -0.002],
+        [0.002, 0.002, 0.002],
+        [0.018, 0.018, 0.018],
+    ] {
+        let i = m.knoten(xyz);
+        m.lager.insert(i);
+    }
+    assert!(m.pruefen().unwrap_err().contains("Abstand"));
+    m.punkte[1] = [0.01000002, -0.002, -0.002];
+    m.pruefen().unwrap();
+    m.punkte[1] = [0.00999999, -0.002, -0.002];
+    assert!(m.pruefen().unwrap_err().contains("Abstand"));
 }

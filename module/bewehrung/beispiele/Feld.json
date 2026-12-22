@@ -1,0 +1,134 @@
+{
+  "fixtureOnly": true,
+  "request": {
+    "schemaVersion": "kionov.plan-handoff/1",
+    "source": "KIONOV.plan",
+    "appId": "rebar",
+    "projectId": "lindenhof",
+    "modelId": "schule",
+    "revisionId": "P27",
+    "snapshotHash": "sha256:84419f3deec6cab1a18e9f55bf7e51863d282083b2c1b6517602446390607470",
+    "scope": "selectionWithContext",
+    "focus": [
+      "UZ-04",
+      "D-17"
+    ],
+    "tool": "layoutLinks",
+    "operationId": "rebar-test-01"
+  },
+  "plan": {
+    "memberId": "UZ-04",
+    "objectVersion": "1",
+    "release": "PLAN-Test-P27",
+    "axisMm": [
+      [
+        12000,
+        8000,
+        3200
+      ],
+      [
+        18000,
+        8000,
+        3200
+      ]
+    ],
+    "sectionMm": [
+      300,
+      550
+    ],
+    "coverMm": [
+      30,
+      30,
+      30,
+      30,
+      30,
+      30
+    ],
+    "modelId": "schule",
+    "snapshotHash": "sha256:84419f3deec6cab1a18e9f55bf7e51863d282083b2c1b6517602446390607470",
+    "canDraft": true
+  },
+  "structure": {
+    "memberId": "UZ-04",
+    "modelId": "schule",
+    "revisionId": "P27",
+    "snapshotHash": "sha256:84419f3deec6cab1a18e9f55bf7e51863d282083b2c1b6517602446390607470",
+    "designRevision": "S-03",
+    "release": "Testfreigabe S-03",
+    "mark": "B-12",
+    "longitudinalMm": [
+      [
+        "L-01",
+        60,
+        60,
+        16
+      ],
+      [
+        "L-02",
+        240,
+        60,
+        16
+      ],
+      [
+        "L-03",
+        60,
+        490,
+        16
+      ],
+      [
+        "L-04",
+        240,
+        490,
+        16
+      ]
+    ],
+    "supportsMm": [
+      150,
+      450,
+      5550,
+      5850
+    ],
+    "initial": {
+      "start": 1200,
+      "end": 4800,
+      "spacing": "180 mm",
+      "maximum": false,
+      "diameter": 8,
+      "radius": 20,
+      "hook": null,
+      "steel": "B500B",
+      "shift": 0,
+      "locks": []
+    },
+    "proposal": {
+      "start": 1200,
+      "end": 4800,
+      "spacing": "15 cm",
+      "maximum": false,
+      "diameter": 8,
+      "radius": 20,
+      "hook": null,
+      "steel": "B500B",
+      "shift": 0,
+      "locks": []
+    },
+    "resultType": "designResult",
+    "status": "released",
+    "axisM": [
+      [
+        12,
+        8,
+        3.2
+      ],
+      [
+        18,
+        8,
+        3.2
+      ]
+    ],
+    "sectionM": [
+      0.3,
+      0.55
+    ]
+  }
+}

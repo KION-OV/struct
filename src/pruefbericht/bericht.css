@@ -48,3 +48,8 @@ code{font:inherit;overflow-wrap:anywhere}
  th,td{padding:1.15mm 1.4mm}thead{display:table-header-group}
  #nachweise,#fem{break-before:page}
 }
+.lastplan{margin:.8rem 0;break-inside:avoid}
+.lastplan svg text{font-size:13px}
+.lastplan .legende{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:.86rem}
+.lastplan .legende b{padding-left:5px}
+@media print{.lastplan svg{max-height:101mm}.lastplan .legende{font-size:8pt}}

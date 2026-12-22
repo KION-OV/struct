@@ -10,6 +10,8 @@ pub struct Ansicht {
     pub raum: bool,
     pub(crate) fenster: ansicht3d::plan::Fenster,
     pub liste: bool,
+    pub fragen: bool,
+    pub geaendert: std::collections::HashSet<String>,
     pub suchtext: String,
     pub zoom: f32,
     pub verschiebung: Vec2,
@@ -21,15 +23,22 @@ impl Ansicht {
             ..Default::default()
         }
     }
-    pub fn zeichnen(&mut self, ui: &mut Ui, p: &mut Plan, wahl: &mut Option<String>) {
+    pub fn zeichnen(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Plan,
+        wahl: &mut Option<String>,
+        alt: Option<&Plan>,
+    ) {
         if !p.raummodell.vorhanden() {
             self.raum = false;
             self.fenster.verwerfen();
         }
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .selectable_label(!self.raum && !self.liste, "Grundriss")
-                .clicked()
+            if p.raummodell.vorhanden()
+                && ui
+                    .selectable_label(!self.raum && !self.liste, "Grundriss")
+                    .clicked()
             {
                 self.raum = false;
                 self.liste = false;
@@ -43,9 +52,10 @@ impl Ansicht {
                 self.raum = true;
                 self.liste = false;
             }
-            if ui
-                .selectable_label(!self.raum && self.liste, "Objekte")
-                .clicked()
+            if p.raummodell.vorhanden()
+                && ui
+                    .selectable_label(!self.raum && self.liste, "Objekte")
+                    .clicked()
             {
                 self.raum = false;
                 self.liste = true;
@@ -114,6 +124,7 @@ impl Ansicht {
             }
             return;
         }
+        let hoehe = (ui.clip_rect().bottom() - ui.cursor().min.y - 48.).max(200.);
         let q = self.suchtext.to_lowercase();
         let idx = p
             .teile
@@ -136,7 +147,7 @@ impl Ansicht {
             }
             ScrollArea::vertical()
                 .id_salt(("objektliste", p.aktiv))
-                .max_height(flaechenhoehe(ui) + 30.)
+                .max_height(hoehe - 32.)
                 .show_rows(ui, 38., hit.len(), |ui, range| {
                     for i in range {
                         let v = hit[i];
@@ -161,17 +172,22 @@ impl Ansicht {
         } else if count == 0 {
             ui.label("Dieses Geschoss enthält keine lesbaren Zeichenobjekte.");
         } else {
-            let (pen, r, a) = flaeche(
-                ui,
-                (ui.ctx().screen_rect().height() - 322.).clamp(260., 760.),
-                false,
-            );
+            let (pen, r, a) = flaeche(ui, hoehe, false);
             if a.dragged() {
                 self.verschiebung += a.drag_delta()
             }
             let mut extent = Rect::NOTHING;
             let xy = |p: Pt| pos2(p.x as f32, p.y as f32);
-            for v in &idx {
+            let vorher = alt
+                .into_iter()
+                .flat_map(|a| {
+                    a.teile.iter().filter(|v| {
+                        a.ebenen[v.geschoss] == p.ebenen[p.aktiv]
+                            && self.geaendert.contains(&v.token)
+                    })
+                })
+                .collect::<Vec<_>>();
+            for v in idx.iter().chain(&vorher) {
                 for q in &v.fach.kontur {
                     extent.extend_with(pos2(q[0] as f32, q[1] as f32));
                 }
@@ -185,7 +201,32 @@ impl Ansicht {
                 .verschiebung
                 .clamp(-r.size() * self.zoom, r.size() * self.zoom);
             let at = |p: Pt| r.center() + self.verschiebung + (xy(p) - extent.center()) * scale;
-            let pick = a.interact_pointer_pos().filter(|_| a.clicked());
+            let pick = ui
+                .input(|i| i.pointer.interact_pos())
+                .filter(|_| a.clicked() || a.secondary_clicked());
+            for v in vorher {
+                let strich = |u: Pos2, b: Pos2| {
+                    if u.distance(b) > 0.1 {
+                        pen.extend(Shape::dashed_line(
+                            &[u, b],
+                            Stroke::new(1.7_f32, SUB),
+                            5.,
+                            4.,
+                        ));
+                    } else {
+                        pen.circle_stroke(u, 5., Stroke::new(1.5_f32, SUB));
+                    }
+                };
+                if v.fach.kontur.is_empty() {
+                    strich(at(v.a), at(v.b));
+                } else {
+                    for ring in std::iter::once(&v.fach.kontur).chain(&v.fach.aussparungen) {
+                        for (q, s) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                            strich(at(Pt { x: q[0], y: q[1] }), at(Pt { x: s[0], y: s[1] }))
+                        }
+                    }
+                }
+            }
             let mut best = 11.;
             let mut next = None;
             let mut selected = None;
@@ -194,12 +235,17 @@ impl Ansicht {
                 let b = at(v.b);
                 let delta = b - u;
                 let width = (v.dicke as f32 * scale).clamp(1.25, 18.);
-                let tone = match v.art.as_str() {
-                    "Wand" => INK,
-                    "Träger" => Color32::from_rgb(44, 100, 123),
-                    "Fenster" | "Tür" => TEAL,
-                    "Decke" => EDGE,
-                    _ => SUB,
+                let neu = alt.is_some() && self.geaendert.contains(&v.token);
+                let tone = if neu {
+                    TEAL
+                } else {
+                    match v.art.as_str() {
+                        "Wand" => INK,
+                        "Träger" => Color32::from_rgb(44, 100, 123),
+                        "Fenster" | "Tür" => TEAL,
+                        "Decke" => EDGE,
+                        _ => SUB,
+                    }
                 };
                 if !v.fach.kontur.is_empty() {
                     for ring in std::iter::once(&v.fach.kontur).chain(&v.fach.aussparungen) {
@@ -208,7 +254,7 @@ impl Ansicht {
                             let y = at(Pt { x: s[0], y: s[1] });
                             pen.line_segment(
                                 [x, y],
-                                if wahl.as_ref() == Some(&v.token) {
+                                if neu || wahl.as_ref() == Some(&v.token) {
                                     Stroke::new(3_f32, TEAL)
                                 } else {
                                     Stroke::new(1.6_f32, INK)
@@ -255,9 +301,20 @@ impl Ansicht {
                     }
                 }
             }
-            if next.is_some() {
-                *wahl = next
+            if pick.is_some() {
+                *wahl = next;
             }
+            a.context_menu(|ui| {
+                if ui.button("KI-Agent fragen …").clicked() {
+                    self.fragen = true;
+                    ui.close_menu();
+                }
+                if ui.button("Einpassen").clicked() {
+                    self.zoom = 1.;
+                    self.verschiebung = Vec2::ZERO;
+                    ui.close_menu();
+                }
+            });
             if let Some((u, b, width, key)) = selected {
                 pen.line_segment([u, b], Stroke::new(width + 2., TEAL));
                 pen.circle_filled(u, 4., AQUA);
@@ -271,7 +328,7 @@ impl Ansicht {
             }
         }
         ui.label(txt(format!(
-            "{count} Objekte im Geschoss   ·   {} im Modell   ·   Nur lesen",
+            "{count} Objekte im Geschoss   ·   {} im Modell   ·   Auswahl per Klick",
             p.teile.len()
         )));
     }

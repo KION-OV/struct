@@ -767,3 +767,12 @@ impl Sicht {
         }
     }
 }
+
+impl Sicht {
+    pub(crate) fn sprung(&mut self, id: &str) {
+        self.id = id.into();
+        self.cache = None;
+        self.auswahl = 0;
+        self.kombination = 0
+    }
+}

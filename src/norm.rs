@@ -83,7 +83,14 @@ impl crate::fem::Netz {
         self.design
             .iter()
             .find(|f| f.case == self.faelle[i])
-            .map_or("Freie Fälle", |f| f.kind)
+            .map_or(
+                if self.basisanzahl > 0 && i >= self.basisanzahl {
+                    "Freie Kombinationen"
+                } else {
+                    "Freie Fälle"
+                },
+                |f| f.kind,
+            )
     }
 }
 const LIMIT: usize = 512;
@@ -401,6 +408,19 @@ impl Ansatz {
         }
         if !out.iter().any(|f| f.kind == "ULS_STR") {
             return Err("Keine reguläre STR-Kombination".into());
+        }
+        if let Some(b) = &s.ersatzbeben {
+            out.extend(b.faelle(s, self)?);
+            if out.len()
+                + namen.len()
+                + s.kombinationen.len()
+                + crate::erdbeben::ersatz::FAELLE.len()
+                > LIMIT
+            {
+                return Err(
+                    "Mit Erdbeben mehr als 512 Fälle. Unabhängige Stellungen prüfen.".into(),
+                );
+            }
         }
         Ok(out)
     }

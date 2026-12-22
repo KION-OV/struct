@@ -1,0 +1,6 @@
+[package]
+name = "struct-gleichungen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Dünn besetzte symmetrische Gleichungen der STRUCT-Gesamtmodelle"

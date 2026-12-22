@@ -176,7 +176,13 @@ impl Fach {
             ),
         ]
     }
-    pub fn zeigen(&mut self, ui: &mut Ui, plan: &Plan, wahl: &mut Option<String>) {
+    pub fn zeigen(
+        &mut self,
+        ui: &mut Ui,
+        plan: &Plan,
+        wahl: &mut Option<String>,
+        raum: &mut crate::raum::Raum,
+    ) {
         ui.collapsing("Objektbilanz und Annahmen · alle Geschosse", |ui| {
             self.bilanz.zeigen(ui, plan, wahl)
         });
@@ -222,7 +228,33 @@ impl Fach {
                 vierte,
             ],
         );
-        zeichne(ui, &m, fall, self, wahl, bereit);
+        let key = format!(
+            "P27-{:?}-{}-{}-{}",
+            self.modell,
+            self.last_a,
+            self.last_b,
+            fall.is_some()
+        );
+        raum.zeigen(
+            ui,
+            crate::raum::Daten {
+                formen: vec![],
+                stand: None,
+                p: plan,
+                system: &Default::default(),
+                netz: Some(&m),
+                lauf: None,
+                probe: fall,
+                fall: 0,
+                vorschau: false,
+            },
+            wahl,
+            &key,
+            if fall.is_some() { 4 } else { 3 },
+        );
+        ui.collapsing("Weitere P27-Projektion", |ui| {
+            zeichne(ui, &m, fall, self, wahl, bereit)
+        });
         if let (Some(l), Some(f)) = (lauf, fall) {
             self.ergebnis(ui, &m, l, f, wahl);
         }

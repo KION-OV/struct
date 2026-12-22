@@ -186,15 +186,20 @@ pub fn netz(s: &System, p: &Plan, orte: &[[Punkt; 2]]) -> R<Netz> {
     let mut modell = s.clone();
     modell.teile.clear();
     modell.lasten.clear();
+    let mut eingabe = Vec::new();
     let mut ursprung = BTreeMap::new();
     for t in &s.teile {
-        let lasten = s.lasten.iter().filter(|l| l.id == t.id);
+        let lasten = s
+            .lasten
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| !l.thermisch && l.id == t.id);
         if let Some(b) = t.bogen.as_ref().filter(|_| t.rolle == Rolle::Tragend) {
             let teile = b.zerlegen(t).map_err(|e| format!("{} · {e}", t.id))?;
             for k in &teile {
                 ursprung.insert(k.id.clone(), t.id.clone());
             }
-            for l in lasten {
+            for (nr, l) in lasten {
                 if let Some(p) = l.punkt.filter(|_| teile.len() > 1) {
                     let ziel = teile.iter().find(|k| umfasst(k, p)).ok_or_else(|| {
                         format!(
@@ -204,11 +209,13 @@ pub fn netz(s: &System, p: &Plan, orte: &[[Punkt; 2]]) -> R<Netz> {
                     })?;
                     let mut last = l.clone();
                     last.id = ziel.id.clone();
+                    eingabe.push(nr);
                     modell.lasten.push(last);
                 } else {
                     for k in &teile {
                         let mut last = l.clone();
                         last.id = k.id.clone();
+                        eingabe.push(nr);
                         modell.lasten.push(last)
                     }
                 }
@@ -216,7 +223,10 @@ pub fn netz(s: &System, p: &Plan, orte: &[[Punkt; 2]]) -> R<Netz> {
             modell.teile.extend(teile);
         } else {
             modell.teile.push(t.clone());
-            modell.lasten.extend(lasten.cloned());
+            for (nr, l) in lasten {
+                eingabe.push(nr);
+                modell.lasten.push(l.clone());
+            }
         }
         if modell.teile.len() > 25000 || modell.lasten.len() > 4096 {
             return Err("Zu viele Kurvenabschnitte oder Lasten".into());
@@ -228,10 +238,18 @@ pub fn netz(s: &System, p: &Plan, orte: &[[Punkt; 2]]) -> R<Netz> {
     {
         return Err("Lastziel fehlt".into());
     }
-    modell
-        .lasten
-        .extend(s.lasten.iter().filter(|l| l.thermisch).cloned());
+    for (nr, l) in s.lasten.iter().enumerate().filter(|(_, l)| l.thermisch) {
+        eingabe.push(nr);
+        modell.lasten.push(l.clone());
+    }
     let mut m = modell.linear(p, orte)?;
+    let mut gesamt = vec![[0.; 6]; s.lasten.len()];
+    for (nr, w) in eingabe.into_iter().zip(&m.eingabezeilen) {
+        for j in 0..6 {
+            gesamt[nr][j] += w[j];
+        }
+    }
+    m.eingabezeilen = gesamt;
     for (abschnitt, original) in &ursprung {
         if let Some(wert) = m.querschnitte.remove(abschnitt) {
             m.querschnitte.insert(original.clone(), wert);

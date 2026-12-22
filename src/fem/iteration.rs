@@ -120,6 +120,16 @@ pub(super) fn iterieren(m: &Netz, it: Iteration, stop: &AtomicBool) -> Ergebnis<
                     }
                     status.push(format!("{id} · Element {i} · II. Ordnung · N {neu:+.6} kN"));
                 }
+                let mut rest_flaechen = 0.;
+                for feld in q.polster.iter_mut().filter(|v| v.einseitig) {
+                    let (rest, neu) = feld.aktualisieren(&f.u, &mut status)?;
+                    rest_flaechen += rest;
+                    wechsel |= neu;
+                }
+                // Das Stellungsmaß allein könnte bei steifen Auflagern
+                // kleine Wege mit erheblichen Restkräften akzeptieren.
+                wechsel |= rest_flaechen > 1e-7;
+                f.fehler = f.fehler.max(rest_flaechen);
                 if !wechsel && diff <= it.toleranz && vorher.is_some() {
                     protokoll.push(Schritt {
                         faktor,

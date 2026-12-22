@@ -15,7 +15,7 @@ Für den T-Stab ergeben sich Querschnitt und beide Hauptträgheitsmomente aus St
 
 ## Rechenweg
 
-Die Datenquelle ist dieselbe Folge von Elementen und Stationswerten wie bei der Übergabe an REBAR. Jeweils zusammengehörig bleiben N, Vy, Vz, Mt, My und Mz in kN bzw. kNm am positiven x-Ufer. Die Station in m zählt ab A. Bei Elementwechseln gibt es zwei Grenzwerte. N ist bei Zug positiv, My positiv bei Zug oben. Basisfälle und manuelle Kombinationen bleiben ohne normative Einstufung sichtbar. Für ULS_STR und die drei regulären GZG-Familien erfolgt die Auswertung aller Stationen. Eine fehlende Familie wird gemeldet. EQU, Erdbeben, Brand, Ermüdung und außergewöhnliche Situationen erfordern eigene Verfahren.
+Die Datenquelle ist dieselbe Folge von Elementen und Stationswerten wie bei der Zuordnung zur Bewehrungsplanung. Jeweils zusammengehörig bleiben N, Vy, Vz, Mt, My und Mz in kN bzw. kNm am positiven x-Ufer. Die Station in m zählt ab A. Bei Elementwechseln gibt es zwei Grenzwerte. N ist bei Zug positiv, My positiv bei Zug oben. Basisfälle und manuelle Kombinationen bleiben ohne normative Einstufung sichtbar. Für ULS_STR und die drei regulären GZG-Familien erfolgt die Auswertung aller Stationen. Eine fehlende Familie wird gemeldet. EQU, Erdbeben, Brand, Ermüdung und außergewöhnliche Situationen erfordern eigene Verfahren.
 
 ### Tragfähigkeit
 
@@ -38,7 +38,7 @@ Die Krümmung interpoliert nach 7.4.3 mit dem Verhältnis aus Rissspannung und r
 
 Das zusätzliche Berichtsobjekt `concreteBeamDesign.members` enthält den Laufbezug, Geometrie, Bewehrung über die zugehörigen Eingaben, Originalelemente und vollständige Fallfolgen mit den jeweiligen Nachweiswerten. `blockedCases`, `issues`, `open` und `exceeded` sind gemeinsam auszuwerten. Das Maximum umfasst nur berechnete Vergleiche. Eine fehlende oder unzulässige Zuordnung erscheint als `block`. Keine automatische Freigabe. Der ebene Modus sperrt Vy und Mz. Gekrümmte Bauteile, Vorspannung und nichtlineare Läufe bleiben für beide Verfahren ausgeschlossen.
 
-Für Rechtecke bleibt `memberResults.sectionM` mit der bisherigen Schnittstelle erhalten. Der T-Träger weist stattdessen `envelopeM` und `concreteTSection` aus. Ein Leser, der nur Rechtecke versteht, darf das umschreibende Rechteck nicht als Betonquerschnitt verwenden. `sectionForces` behält Schema und Vorzeichen. In REBAR wurden keine Dateien geändert.
+Für Rechtecke bleibt `memberResults.sectionM` mit der bisherigen Schnittstelle erhalten. Der T-Träger weist stattdessen `envelopeM` und `concreteTSection` aus. Ein Leser, der nur Rechtecke versteht, darf das umschreibende Rechteck nicht als Betonquerschnitt verwenden. `sectionForces` behält Schema und Vorzeichen.
 
 ## Belege
 

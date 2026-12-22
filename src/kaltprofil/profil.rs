@@ -428,3 +428,12 @@ impl Profil {
         Ok(geo)
     }
 }
+
+/// Schwerpunkt in m relativ zur Mitte des Stegblechs. Das Vorzeichen
+/// der Spiegelung ist bereits in den Integralen enthalten.
+impl Profil {
+    pub(crate) fn achse(&self, b: f64, h: f64) -> R<[f64; 2]> {
+        let g = self.geometrie(b, h)?;
+        Ok([g.brutto.y * 0.001, g.brutto.z * 0.001])
+    }
+}

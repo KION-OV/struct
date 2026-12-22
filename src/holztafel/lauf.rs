@@ -54,6 +54,9 @@ impl Wand {
     pub(super) fn rechnen(&self, e: &Eingabe, s: &System, run: &str, f: Fem) -> R<Value> {
         let t = self.basis(e, s, run)?;
         let (m, l) = f.ok_or("Bestätigte lineare Gesamt-FEM öffnen.")?;
+        if m.innenrotation {
+            return Err(crate::schalenexport::FELDGRENZE.into());
+        }
         let n = s.norm.as_ref().ok_or("Lastklassifizierung fehlt.")?;
         if self.key(e, run) != self.stand {
             return Err(

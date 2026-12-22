@@ -270,3 +270,92 @@ t.rechnen(v,s,m,l).unwrap_or_else(|e|json!({"memberId":t.id,"block":e}))
 }).collect();
     json!({"schema":"kionov.concrete-beam/1","run":run,"input":v,"revision":s.revision,"synthetic":s.norm.as_ref().map(|a|a.probe),"members":members,"designApproved":false,"convention":"positive-x-face","units":"x m, Querschnitt mm, As mm², kN, kNm, MPa, Krümmung 1/mm, Bügel mm²/mm"})
 }
+
+impl Eingabe {
+    pub(crate) fn ids(&self) -> impl Iterator<Item = &str> {
+        self.traeger.iter().map(|t| t.id.as_str())
+    }
+    pub(crate) fn raumkorb(&self, t: &Körper, run: &str) -> R<crate::raum::stahl::Korb> {
+        use crate::raum::stahl::{Korb, Rahmen};
+        let mut treffer = self.traeger.iter().filter(|b| b.id == t.id);
+        let b = treffer.next().ok_or("Trägereingabe fehlt")?;
+        if treffer.next().is_some() {
+            return Err("Mehrere Trägereingaben für dieselbe Achse".into());
+        }
+        let r = Rahmen::neu(t)?;
+        if let Some(g) = &t.beton_gurt {
+            g.fem(t.b, t.h)?;
+        }
+        let q = Q::neu(t, b);
+        if b.anzahl.iter().any(|n| !(2..=100).contains(n))
+            || b.phi.iter().any(|d| !(1. ..=100.).contains(d))
+            || b.deckung <= 0.
+            || b.buegel <= 0.
+            || q.c[0] + q.c[1] + (b.phi[0] + b.phi[1]) / 2. > q.h
+        {
+            return Err("Lagen, Betondeckung, Ø und Querschnitt prüfen".into());
+        }
+        let mut k = Korb::neu(
+            &t.id,
+            "Träger",
+            !run.is_empty() && b.stand == b.key(self, run),
+        );
+        if let Some(raum) = &b.raum {
+            for p in raum.staebe(b, &q)? {
+                r.laengs(
+                    &mut k,
+                    ["Steg", "Gurt −y", "Gurt +y"][p.teil],
+                    p.d,
+                    p.y,
+                    p.z - q.y,
+                )?;
+            }
+            if q.hf > 0. {
+                for side in [-1., 1.] {
+                    r.buegel(
+                        &mut k,
+                        "Gurtbügel",
+                        [side * (q.b + q.bw) / 4., q.h - q.hf / 2. - q.y],
+                        [(q.b - q.bw) / 2., q.hf],
+                        b.deckung,
+                        raum.db,
+                        raum.sf,
+                        None,
+                    )?;
+                }
+            }
+        } else {
+            for i in 0..2 {
+                let pitch = (q.bw - 2. * q.c[i]) / (b.anzahl[i] - 1) as f64;
+                if pitch <= b.phi[i] {
+                    return Err("Steg zu schmal für die Längslage".into());
+                }
+                let z = if i == 0 { q.c[i] } else { q.h - q.c[i] };
+                for j in 0..b.anzahl[i] {
+                    r.laengs(
+                        &mut k,
+                        ["Unten", "Oben"][i],
+                        b.phi[i],
+                        q.c[i] + pitch * j as f64 - q.bw / 2.,
+                        z - q.y,
+                    )?;
+                }
+            }
+            if b.seiten_as > 0. || b.flansch_as > 0. {
+                k.quelle
+                    .push_str(" · Zusatzflächen ohne Stabposition bleiben offen");
+            }
+        }
+        r.buegel(
+            &mut k,
+            "Stegbügel",
+            [0., q.h / 2. - q.y],
+            [q.bw, q.h],
+            b.deckung,
+            b.buegel,
+            b.abstand,
+            None,
+        )?;
+        Ok(k)
+    }
+}

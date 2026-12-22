@@ -39,6 +39,10 @@ struct Platte {
     outline: Vec<Pt>,
     slab: f64,
     finish: f64,
+    #[serde(default)]
+    top: Option<f64>,
+    #[serde(default)]
+    screed: Option<f64>,
 }
 #[derive(Deserialize)]
 struct Treppe {
@@ -56,6 +60,8 @@ pub struct Geschoss {
     pub ffb: f64,
     pub licht: f64,
     pub aufbau: f64,
+    #[serde(skip)]
+    pub bodenlagen: Option<[f64; 3]>,
     pub platte: String,
     pub mitte: f64,
     pub oben: f64,
@@ -227,6 +233,16 @@ impl Haus {
                     ffb: z(i),
                     licht: stufe.clear * f,
                     aufbau: platte.finish * f,
+                    // Wie PLAN Plate::spec, aber ohne Rundung und ohne Ergänzung
+                    // fehlender Angaben alter Quelldateien.
+                    bodenlagen: platte.top.zip(platte.screed).and_then(|(oben, estrich)| {
+                        let rest = platte.finish - oben - estrich;
+                        (oben >= 0. && estrich >= 0. && rest * f >= -1e-8).then_some([
+                            oben * f,
+                            estrich * f,
+                            rest.max(0.) * f,
+                        ])
+                    }),
                     platte: token.clone(),
                     mitte,
                     oben: mitte,
