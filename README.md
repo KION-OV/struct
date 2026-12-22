@@ -1,5 +1,7 @@
 # KIONOV.struct
 
+[PLAN-Modell in 3D öffnen, schneiden und messen](docs/Ansicht3D.md)
+
 **Tragwerksplanung und FEM** · Entwicklungsstand 0.1.0
 
 ## Bemessen und Ergebnisse weitergeben

@@ -437,6 +437,7 @@ impl Dialog {
         }
         egui::CollapsingHeader::new("Korb aus REBAR").id_salt(("korbwechsel",id)).show(ui,|ui|{
             ui.label("Bestätigten Stützenplan als JSON wählen. Der Vergleich verwendet die Schnittgrößen dieses FEM-Laufs und die in REBAR verlegten Lagen.");
+            #[cfg(windows)]
             if ui.button("Stützenplan auswählen").clicked(){
                 if let Some(datei)=rfd::FileDialog::new().add_filter("Stützenplan", &["json"]).pick_file(){
                     self.pfad=datei.display().to_string();

@@ -41,6 +41,8 @@ impl Bauteil {
     }
 }
 pub struct Plan {
+    pub raummodell: ansicht3d::plan::Grundlage,
+    pub raumkennung: String,
     pub name: String,
     pub modell: Option<String>,
     pub pfad: Option<std::path::PathBuf>,
@@ -75,6 +77,8 @@ struct Book {
 }
 #[derive(Deserialize)]
 struct Meta {
+    #[serde(rename = "modelId")]
+    model_id: Option<String>,
     project: String,
     uid: String,
     revision: String,
@@ -148,6 +152,8 @@ impl Plan {
     }
     pub fn lokaler_stand(bezug: Bezug) -> Self {
         Self {
+            raummodell: Default::default(),
+            raumkennung: String::new(),
             name: "Eigenes Tragwerk".into(),
             modell: None,
             pfad: None,
@@ -233,6 +239,8 @@ impl Plan {
             }
         }
         Self {
+            raummodell: ansicht3d::plan::Grundlage::beispiel(BEISPIEL),
+            raumkennung: d["base"]["modelId"].as_str().unwrap_or_default().into(),
             modell: d["base"]["modelId"].as_str().map(String::from),
             pfad: None,
             name: "Campus Lindenhof".into(),
@@ -252,8 +260,29 @@ impl Plan {
     }
     pub fn oeffnen(path: &Path, stop: &AtomicBool) -> Result<Self, String> {
         let (bild, rev) = kplan::load(path, stop)?;
+        // Das geprüfte Abbild wird genau einmal gelesen. Die Ansicht hat
+        // keinen eigenen Dateizugriff und erhält nur die Objektgeometrie.
+        let raummodell = ansicht3d::plan::Grundlage::kplan(
+            &bild.project,
+            bild.rows.iter().map(|(token, row)| ansicht3d::plan::Zeile {
+                token,
+                geschoss: row.floor,
+                lokal: row.local,
+                klasse: &row.class,
+                wand: row.host.as_deref(),
+                daten: &row.payload,
+            }),
+            rev.number,
+            &rev.digest,
+        );
         let h: Header = serde_json::from_slice(&bild.project)
             .map_err(|e| format!("Projektkopf unbekannt. {e}"))?;
+        let raumkennung = h
+            .modell
+            .as_ref()
+            .or(h.book.meta.model_id.as_ref())
+            .unwrap_or(&h.book.meta.uid)
+            .clone();
         let faktor = match h.einheit.as_deref().unwrap_or("m") {
             "m" => 1.,
             "mm" => 0.001,
@@ -421,6 +450,8 @@ impl Plan {
             .decken
             .lesen(&meta.uid, &h.other, &geschosse, faktor, &mut teile)?;
         Ok(Self {
+            raummodell,
+            raumkennung,
             modell: h.modell,
             pfad: Some(path.into()),
             name: meta.project,

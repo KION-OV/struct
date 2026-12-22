@@ -143,7 +143,10 @@ fn bauteil(ui: &mut Ui, t: &mut Körper, quelle: bool) {
         ui.add_enabled(!quelle, TextEdit::singleline(&mut t.id).desired_width(120.));
         ui.label("Geschoss");
         ui.add(TextEdit::singleline(&mut t.geschoss).desired_width(90.));
-        ui.checkbox(&mut t.gesperrt, "Vor Astra schützen");
+        ui.checkbox(
+            &mut t.gesperrt,
+            "Vor Änderungen durch den KI-Agenten schützen",
+        );
     });
     ui.horizontal_wrapped(|ui| {
         for r in [
@@ -812,7 +815,7 @@ impl Platz {
     pub fn migration(&mut self, alt: &System, p: &Plan, s: System) {
         self.vorschlag = Some((alt.stand(p), s));
         self.meldung =
-            "Neue Revision · Fortschreibung von Lasten, Lagern und Zuordnungen in Astra prüfen."
+            "Neue Revision · Fortschreibung von Lasten, Lagern und Zuordnungen im Agentendialog prüfen."
                 .into();
     }
     pub fn bauteile(&mut self) {
@@ -838,7 +841,7 @@ impl Platz {
             .unwrap_or(&stand.system)
             .clone();
         if wahl.is_some_and(|id| s.teile.iter().any(|t| t.gesperrt && t.id == id)) {
-            return Err("Die Auswahl ist vor Astra geschützt. Für diese Anfrage die Sperre am Bauteil lösen oder die Auswahl wechseln.".into());
+            return Err("Die Auswahl ist vor Änderungen durch den KI-Agenten geschützt. Für diese Anfrage die Sperre am Bauteil lösen oder die Auswahl wechseln.".into());
         }
         let regeln = if self.vorschlag.is_none() {
             let mut v = s.clone();
@@ -909,7 +912,7 @@ impl Platz {
                 .hint_text("Was möchtest du klären oder ändern?"),
         );
         if self.ki.is_none()
-            && (ui.button("Astra fragen").clicked()
+            && (ui.button("KI-Agent fragen").clicked()
                 || feld.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
         {
             if let Err(e) = self.anfordern(ui.ctx(), p, stand, wahl) {
@@ -958,7 +961,7 @@ Fachlich prüfen. Keine Freigabe.",
                                 if self.frage.is_empty() {
                                     self.frage = self.eingabe.clone();
                                 }
-                                format!("Astra konnte die Anfrage nicht ausführen. {e} Manuelle Eingabe bleibt möglich.")
+                                format!("Der KI-Agent konnte die Anfrage nicht ausführen. {e} Manuelle Eingabe bleibt möglich.")
                             }
                         };
                         self.verlauf.push((std::mem::take(&mut self.eingabe), text));
@@ -1144,7 +1147,7 @@ Fachlich prüfen. Keine Freigabe.",
                         ui.small("Hilfe").on_hover_text("Die Datei enthält keine Modellkennung. Trage die Kennung aus PLAN ein, um den Bericht lokal zu übergeben. So entsteht kein Auftrag und keine Freigabe. Ein verknüpfter Auftrag liefert sie selbst.");
                     });
                 }
-                ui.collapsing("Geschosshöhen für Astra · PLAN-Wände",|ui|{
+                ui.collapsing("Geschosshöhen für Systemvorschläge · PLAN-Wände",|ui|{
  ui.label(txt("OK Fertigfußboden in m. Eigene Höhen ändern die Wandvorschläge, die Platten bleiben an der PLAN-Kote. Danach System erneut vorbereiten und Anschlüsse prüfen."));
  for (i,name) in p.ebenen.iter().enumerate(){
  if let Some(g)=p.geschosse.get(i){
