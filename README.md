@@ -125,7 +125,7 @@ Mit `cargo run --locked -- --vorschlag Entwurf.json` erhältst du aus einem gesp
 
 Die [Entwicklungsanleitung](docs/Entwicklung.md) beschreibt die Codebereiche, den optionalen Windows-Build und die Testdaten. [Design.html](docs/Design.html) nach dem Klonen direkt im Browser öffnen. Die Galerie enthält den laufenden Arbeitsplatz und 11 Entwurfsansichten. Die Anzeige auf GitHub funktioniert über [Design.md](docs/Design.md).
 
-Internes KIONOV-Projekt. Die mitgelieferten Schriften und Symbole behalten ihre jeweiligen [Lizenzhinweise](assets/).
+Der [Quellcode von KIONOV.struct](https://github.com/KION-OV/struct) ist öffentlich. Die [gemeinsame 3D-Engine](https://github.com/KION-OV/ansicht3d) steht unter [AGPL-3.0-only](module/ansicht3d/LICENSE). Die mitgelieferten Schriften und Symbole behalten ihre jeweiligen [Lizenzhinweise](assets/).
 
 Für einseitige Lager, Zug- oder Druckstäbe und Balken II. Ordnung siehe [Lastschritte und Eingabegrenzen](docs/Fachstand.md#lastschritte-und-einseitige-wirkung). Dort ist auch die manuelle Klärung von PLAN-Profilwänden und Schichtdecken beschrieben.
 

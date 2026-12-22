@@ -4,14 +4,14 @@ Der eigenständige Einstieg liegt im Wurzelverzeichnis. Änderungen am Vorgänge
 
 ## Herkunft
 
-Aus [KIONOV.plan, Stand bf3fb6e](https://github.com/KION-OV/plan/tree/bf3fb6e9d36e84566173108fdfd9dc15e7b3aee5/Plan-Rust) wurden die nativen Marken- und Navigationselemente, die Grundlage der SQLite-Leseschicht, eingebettete Schriften und Symbole sowie der optionale Zig-Adapter übernommen und angepasst. Die Arbeitsfläche, die Fachlogik, der Entwurfsspeicher und die anwendungsspezifischen Tests liegen in diesem Repository. Maßgeblich für neue Oberflächen ist [KIONOV Apps 1.1](../KIONOV-Design/Standard.md).
+Aus [KIONOV.plan](https://github.com/KION-OV/KIONOV.plan/tree/main/Plan-Rust) (ursprünglicher Stand `bf3fb6e`) wurden die nativen Marken- und Navigationselemente, die Grundlage der SQLite-Leseschicht, eingebettete Schriften und Symbole sowie der optionale Zig-Adapter übernommen und angepasst. Die Arbeitsfläche, die Fachlogik, der Entwurfsspeicher und die anwendungsspezifischen Tests liegen in diesem Repository. Maßgeblich für neue Oberflächen ist [KIONOV Apps 1.1](../KIONOV-Design/Standard.md).
 
 ## Code lesen
 
 | Datei | Aufgabe |
 |---|---|
 | [main.rs](../src/main.rs) | Programmstart, Kommandozeile, lokale Sichtprobe |
-| [app.rs](../src/app.rs) | Arbeitsbereich, Suche, Astra, Tastatur, Verlauf und Wechsel des Modells |
+| [app.rs](../src/app.rs) | Arbeitsbereich, Suche, KI-Agent, Tastatur, Verlauf und Wechsel des Modells |
 | [design.rs](../src/design.rs) und [anzeige.rs](../src/anzeige.rs) | Schriften, Menü, Symbole, Farben, Kennzahlen und Zeichenflächen |
 | [profil.rs](../src/profil.rs) | Identität und Einstiegstexte von KIONOV.struct |
 | [system.rs](../src/system.rs) | Variable Modelle, Ableitung, Raster, Einwirkungen und Revisionen |
@@ -44,3 +44,9 @@ Die Sichtprobe in diesem Repository stammt aus der nativen Windows-Anwendung. Di
 P27 bleibt der feste Regressionstest. Für eigene Modelle gelten die [Rechengrenzen](Fachstand.md). Der synthetische Test `geneigter_fluegel_mit_oeffnung` verbindet eine Wand mit einer L-förmigen Decke. Die Decke hat 20 m² Bruttofläche und eine Öffnung von 1 m². Bei 3 kN/m² ergeben sich 57 kN Reaktion. Der Test vergleicht die fünf gemeinsamen Knoten, den Reaktionsvektor und die Verschiebungen vor und nach einer räumlichen Drehung. Die Prüfung umfasst auch eine verwundene Kontur, einen Zellenschnitt und eine Überlappung. Eine Bemessungsfreigabe gibt es dafür nicht.
 
 Das Programm verwendet keine Telemetrie und benötigt für die lokalen Beispiele keinen Netzzugriff. Aus Quellstand und Nutzertexten können vertrauliche Daten in einem selbst gespeicherten Entwurf entstehen. Nur synthetische Testfälle in dieses Repository aufnehmen. Das betrifft auch Bildschirmfotos und Ausgaben der Kommandozeile.
+
+## Gemeinsame 3D-Ansicht
+
+Die Kamera, Rasterung und Objektauswahl stammen aus [KIONOV.ansicht3d](https://github.com/KION-OV/ansicht3d). Der [Versionsnachweis](../module/ansicht3d.json) gehört zur mitgelieferten [Bibliothek](../module/ansicht3d/). Damit funktioniert der Build ohne benachbarten Checkout. Änderungen am allgemeinen 3D-Kern bitte zentral einreichen. Eine neue geprüfte Version wird mit der Anleitung im Engine-Repository übernommen.
+
+Die fachliche Quelle für Aufträge und Rückgaben ist [KIONOV.plan](https://github.com/KION-OV/KIONOV.plan/blob/main/Plan-Rust/Test/BAU-01/Fachmodule.md). Teste Änderungen mit synthetischen Modellen und prüfe dabei Revision, Objektbezug und Auswahl.
