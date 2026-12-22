@@ -6,7 +6,9 @@ publish = false
 description = "KIONOV.struct · Bewehrungsplanung"
 
 [dependencies]
+base64 = "=0.23.1"
 agenten = { package = "struct-agent", path = "../agent" }
+gleichungen = { package = "struct-gleichungen", path = "../gleichungen" }
 eframe = { version = "=0.31.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
 serde = { version = "1", features = ["derive"] }

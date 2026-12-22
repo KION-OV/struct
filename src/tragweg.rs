@@ -80,6 +80,13 @@ pub(crate) struct Bericht {
     limitations: Vec<String>,
 }
 impl Bericht {
+    pub(crate) fn luecken(&self) -> Vec<String> {
+        let mut a = self.limitations.clone();
+        if !self.balance_available && a.is_empty() {
+            a.push("Anschlussbilanzen fehlen.".into());
+        }
+        a
+    }
     pub(crate) fn neu(s: &System, run: &str, m: &Netz, l: &Lauf, stop: &AtomicBool) -> R<Self> {
         let graph = Graph::neu(m, s);
         if stop.load(Ordering::Relaxed) {

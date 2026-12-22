@@ -275,6 +275,21 @@ impl Eingabe {
     pub(crate) fn ids(&self) -> impl Iterator<Item = &str> {
         self.traeger.iter().map(|t| t.id.as_str())
     }
+    pub(crate) fn vorlage(&mut self, von: &str, id: &str) -> R<usize> {
+        if self.ids().any(|k| k == id) {
+            return Err("Ziel hat bereits einen Trägerentwurf.".into());
+        }
+        let mut teile = self.traeger.iter().filter(|t| t.id == von);
+        let mut t = teile.next().ok_or("Trägervorlage fehlt.")?.clone();
+        if teile.next().is_some() {
+            return Err("Trägervorlage ist mehrdeutig.".into());
+        }
+        t.id = id.into();
+        t.stand.clear();
+        t.detail.clear();
+        self.traeger.push(t);
+        Ok(self.traeger.len() - 1)
+    }
     pub(crate) fn raumkorb(&self, t: &Körper, run: &str) -> R<crate::raum::stahl::Korb> {
         use crate::raum::stahl::{Korb, Rahmen};
         let mut treffer = self.traeger.iter().filter(|b| b.id == t.id);

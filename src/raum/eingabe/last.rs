@@ -197,6 +197,7 @@ mod tests {
             },
         );
         let daten = Daten {
+            gesamt: None,
             stand: None,
             system: &s,
             p: &p,

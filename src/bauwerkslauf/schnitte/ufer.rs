@@ -16,7 +16,7 @@ pub(crate) struct Bezug {
     pub corrections: Vec<Korrektur>,
     pub open: Option<String>,
     #[serde(skip)]
-    innen: Vec<bool>,
+    masken: Vec<u8>,
 }
 
 #[derive(Serialize)]
@@ -37,6 +37,16 @@ impl Bezug {
         m: &Netz,
         stop: &AtomicBool,
     ) -> R<Self> {
+        Self::ermitteln(v, achsen, s, m, stop, false)
+    }
+    pub(super) fn ermitteln(
+        v: &Linie,
+        achsen: [Punkt; 3],
+        s: &System,
+        m: &Netz,
+        stop: &AtomicBool,
+        getrennt: bool,
+    ) -> R<Self> {
         let mut b = Self {
             full_width: true,
             follows_edges: true,
@@ -51,7 +61,7 @@ impl Bezug {
         };
         let l = norm(minus(v.b, v.a));
         let h = |p| dot(minus(p, e.punkt), e.normale);
-        b.innen = m
+        let innen: Vec<_> = m
             .punkte
             .iter()
             .map(|&p| {
@@ -68,17 +78,18 @@ impl Bezug {
             if q.len() != 3 {
                 return Err(format!("{id} · Knotenbilanz erfordert Dreiecke."));
             }
-            if q.iter().all(|&j| b.innen[j] == b.innen[q[0]]) {
+            if q.iter().all(|&j| innen[j] == innen[q[0]]) {
                 continue;
             }
             // Auch Dreiecke mit nur einem Knoten auf der Linie tragen zur
             // Kraft auf der Kante bei. Ein außerhalb A–B abgeschnittener
             // Rest des Bauteils würde in die Knotenbilanz eingehen.
+            let (mut von, mut bis) = (f64::INFINITY, f64::NEG_INFINITY);
+            let mut folgt = true;
             let mut pruefe = |p| {
                 let x = -dot(achsen[1], minus(p, v.a));
-                if x < -EPS || x > l + EPS {
-                    b.full_width = false;
-                }
+                von = von.min(x);
+                bis = bis.max(x);
             };
             for j in 0..3 {
                 let a = m.punkte[q[j]];
@@ -86,20 +97,50 @@ impl Bezug {
                 let (u, w) = (h(a), h(c));
                 if u.abs() <= EPS {
                     pruefe(a);
-                    knoten.insert(q[j]);
                 }
                 if u.abs() > EPS && w.abs() > EPS && u * w < 0. {
-                    b.follows_edges = false;
+                    folgt = false;
                     pruefe(plus(a, mal(minus(c, a), u / (u - w))));
                 }
             }
+            if !von.is_finite() || !bis.is_finite() {
+                return Err("Schnittufer ohne geometrischen Schnitt.".into());
+            }
+            // Nur durch eine echte Lücke getrennte Flächen ausscheiden.
+            // Ein fortlaufender Wandstreifen am Endpunkt A/B ist kein
+            // eigener Pfeiler. Dort bleibt der diskrete Vergleich offen.
+            if getrennt && (bis < -EPS || von > l + EPS) {
+                continue;
+            }
+            if von < -EPS || bis > l + EPS {
+                b.full_width = false;
+            }
+            b.follows_edges &= folgt;
+            let mut maske = 0u8;
+            for (j, &k) in q.iter().enumerate() {
+                if h(m.punkte[k]).abs() <= EPS {
+                    knoten.insert(k);
+                }
+                if innen[k] {
+                    maske |= 1 << j;
+                }
+            }
+            b.masken.push(maske);
             b.faces.push(i);
         }
         if !b.full_width || b.faces.is_empty() {
-            return Ok(Self{open:Some("Teilstrecke. Knotenbilanz nur über den vollständigen Schnitt des Bauteils einschließlich aller getrennten Materialabschnitte.".into()),..Default::default()});
+            let x = if getrennt {
+                "Unvollständiger Streifen. Die Schnittlinie endet in durchgehendem Material oder es fehlt ein eindeutiges Ufer."
+            } else {
+                "Teilstrecke. Knotenbilanz nur über den vollständigen Schnitt des Bauteils einschließlich aller getrennten Materialabschnitte."
+            };
+            return Ok(Self {
+                open: Some(x.into()),
+                ..Default::default()
+            });
         }
         b.cut_nodes = knoten.into_iter().collect();
-        let (korrektur, offen) = e.lastanteile(s, m, &b.innen, &b.faces, stop)?;
+        let (korrektur, offen) = e.lastgrenze(s, m, &innen, &b.faces, stop, getrennt)?;
         b.corrections = korrektur;
         b.open = offen;
         Ok(b)
@@ -117,12 +158,12 @@ impl Bezug {
             return Ok(None);
         }
         let mut nodal = [0.; 6];
-        for &i in &self.faces {
+        for (&i, &maske) in self.faces.iter().zip(&self.masken) {
             let q = &m.schalen[i].0;
             let xyz = std::array::from_fn(|j| m.punkte[q[j]]);
             let w = Verlauf::neu(m, f, i)?.knoten(xyz);
             for j in 0..3 {
-                if self.innen[q[j]] {
+                if maske & (1 << j) != 0 {
                     addiere(&mut nodal, w[j], minus(xyz[j], ursprung), -1.)
                 }
             }

@@ -132,7 +132,12 @@ fn angebot_aus_dem_gesamtlauf_und_rueckweg() {
         platz
             .bildlauf(&p, &s, crate::raum::Modus::U(0), None)
             .unwrap();
-        let (modell, daten) = platz.fachlauf(&s, &p).unwrap();
+        let (modell, daten) = if typ == Bereich::Flaechen {
+            platz.schalenlauf(&s, &p, None)
+        } else {
+            platz.fachlauf(&s, &p)
+        }
+        .unwrap();
         let mut neu = Eisen::anlegen(&p, &s, None).unwrap();
         let id = s.system.teile[0].id.as_str();
         let mut sicht = bewehrung::Sicht::neu(neu.plan(&p).unwrap());

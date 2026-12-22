@@ -8,6 +8,8 @@ Tragwerk, Massivbau, Bewehrung, Holzbau, Stahlbau und Geotechnik arbeiten in ein
 
 ## Bemessen und Ergebnisse weitergeben
 
+Im [Nachweisplan](docs/Nachweisplan.md) lassen sich alle tragenden Teile des Gebäudelaufs den Fachnachweisen zuordnen. Die Prüfkarte zeigt die betroffenen Bauteile in 3D. Aus der Bauteilzeile gelangt man zum Verfahren, zur Kombination und zu den noch offenen Angaben. Die Prüfmappe enthält auch die örtlichen Wandfelder, Setzungslinien und gemeinsamen Querwege von Stahl- und Holzstäben.
+
 Für einen vollständigen Lauf von der PLAN-Datei zur Statik die [Tragwerkserkennung](docs/Tragwerkserkennung.md), [Lastbilder](docs/Lastbilder.md), die [lokale Netzfolge](docs/Netzfolge.md), den [Gebäudevergleich](docs/Gebaeudevergleich.md) und die [Prüfmappe](docs/Pruefmappe.md) verwenden. Der Druckbericht und die Tabellen stammen aus demselben Rechenstand. Die drei öffentlichen Vergleichsobjekte bleiben als Mess- und Rechenproben gekennzeichnet.
 
 Beginne mit der [Bauwerksprüfung](docs/Bauwerkspruefung.md). Sie erklärt die Geschossschnitte, die getrennten GZT- und GZG-Ergebnisse und die Abweichung von 35,16 % am Kellerwandfuß. Unter **Lager und Lastpfade** kannst du ein verändertes Geschossmoment bis zur einzelnen Auflagerkraft und ihrem Hebelarm verfolgen. Die Feldprüfung bezieht sich auf den bestätigten Gesamtlauf. Netzempfindliche Spitzen bleiben offen.

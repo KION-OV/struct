@@ -43,6 +43,7 @@ fn handvergleich() {
         lagen: ec2::lagen(&f.eingabe, 240.).unwrap(),
     };
     let l = Last {
+        feld: None,
         element: 1,
         fall: "K".into(),
         art: "ULS_STR".into(),

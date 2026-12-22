@@ -6,6 +6,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+mod pfeiler;
 mod rechnen;
 mod schale;
 mod sicht;
@@ -30,6 +31,10 @@ pub struct Eingabe {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Wand {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pfeiler: Option<Pfeiler>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wege: Option<Wegziel>,
     pub id: String,
     pub objekt: String,
     pub fem: bool,
@@ -71,6 +76,20 @@ pub struct Wand {
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct Pfeiler {
+    pub bereich_m: [f64; 4],
+    pub beleg: String,
+    pub zusatzhoehen_m: Vec<f64>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Wegziel {
+    pub familie: String,
+    pub grenze_mm: [f64; 3],
+    pub beleg: String,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Auflager {
     pub name: String,
     pub fall: String,
@@ -105,6 +124,7 @@ struct Fall {
     art: String,
     bezug: Value,
     werte: [Schnitt; 4],
+    zusatz: Vec<(f64, bool, Schnitt)>,
 }
 fn leer(s: &str) -> bool {
     s.trim().is_empty()
@@ -275,13 +295,35 @@ impl Wand {
         if self.lagerfrei && !self.lager.is_empty() {
             return Err("Einzellasten und Ausschluss von Einzellasten widersprechen sich".into());
         }
+        if self.pfeiler.is_some() || self.wege.is_some() {
+            if !self.fem || self.objekt.is_empty() {
+                return Err("Pfeiler und Geschosswege benötigen eine zugeordnete FEM-Wand.".into());
+            }
+            if let Some(q) = &self.pfeiler {
+                if leer(&q.beleg)
+                    || q.zusatzhoehen_m.len() > 32
+                    || q.zusatzhoehen_m
+                        .iter()
+                        .any(|z| !(*z > 1e-6 && *z < self.h - 1e-6))
+                {
+                    return Err("Pfeiler mit Auflagerung und Lasteinleitung belegen. Bis zu 32 zusätzliche Schnitthöhen über dem gewählten Fuß innerhalb der Höhe wählen.".into());
+                }
+            }
+            if self.wege.as_ref().is_some_and(|v| {
+                leer(&v.beleg)
+                    || !matches!(v.familie.as_str(), "SLS_CHAR" | "SLS_FREQ" | "SLS_QP")
+                    || v.grenze_mm.iter().any(|x| !(0.0001..=1e5).contains(x))
+            }) {
+                return Err("Wegkontrolle erfordert eine GZG-Familie und drei positive, belegte Vergleichswerte.".into());
+            }
+        }
         if !self.objekt.is_empty() {
             let a = s
                 .teile
                 .iter()
                 .find(|t| t.id == self.objekt)
                 .ok_or("Modellwand fehlt")?;
-            let [l, h, t] = schale::masse(a, s)?;
+            let [l, h, t] = schale::masse(a, s, self.pfeiler.as_ref())?;
             if [(l - self.l), (h - self.h), (t - self.t)]
                 .iter()
                 .any(|v| v.abs() > 1e-6)
@@ -303,7 +345,7 @@ impl Wand {
                     "Bestätigten aktuellen Lauf verwenden. Handfälle separat führen".into(),
                 );
             }
-            return schale::lesen(&self.objekt, s, f.ok_or("Gesamtmodell rechnen")?);
+            return schale::lesen(self, s, f.ok_or("Gesamtmodell rechnen")?);
         }
         let mut out = vec![];
         for a in &self.faelle {
@@ -321,6 +363,7 @@ impl Wand {
             }
             let [u, m, o] = a.werte;
             out.push(Fall {
+                zusatz: vec![],
                 name: a.name.clone(),
                 art: a.art.clone(),
                 bezug: json!({"manual":&a.beleg}),
@@ -340,8 +383,11 @@ pub fn ausgabe(e: &Eingabe, s: &System, run: &str, m: &Netz, l: &Lauf) -> Value 
                 .unwrap_or_else(|x| json!({"blocked":x,"criteriaMet":false}));
             r["id"] = json!(w.id);
             r["object"] = json!(w.objekt);
+            if w.fem && !w.objekt.trim().is_empty() {
+                r["memberId"] = json!(w.objekt);
+            }
             r
         })
         .collect();
-    json!({"schema":"kionov.masonry/1","generation":1,"run":run,"input":e,"walls":rows,"units":"m, kN, kNm, MPa. Steinmaße und Verband in mm. Druck positiv. M quer, Mw in Scheibe, V in Scheibe, Q quer.","designApproved":false,"scope":"Unbewehrte vertikale Rechteckwände, volle Auflagertiefe, kein Brand oder Erdbeben. Näherung aus elementweisen Feldmitten, lokale Lasteinleitung gesondert."})
+    json!({"schema":"kionov.masonry/1","generation":1,"run":run,"input":e,"walls":rows,"units":"m, kN, kNm, MPa. Steinmaße und Verband in mm. Druck in den EC6-Schnitten positiv. M quer, Mw in Scheibe, V in Scheibe, Q quer. Die separate sectionControl führt Nv auf Zug positiv.","designApproved":false,"scope":"Unbewehrte vertikale Rechteckwände und vollflächige Ausschnitte mit voller Auflagertiefe. Knotenbilanz mit geometrischer Lastgrenze und gesondertem Feldvergleich. Teilstrecken ohne Bilanz bleiben offen. Lokale Lasteinleitung, Brand und Erdbeben gesondert."})
 }

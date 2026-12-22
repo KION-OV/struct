@@ -477,6 +477,7 @@ fn verformung(ui: &mut Ui, v: &mut Eingabe) {
             });
             ui.checkbox(&mut d.aktiv, "Grenzwerte vergleichen");
             if d.aktiv {
+                crate::querweg::eingabe(ui, "Zusätzlich", &mut d.quer);
                 ui.horizontal_wrapped(|ui| {
                     if ui.selectable_label(!d.relativ, "Direkt in mm").clicked() && d.relativ {
                         d.relativ = false;
@@ -843,6 +844,7 @@ fn ergebnis(ui: &mut Ui, e: &Ergebnis, filter: &mut String) {
                 ui.collapsing(
                     format!("{} · {} · {}", z.fall, z.bezug.titel(), wert),
                     |ui| {
+                        z.quer.zeigen(ui);
                         for (achse, w, einheit) in [
                             ("y", &z.y_mm, "mm"),
                             ("z", &z.z_mm, "mm"),
@@ -875,6 +877,12 @@ pub struct Sicht {
 }
 
 impl Sicht {
+    pub(crate) fn waehlen(&mut self, id: &str) {
+        self.auswahl = id.into();
+        self.letzte_wahl = id.into();
+        self.cache = None;
+        self.fall.clear();
+    }
     pub fn zeigen(
         &mut self,
         ui: &mut Ui,

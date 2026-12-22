@@ -92,7 +92,7 @@ impl Knoten<'_> {
         ) {
             "Projektgrenze fehlt".to_owned()
         } else {
-            "Hier kein Grenzvergleich".to_owned()
+            "Kein Einzelgrenzwert aus der Bettung".to_owned()
         };
         format!("{} · K{} · {} · {zustand}\nRz {:.6} kN / {:.6} m² = {:.6} kPa\n−uz {:.6} mm · ks {:.4} MN/m³ · {}\n{grenze}\n{}",
             self.name,self.i,w.familie,w.r,self.a,w.druck,w.setzung,self.b.ks,
@@ -218,7 +218,7 @@ impl Szene {
                 darueber.into_iter().collect::<Vec<_>>().join(", ")
             ));
         } else if !grenzwert {
-            info.push_str(" · ohne Grenzvergleich");
+            info.push_str(" · ohne Einzelgrenze aus der Bettung");
         }
         self.lastinfo = Some(info);
         self.bereich = Some([unten, oben]);
@@ -289,6 +289,97 @@ impl Szene {
                 self.linie(p[a], mitte(p[a], p[v]), [87, 103, 127], key, 0.75);
             }
         }
+        if let Some(stand) = d.stand {
+            use crate::sohllinie::Ort;
+            let aktuell = d.lauf.filter(|lauf| {
+                !stand.sohllinien.is_empty()
+                    && d.probe.is_none()
+                    && !d.vorschau
+                    && lauf.faelle.get(d.fall).is_some_and(|q| std::ptr::eq(q, f))
+                    && d.system.bestaetigt == d.system.stand(d.p)
+            });
+            let mut spitze = None::<(f64, String)>;
+            for l in &stand.sohllinien {
+                if !sichtbar.contains(l.id()) {
+                    continue;
+                }
+                match l.spur(m, &punkt) {
+                    Ok((name, orte)) => {
+                        let mut text =
+                            format!("Setzungslinie {name} · {} · A → B", m.faelle[d.fall]);
+                        let vergleich = aktuell.and_then(|lauf| {
+                            let erg = if stand
+                                .sohllinien
+                                .iter()
+                                .filter(|x| x.name() == name.trim())
+                                .count()
+                                != 1
+                            {
+                                Err("Linienbezeichnung mehrfach verwendet.".to_owned())
+                            } else {
+                                l.vergleich(d.system, m, lauf, d.fall)
+                            };
+                            match erg {
+                                Ok(q) => q,
+                                Err(e) => {
+                                    self.offen.push(format!("{} · {name} · {e}", l.id()));
+                                    text.push_str(&format!("\n{e}"));
+                                    None
+                                }
+                            }
+                        });
+                        let warnung = vergleich.as_ref().is_some_and(|q| q.anteil > 1.);
+                        if let Some(q) = &vergleich {
+                            let meldung = format!(
+                                "{} · {}{} · {name}",
+                                l.id(),
+                                if warnung { "Überschritten · " } else { "" },
+                                q.detail
+                            );
+                            if warnung {
+                                self.offen.push(meldung.clone());
+                            }
+                            if spitze.as_ref().is_none_or(|(a, _)| *a < q.anteil) {
+                                spitze = Some((q.anteil, meldung.clone()));
+                            }
+                            text.push_str(&format!("\n{meldung}"));
+                        }
+                        let key = self.teil(l.id(), text, None);
+                        let mut farbe = [254, 180, 69];
+                        let rot = [184, 40, 45];
+                        if let Some(q) = vergleich.filter(|_| warnung) {
+                            match q.ort {
+                                Ort::Knoten(i) => {
+                                    let ort = punkt(i);
+                                    self.marke(ort, key, None, rot, "◎");
+                                    self.beschriftung.push((
+                                        ort,
+                                        format!("K{i} · {:.1} %", 100. * q.anteil),
+                                        key,
+                                    ));
+                                }
+                                Ort::Station(i) => self.marke(orte[i], key, None, rot, "◎"),
+                                Ort::Segment(i) => self.linie(orte[i], orte[i + 1], rot, key, 6.),
+                                Ort::Enden => farbe = rot,
+                            }
+                        }
+                        for paar in orte.windows(2) {
+                            self.linie(paar[0], paar[1], farbe, key, 3.);
+                        }
+                        self.marke(orte[0], key, None, farbe, "A");
+                        self.marke(*orte.last().unwrap(), key, None, farbe, "B");
+                        self.namen.push((orte[orte.len() / 2], name.to_owned()));
+                    }
+                    Err(x) => self.offen.push(format!("{} · {x}", l.id())),
+                }
+            }
+            if let Some((_, meldung)) = spitze {
+                self.lastinfo = Some(format!(
+                    "{meldung} · {}",
+                    self.lastinfo.as_deref().unwrap_or_default()
+                ));
+            }
+        }
         for (a, b, _, _, name) in &m.staebe {
             if sichtbar.contains(name.as_str()) {
                 let key = self.teil(
@@ -332,6 +423,7 @@ fn raumwerte_aus_plan_stimmen_mit_dem_bericht_ueberein() {
             let referenz = &platte["cases"][i];
             assert_eq!(referenz["case"].as_str(), Some(titel.as_str()));
             let d = Daten {
+                gesamt: None,
                 stand: Some(&s),
                 p: &plan,
                 system: &s.system,

@@ -6,7 +6,7 @@ use crate::{entwurf::Stand, nachweise::Bereich, system::R};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-mod ergebnis;
+pub(crate) mod ergebnis;
 pub(super) mod geometrie;
 mod wandfeld;
 use ergebnis::Befund;
@@ -26,7 +26,7 @@ pub(super) struct Karte {
     pub auswahl: Option<String>,
     pub fall: Option<usize>,
 }
-pub(super) fn eingaben(s: &Stand) -> String {
+pub(crate) fn eingaben(s: &Stand) -> String {
     crate::system::hash(&(
         (
             &s.stuetzen,
@@ -61,18 +61,30 @@ pub(super) fn eingaben(s: &Stand) -> String {
         (&s.gruendung, &s.baugrund, &s.pfahlgruppe),
     ))
 }
+pub(super) fn kartenschluessel(s: &Stand, fach: usize) -> String {
+    match fach {
+        34 | 39 => crate::system::hash(&(
+            crate::nachweisplan::basis(s, &s.system.bestaetigt),
+            &s.pruefplan,
+        )),
+        40 => crate::system::hash(&s.sohllinien),
+        _ => eingaben(s),
+    }
+}
 fn bereiche(s: &Stand) -> Vec<Bereich> {
     crate::nachweise::liste(s)
         .into_iter()
         .filter(|b| {
-            b.id < 34
+            (b.id < 34 || matches!(b.id, 34 | 39 | 40))
                 && !matches!(b.id, 8 | 18)
-                && (b.aktiv || b.id == 6 && s.system.teile.iter().any(|t| t.stahlprofil.is_some()))
+                && (b.aktiv
+                    || b.id == 39
+                    || b.id == 6 && s.system.teile.iter().any(|t| t.stahlprofil.is_some()))
         })
         .collect()
 }
 /// Dieselben Funktionsaufrufe und Baustoffausschlüsse wie im Bericht.
-fn auszug(nr: usize, v: &Stand, run: &str, m: &Netz, l: &Lauf) -> R<Value> {
+pub(crate) fn auszug(nr: usize, v: &Stand, run: &str, m: &Netz, l: &Lauf) -> R<Value> {
     use crate::arbeit::{aluminium_ids, materialpruefung, verbund_ids};
     materialpruefung(v)?;
     let s = &v.system;
@@ -140,6 +152,7 @@ fn auszug(nr: usize, v: &Stand, run: &str, m: &Netz, l: &Lauf) -> R<Value> {
             l,
         ),
         33 => wert!(betontraeger),
+        40 => crate::sohllinie::bericht(&v.sohllinien, s, run, m, l),
         _ => return Err("Kein objektbezogener Bereich".into()),
     };
     if r["run"] != run {
@@ -178,7 +191,7 @@ impl Karte {
             && (d.lauf.is_none()
                 || d.netz.is_none()
                 || s.system.bestaetigt != key
-                || self.basis != eingaben(s))
+                || self.basis != kartenschluessel(s, self.fach))
         {
             self.verwerfen();
             self.hinweis = "Stand geändert. Fachwerte neu abrufen.".into();
@@ -195,16 +208,32 @@ impl Karte {
         if key != s.system.stand(d.p) {
             return Err("Modell nach Berechnung geändert".into());
         }
-        let aus = auszug(self.fach, s, key, m, l)?;
-        let daten = Befund::lesen(self.fach, &aus, s, m)?;
-        let felder = if self.fach == 19 {
+        let aus = match self.fach {
+            34 => crate::nachweisplan::beleg(s, d.p, key)
+                .ok_or("Keine Flächenbewehrung mit Laufbezug.")?,
+            39 => Value::Null,
+            _ => auszug(self.fach, s, key, m, l)?,
+        };
+        let daten = if self.fach == 39 {
+            crate::nachweisplan::karte(
+                s,
+                d.p,
+                key,
+                d.gesamt.ok_or("Vollständiger Gebäudelauf fehlt.")?,
+            )?
+        } else {
+            Befund::lesen(self.fach, &aus, s, m)?
+        };
+        let felder = if self.fach == 13 {
+            wandfeld::Felder::mauerwerk(&aus, m)?
+        } else if self.fach == 19 {
             wandfeld::Felder::lesen(&aus, s, m)?
         } else {
             Default::default()
         };
         d.p.aktuell()?;
         self.felder = felder;
-        self.basis = eingaben(s);
+        self.basis = kartenschluessel(s, self.fach);
         self.daten = Some(daten);
         Ok(())
     }
@@ -546,6 +575,7 @@ mod tests {
             k.modus = Modus::Karte;
             k.karte.fach = fach;
             let mut d = Daten {
+                gesamt: None,
                 formen: vec![],
                 stand: Some(&s),
                 p: &plan,
@@ -619,6 +649,7 @@ mod tests {
                 let mut neu = s.clone();
                 neu.betontraeger = None;
                 let geaendert = Daten {
+                    gesamt: None,
                     stand: Some(&neu),
                     formen: vec![],
                     ..d

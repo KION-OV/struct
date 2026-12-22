@@ -92,7 +92,10 @@ pub(super) struct Last {
     pub u_fem_mm: f64,
     pub spitze_mm: f64,
     pub spreizung_mm: f64,
+    // Nur für frühere Leser. Fachliche Vergleiche getrennt nach Einheit.
     pub quer_max: [f64; 3],
+    pub q_normal_max_kn_m: f64,
+    pub momenten_max_knm_m: [f64; 3],
     pub knoten: Vec<Knoten>,
     pub membran_max_kn_m: [f64; 3],
 }
@@ -124,7 +127,8 @@ pub(super) fn last(g: &Geometrie, t: &Körper, m: &Netz, f: &crate::fem::Fall) -
         return Err("Vollständige lineare Schalenrechnung erforderlich.".into());
     }
     let mut kn = BTreeMap::<usize, Knoten>::new();
-    let mut quer_max = [0_f64; 3];
+    let mut momenten_max_knm_m = [0_f64; 3];
+    let mut q_normal_max_kn_m = 0_f64;
     let mut membran_max_kn_m = [0_f64; 3];
     let mut skala = 0.;
     let [_, l, _, h] = g.grenzen;
@@ -139,9 +143,16 @@ pub(super) fn last(g: &Geometrie, t: &Körper, m: &Netz, f: &crate::fem::Fall) -
         }
         for j in 0..3 {
             membran_max_kn_m[j] = membran_max_kn_m[j].max(p[j].abs());
-            quer_max[j] = quer_max[j].max(p[3 + j].abs())
         }
-        quer_max[2] = quer_max[2].max(p[6].hypot(p[7]));
+        // Die Scheibenkraft bleibt konstant. M kann trotz verschwindendem
+        // Schwerpunktwert in Platte und Ständern eine Querwirkung auslösen.
+        let vf = crate::fem::Verlauf::neu(m, f, a.index)?;
+        for (_, v) in gleichungen::feld::stellen(&d, |p| g.drehen(vf.bei(g.welt(p))))? {
+            for j in 0..3 {
+                momenten_max_knm_m[j] = momenten_max_knm_m[j].max(v[j + 3].abs());
+            }
+            q_normal_max_kn_m = q_normal_max_kn_m.max(v[6].hypot(v[7]));
+        }
         let det =
             (d[1][0] - d[0][0]) * (d[2][1] - d[0][1]) - (d[1][1] - d[0][1]) * (d[2][0] - d[0][0]);
         if det.abs() < 1e-14 || !det.is_finite() {
@@ -247,7 +258,13 @@ pub(super) fn last(g: &Geometrie, t: &Körper, m: &Netz, f: &crate::fem::Fall) -
         u_fem_mm: uk - uf,
         spitze_mm,
         spreizung_mm,
-        quer_max,
+        quer_max: [
+            momenten_max_knm_m[0],
+            momenten_max_knm_m[1],
+            momenten_max_knm_m[2].max(q_normal_max_kn_m),
+        ],
+        q_normal_max_kn_m,
+        momenten_max_knm_m,
         knoten,
         membran_max_kn_m,
     })

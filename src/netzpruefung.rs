@@ -241,6 +241,11 @@ pub fn vergleich(ui: &mut egui::Ui, liste: &[Studie], s: &System, p: &Plan, fall
                     "{} · Anschlussraum · {} lokale Halbierungen · {:.3} m Zugabe an allen Seiten",
                     b.id, b.stufen, z
                 ));
+                if let Some(n) = b.nur_rand_ab {
+                    ui.small(format!(
+                        "Ab Stufe {n} nur an den Schnittflächen ohne Zugabe."
+                    ));
+                }
                 continue;
             }
             ui.small(format!(

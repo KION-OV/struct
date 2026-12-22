@@ -165,9 +165,6 @@ impl Eingabe {
         Ok((eta, result))
     }
     fn rechnen(&self, s: &System, m: &Netz, l: &Lauf) -> R<Value> {
-        if m.innenrotation {
-            return Err(crate::schalenexport::FELDGRENZE.into());
-        }
         self.pruefen(s)?;
         let teile = self.teile(s)?;
         let b = teile[1].b;
@@ -226,6 +223,9 @@ impl Eingabe {
         let centre = self.ort(self.laenge / 2., (self.hinten - self.vorn) / 2., -b / 2.);
         let mut rows = vec![];
         let mut offen = BTreeSet::<String>::new();
+        if m.innenrotation {
+            offen.insert("Veränderliche Biegung · GZG-Spannungen an Momentenextrema geprüft. Zwischenwerte, Drillanteile und zweiachsige Interaktion gesondert beurteilen.".into());
+        }
         let mut cases: Vec<_> = m
             .design
             .iter()
@@ -347,26 +347,60 @@ impl Eingabe {
                         continue;
                     };
                     let axis = if i == 0 { Z } else { self.y() };
-                    match self.schnitt(
-                        i,
-                        teile[i].b * 1000.,
-                        teile[i].e_gpa * 1000.,
-                        axis,
-                        m.rahmen[id],
-                        f.mitte[k],
-                        kind == "ULS_STR",
-                    ) {
-                        Ok((eta, mut v)) => {
-                            if eta > peak[i] {
-                                peak[i] = eta;
-                                v["element"] = json!(k);
-                                v["id"] = json!(id);
-                                v["nodes"] = json!(ids);
-                                critical[i] = v
+                    let feld = crate::fem::Verlauf::neu(m, f, k)?;
+                    if m.orthotrop.contains_key(id) || ids.len() != 3 {
+                        return Err(format!(
+                            "{id} · EC2-Streifen erfordern ebene isotrope Dreiecksschalen."
+                        ));
+                    }
+                    let [u, v, _] = feld.achsen;
+                    let (a, b) = (dot(axis, u), dot(axis, v));
+                    if (a * a + b * b - 1.).abs() > 1e-8 {
+                        return Err(format!(
+                            "{id} · Streifenrichtung liegt außerhalb der Schalenebene."
+                        ));
+                    }
+                    let [o, p, q] = [0, 1, 2].map(|i| m.punkte[ids[i]]);
+                    let ort = |[x, y]: [f64; 2]| {
+                        std::array::from_fn(|j| o[j] + x * (p[j] - o[j]) + y * (q[j] - o[j]))
+                    };
+                    // Mt und M in den tatsächlichen Streifenachsen. Bei
+                    // konstantem N sind die Grenzmomente gleichbleibend.
+                    // M ± |Mt| wird durch die Extrema von M ± Mt abgedeckt.
+                    let stellen = gleichungen::feld::stellen(&gleichungen::feld::DREIECK, |uv| {
+                        let r = feld.bei(ort(uv));
+                        let mut t = r;
+                        t[3] = a * a * r[3] + b * b * r[4] + 2. * a * b * r[5];
+                        t[4] = b * b * r[3] + a * a * r[4] - 2. * a * b * r[5];
+                        t[5] = a * b * (r[4] - r[3]) + (a * a - b * b) * r[5];
+                        t
+                    })?;
+                    for &(uv, _) in &stellen {
+                        let xyz = ort(uv);
+                        match self.schnitt(
+                            i,
+                            teile[i].b * 1000.,
+                            teile[i].e_gpa * 1000.,
+                            axis,
+                            feld.achsen,
+                            feld.bei(xyz),
+                            kind == "ULS_STR",
+                        ) {
+                            Ok((eta, mut v)) => {
+                                if eta > peak[i] {
+                                    peak[i] = eta;
+                                    v["element"] = json!(k);
+                                    v["id"] = json!(id);
+                                    v["nodes"] = json!(ids);
+                                    v["xyzM"] = json!(xyz);
+                                    v["barycentric"] = json!([1. - uv[0] - uv[1], uv[0], uv[1]]);
+                                    v["stationsInTriangle"] = json!(stellen.len());
+                                    critical[i] = v
+                                }
                             }
-                        }
-                        Err(msg) => {
-                            problems.insert(format!("{id} · {msg}"));
+                            Err(msg) => {
+                                problems.insert(format!("{id} · {msg}"));
+                            }
                         }
                     }
                 }

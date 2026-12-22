@@ -767,6 +767,7 @@ mod tests {
         let m = s.netz(&p).unwrap();
         let l = crate::fem::rechnen(&m, false).unwrap();
         let d = Daten {
+            gesamt: None,
             stand: None,
             system: &s,
             p: &p,
@@ -861,6 +862,7 @@ mod tests {
         let f = &l.faelle[0];
         assert!((f.lager[0][4] + 20.5).abs() < 1e-6);
         let d = Daten {
+            gesamt: None,
             stand: None,
             system: &s,
             p: &p,

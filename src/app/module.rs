@@ -122,6 +122,12 @@ impl Module {
                 .unwrap_or_default();
         }
     }
+    pub(super) fn flaechenziel(&mut self) {
+        if let Some(i) = Bereich::ALLE.iter().position(|v| *v == Bereich::Flaechen) {
+            self.teil = i;
+            self.stabziel = None;
+        }
+    }
     fn bereich(&self) -> Bereich {
         Bereich::ALLE[self.teil.min(Bereich::ALLE.len() - 1)]
     }
@@ -601,6 +607,29 @@ impl App {
                         .clicked();
                 }
             }
+            if bereich == Bereich::Flaechen {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Fläche im Gesamtmodell");
+                    ComboBox::from_id_salt("detail_flaeche")
+                        .width(ui.available_width().clamp(112., 350.))
+                        .selected_text(self.wahl.as_deref().unwrap_or("Alle berechneten Flächen"))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.wahl, None, "Alle berechneten Flächen");
+                            for t in
+                                self.stand.system.teile.iter().filter(|t| {
+                                    t.flaeche && t.rolle == crate::bilanz::Rolle::Tragend
+                                })
+                            {
+                                ui.selectable_value(
+                                    &mut self.wahl,
+                                    Some(t.id.clone()),
+                                    format!("{} · {} · {}", t.geschoss, t.id, t.material),
+                                );
+                            }
+                        });
+                });
+                ui.small("Der Auszug enthält alle STR- und GZG-Kombinationen der gewählten Fläche aus dem gekoppelten Gebäudelauf.");
+            }
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(gerechnet, Button::new("Gesamtberechnung zuordnen …"))
@@ -631,7 +660,12 @@ impl App {
             ui.label(txt("Eigenständige Altvorgabe · ohne Kopplung an die FEM."));
         }
         let daten = if vorschau {
-            Some(self.platz.fachlauf(&self.stand, &self.plan)?)
+            Some(if bereich == bewehrung::Bereich::Flaechen {
+                self.platz
+                    .schalenlauf(&self.stand, &self.plan, self.wahl.as_deref())?
+            } else {
+                self.platz.fachlauf(&self.stand, &self.plan)?
+            })
         } else {
             None
         };
@@ -1104,8 +1138,16 @@ impl App {
                 if !aktuell {
                     let (modell, daten) = self.platz.fachlauf(&self.stand, &self.plan)?;
                     neu.quelle = self.plan.bezug.clone();
-                    (neu.daten, offen) =
-                        b.daten.revision(&neu.plan(&self.plan)?, &modell, &daten)?;
+                    (neu.daten, offen) = b.daten.revision_mit_feldern(
+                        &neu.plan(&self.plan)?,
+                        &modell,
+                        &daten,
+                        |id| {
+                            self.platz
+                                .schalenlauf(&self.stand, &self.plan, Some(id))
+                                .map(|(_, b)| b)
+                        },
+                    )?;
                     neu.abgleich.clear();
                     neu.zuordnen(&self.stand, "Abgleich auf neuer PLAN-Revision");
                     if neu.daten.anzahl() == 0 {

@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Status {
+pub(crate) enum Status {
     #[default]
     Wert,
     Offen,
@@ -29,16 +29,17 @@ impl Status {
     }
 }
 #[derive(Clone, Default)]
-pub(super) struct Zeile {
+pub(crate) struct Zeile {
     pub index: usize,
-    abschnitt: String,
+    pub(crate) abschnitt: String,
+    pub(crate) uebersicht: bool,
     pub info: String,
     pub fall: Option<(usize, String)>,
     pub titel: String,
     pub eta: Option<f64>,
-    gesperrt: bool,
-    grenze: bool,
-    offen: bool,
+    pub(crate) gesperrt: bool,
+    pub(crate) grenze: bool,
+    pub(crate) offen: bool,
 }
 fn array(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
@@ -62,7 +63,7 @@ impl Zeile {
             Status::Grenze
         } else if self.gesperrt {
             Status::Gesperrt
-        } else if self.offen || self.eta.is_none() {
+        } else if self.offen || self.eta.is_none() && !self.uebersicht {
             Status::Offen
         } else {
             Status::Wert
@@ -205,6 +206,11 @@ impl Zeile {
         z.zeile(text(&r["bewertung"]));
         match nr {
             5 | 6 | 7 => {
+                let manuell = v["input"]["manuell"] == true;
+                if manuell {
+                    z.offen = true;
+                    z.zeile("Manueller Schnitt. Abdeckung der FEM-Kombinationen offen.");
+                }
                 let listen: &[(&str, &str, &str)] = match nr {
                     5 => &[("faelle", "obere_grenze", "Interaktion · Obergrenze")],
                     6 => &[
@@ -215,7 +221,7 @@ impl Zeile {
                 };
                 for &(liste, k, titel) in listen {
                     for q in array(&r[liste]) {
-                        z.direkt(&q[k], text(&q["fall"]), Some(m), titel);
+                        z.direkt(&q[k], text(&q["fall"]), (!manuell).then_some(m), titel);
                         z.melden(&q["offen"], "Teilprüfung offen");
                     }
                 }
@@ -266,7 +272,33 @@ impl Zeile {
                 } else {
                     "governingServiceOrULS"
                 }];
-                z.direkt(&g["ratio"], text(&g["case"]), None, text(&g["location"]));
+                let femfall = |fall: &str| {
+                    (nr == 13
+                        && v["memberId"].is_string()
+                        && array(&v["cases"]).iter().any(|q| {
+                            let s = &q["source"];
+                            s["combination"]["case"] == fall
+                                && s["index"]
+                                    .as_u64()
+                                    .and_then(|i| m.faelle.get(i as usize))
+                                    .is_some_and(|x| x == fall)
+                        }))
+                    .then_some(m)
+                };
+                let fall = text(&g["case"]);
+                z.direkt(&g["ratio"], fall, femfall(fall), text(&g["location"]));
+                if nr == 13 {
+                    for q in array(&v["cases"]) {
+                        let fall = text(&q["case"]);
+                        for (v, n) in array(&q["source"]["movement"]["ratios"]).iter().zip([
+                            "Horizontal",
+                            "Quer zur Wand",
+                            "Verkürzung",
+                        ]) {
+                            z.direkt(v, fall, femfall(fall), n);
+                        }
+                    }
+                }
             }
             15 => {
                 for q in array(&r["zeitreihe"]) {
@@ -301,7 +333,22 @@ impl Zeile {
                             z.gesperrt = true;
                             continue;
                         }
-                        let r = &feld["check"];
+                        let spitze = feld.get("fieldPeak").unwrap_or(feld);
+                        let r = &spitze["check"];
+                        if spitze["allSampleChecksAndShearBoundMet"] == false {
+                            z.offen = true;
+                        }
+                        if feld["fieldShear"]["capacityMissing"] == true {
+                            z.gesperrt = true;
+                        }
+                        // Eine Schranke > 1 lässt den Nachweis offen. Sie ist
+                        // kein gemeinsam auftretender Schnittgrößensatz.
+                        if let Some(q) = feld["fieldShear"]["eta"].as_f64().filter(|v| *v > 1.) {
+                            z.offen = true;
+                            z.zeile(format!(
+                                "Schale {i} · {fall} · Schubobergrenze {q:.4} · örtlich klären"
+                            ));
+                        }
                         if gesetzt(&r["blocked"]) {
                             z.gesperrt = true;
                             z.melden(&r["blocked"], fall)
@@ -309,7 +356,11 @@ impl Zeile {
                         if let Some(eta) =
                             r["eta"].as_f64().filter(|&x| z.eta.is_none_or(|y| x > y))
                         {
-                            z.spitze(eta, fall, Some(m), &format!("Schale {i}"));
+                            let ort = spitze
+                                .get("xyzM")
+                                .map(|p| format!(" · XYZ {p} m"))
+                                .unwrap_or_default();
+                            z.spitze(eta, fall, Some(m), &format!("Schale {i}{ort}"));
                         }
                     }
                 }
@@ -358,6 +409,53 @@ impl Zeile {
                     z.direkt(&c["ratio"], text(&c["name"]), None, "Wand und Sohle");
                 }
             }
+            34 => {
+                if v["failureCount"].as_u64().unwrap_or(0) > 0 {
+                    z.offen = true;
+                }
+                z.melden(&v["fieldFailures"], "Feldprüfungen");
+                z.melden(&v["missingDemand"], "Stahlbedarf offen");
+                for p in array(&v["peaks"]) {
+                    let fall = text(&p["case"]);
+                    if !m
+                        .design
+                        .iter()
+                        .any(|d| d.case == fall && d.kind == p["kind"])
+                        || p["element"]
+                            .as_u64()
+                            .and_then(|i| m.schalen.get(i as usize))
+                            .is_none_or(|t| t.2 != text(&v["memberId"]))
+                    {
+                        z.gesperrt = true;
+                        z.zeile("Eintrag ohne Element- oder Kombinationsbezug.");
+                        continue;
+                    }
+                    z.direkt(&p["ratio"], fall, Some(m), text(&p["criterion"]));
+                }
+            }
+            38 => {
+                z.offen |= v["reviewCurrent"] != true;
+                for a in array(&v["rows"]) {
+                    z.direkt(
+                        &a["utilization"],
+                        text(&a["case"]),
+                        Some(m),
+                        text(&a["label"]),
+                    );
+                }
+            }
+            40 => {
+                if v["confirmed"] != true {
+                    z.offen = true;
+                }
+                z.melden(&v["warnings"], "Hinweise");
+                z.direkt(
+                    &v["maxRatio"],
+                    text(&v["controllingCase"]),
+                    Some(m),
+                    text(&v["input"]["name"]),
+                );
+            }
             _ => {}
         }
         if let Some((i, _)) = &z.fall {
@@ -374,7 +472,7 @@ impl Zeile {
 }
 
 #[derive(Default)]
-pub(super) struct Befund {
+pub(crate) struct Befund {
     pub teile: BTreeMap<String, Vec<Zeile>>,
     pub ohne: Vec<String>,
 }
@@ -455,6 +553,8 @@ impl Befund {
             23 => "floors",
             25 => "beams",
             31 => "panels",
+            38 => "fields",
+            40 => "lines",
             _ => "members",
         };
         let rows = a[feld]

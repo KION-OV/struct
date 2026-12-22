@@ -30,6 +30,35 @@ pub struct Last {
     /// Nx, Ny, Nxy, Mx, My, Mxy, Qx, Qy. kN/m und kNm/m.
     /// Zug positiv. Positive Momente ziehen an der lokalen Minus-Seite.
     pub werte: [f64; 8],
+    /// Für Eckpunkte 0 und 1 je ΔM an der gegenüberliegenden
+    /// Kantenmitte und ΔQ am Eckpunkt, alle Differenzen zur Mitte.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feld: Option<Box<gleichungen::feld::Randwerte>>,
+}
+
+impl Last {
+    pub(crate) fn bei(&self, uv: [f64; 2]) -> [f64; 8] {
+        self.feld
+            .as_deref()
+            .map_or(self.werte, |f| gleichungen::feld::bei(self.werte, f, uv))
+    }
+    pub(crate) fn stationen(&self) -> R<Vec<(Option<[f64; 3]>, [f64; 8])>> {
+        use gleichungen::feld::{stellen, DREIECK};
+        if self.feld.is_none() {
+            return Ok(vec![(None, self.werte)]);
+        }
+        let mut ergebnis = vec![(Some([1. / 3.; 3]), self.werte)];
+        for ([x, y], satz) in stellen(&DREIECK, |p| self.bei(p))? {
+            if !satz.iter().all(|w| w.abs() <= 1e7) {
+                return Err("Schalenfeld außerhalb der zulässigen Einheiten.".into());
+            }
+            if ergebnis.iter().any(|(_, v)| *v == satz) {
+                continue;
+            }
+            ergebnis.push((Some([1. - x - y, x, y]), satz));
+        }
+        Ok(ergebnis)
+    }
 }
 
 /// Projektwerte hinterlegen. Eine Null aus Default füllt niemals still einen
@@ -224,7 +253,7 @@ pub struct Ergebnis {
     #[serde(skip)]
     pub(crate) ungesichert: bool,
     #[serde(skip)]
-    pub(crate) schub_lasten: BTreeMap<(usize, String), [f64; 4]>,
+    pub(crate) schub_lasten: BTreeMap<(usize, String), Vec<Option<[f64; 4]>>>,
     pub je_element: BTreeMap<usize, [f64; 4]>,
     pub offen: Vec<String>,
     pub fehler: Vec<String>,
@@ -245,6 +274,7 @@ pub struct Ergebnis {
     erstriss: Vec<zwang::Wert>,
     spitzen: BTreeMap<String, Spitze>,
     anzahl: usize,
+    pub stationen: usize,
     anzahl_elemente: usize,
     nach_art: BTreeMap<String, usize>,
 }
@@ -252,6 +282,7 @@ pub struct Ergebnis {
 #[derive(Clone, Debug, Serialize)]
 struct Spitze {
     ausnutzung: f64,
+    baryzentrisch: Option<[f64; 3]>,
     eingang: Last,
     rechenwerte: [f64; 8],
     hinweis: String,
@@ -487,6 +518,7 @@ fn auswerten(
         erstriss: q.rissfaelle.clone(),
         spitzen: BTreeMap::new(),
         anzahl: faelle.len(),
+        stationen: 0,
         anzahl_elemente: elemente.len(),
         nach_art: arten,
     };
@@ -529,55 +561,75 @@ fn auswerten(
     let mut frei = Befunde::default();
     let mut fehler = Befunde::default();
     let mut cache = BTreeMap::new();
-    for f in faelle {
+    let ortsbezug = faelle.iter().any(|x| x.feld.is_some());
+    if ortsbezug {
+        out.offen.push("Dreiecksverlauf aus STRUCT · gemeinsame Schnittgrößen in der Mitte, an den Ecken, Kanten und an Extremstellen der Biegekomponenten. Extremstellen nichtlinearer Ausnutzungen und Bereiche mit konzentrierten Kräften gesondert absichern.".into());
+    }
+    for quelle in faelle {
+        let f = quelle;
         if !matches!(f.art.as_str(), GZT | SELTEN | HAEUFIG | DAUER) {
             frei.dazu(f, &format!("{} gesondert untersuchen", f.art));
             continue;
         }
-        let key = (f.art.as_str(), f.werte.map(f64::to_bits));
-        // Keine Rundung von Elementkräften. Gleiche Werte und Situationen
-        // verwenden dasselbe Ergebnis. Die Herkunft bleibt je Element erhalten.
-        if cache.len() >= 1024 {
-            cache.clear();
-        }
-        let a = cache
-            .entry(key)
-            .or_insert_with(|| nachweise::satz(v, &q, f));
-        out.schub_ueber |= a.schub_ueber;
-        out.rechnung_offen |= a.rechnung_offen || a.ungesichert || a.fehlt;
-        if f.art == GZT {
-            if a.fehlt {
-                out.ohne_bedarf.insert(f.element);
+        let mut vor_ort = quelle.clone();
+        vor_ort.feld = None;
+        let mut bedarf = vec![];
+        for (baryzentrisch, werte) in quelle.stationen()? {
+            out.stationen += 1;
+            if out.stationen > 3_000_000 {
+                return Err("Mehr als drei Millionen Prüfstationen auf einer Fläche. Netz und Kombinationen prüfen.".into());
             }
-            if !v.wand && !a.fehlt && !a.ungesichert {
-                out.schub_lasten
-                    .insert((f.element, f.fall.clone()), a.betrag);
+            vor_ort.werte = werte;
+            let f = &vor_ort;
+            let key = (quelle.art.as_str(), f.werte.map(f64::to_bits));
+            // Keine Rundung von Elementkräften. Gleiche Werte und Situationen
+            // verwenden dasselbe Ergebnis. Die Herkunft bleibt je Element erhalten.
+            if cache.len() >= 1024 {
+                cache.clear();
             }
-            let h = out.je_element.entry(f.element).or_default();
-            out.ungesichert |= a.ungesichert;
-            for i in 0..4 {
-                out.anschluss[i].satz(&f.fall, f.element, a.anschluss[i][0], a.anschluss[i][1]);
-                h[i] = h[i].max(a.betrag[i]);
+            let a = cache
+                .entry(key)
+                .or_insert_with(|| nachweise::satz(v, &q, f));
+            out.schub_ueber |= a.schub_ueber;
+            out.rechnung_offen |= a.rechnung_offen || a.ungesichert || a.fehlt;
+            if f.art == GZT {
+                if a.fehlt {
+                    out.ohne_bedarf.insert(f.element);
+                }
+                if !v.wand {
+                    bedarf.push((!a.fehlt && !a.ungesichert).then_some(a.betrag));
+                }
+                let h = out.je_element.entry(f.element).or_default();
+                out.ungesichert |= a.ungesichert;
+                for i in 0..4 {
+                    out.anschluss[i].satz(&f.fall, f.element, a.anschluss[i][0], a.anschluss[i][1]);
+                    h[i] = h[i].max(a.betrag[i]);
+                }
+            }
+            for t in &a.offen {
+                frei.dazu(f, t);
+            }
+            for t in &a.fehler {
+                fehler.dazu(f, t);
+            }
+            for (key, eta, k, text) in &a.werte {
+                if out.spitzen.get(key).is_none_or(|s| s.ausnutzung < *eta) {
+                    out.spitzen.insert(
+                        key.clone(),
+                        Spitze {
+                            ausnutzung: *eta,
+                            baryzentrisch,
+                            eingang: f.clone(),
+                            rechenwerte: *k,
+                            hinweis: text.clone(),
+                        },
+                    );
+                }
             }
         }
-        for t in &a.offen {
-            frei.dazu(f, t);
-        }
-        for t in &a.fehler {
-            fehler.dazu(f, t);
-        }
-        for (key, eta, k, text) in &a.werte {
-            if out.spitzen.get(key).is_none_or(|s| s.ausnutzung < *eta) {
-                out.spitzen.insert(
-                    key.clone(),
-                    Spitze {
-                        ausnutzung: *eta,
-                        eingang: f.clone(),
-                        rechenwerte: *k,
-                        hinweis: text.clone(),
-                    },
-                );
-            }
+        if !bedarf.is_empty() {
+            out.schub_lasten
+                .insert((quelle.element, quelle.fall.clone()), bedarf);
         }
     }
     for i in &out.ohne_bedarf {

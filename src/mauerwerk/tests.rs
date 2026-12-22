@@ -305,3 +305,195 @@ fn gesamtwand() {
         }
     }
 }
+
+#[test]
+fn beide_pfeiler_neben_dem_fenster_ohne_bruecke() {
+    let (p, mut s, mut e) = beispiel(true);
+    let pt = |x: f64, z: f64| [0.6 * x, 0.8 * x, z];
+    s.teile[0]
+        .aussparungen
+        .push(vec![pt(1., 1.), pt(2., 1.), pt(2., 2.), pt(1., 2.)]);
+    s.innenrotation = true;
+    s.bestaetigt = s.stand(&p);
+    let m = s.netz(&p).unwrap();
+    let l = fem::rechnen(&m, false).unwrap();
+    let g = pfeiler::Bild::neu(&s.teile[0]).unwrap();
+    assert!(g.flaeche([0., 3., 0., 3.]).is_err());
+    let teile = g.vorschlaege();
+    assert_eq!(teile.len(), 2);
+    let mut druck = 0.;
+    let mut anteile = 0.;
+    let mut roh = 0.;
+    let mut teile_test = vec![];
+    for q in teile {
+        let w = &mut e.waende[0];
+        w.pfeiler = Some(Pfeiler {
+            bereich_m: q,
+            beleg: "Synthetischer Fensterpfeiler".into(),
+            zusatzhoehen_m: vec![1., 2.],
+        });
+        w.l = q[1] - q[0];
+        w.wege = Some(Wegziel {
+            familie: "SLS_QP".into(),
+            grenze_mm: [10.; 3],
+            beleg: "Testansatz".into(),
+        });
+        let (werte, netz) = w.faelle(&s, &s.bestaetigt, Some((&m, &l))).unwrap();
+        assert_eq!(netz["cuts"].as_array().unwrap().len(), 8);
+        let f = werte
+            .iter()
+            .find(|f| {
+                f.bezug["combination"]["factors"]["G"] == 1.35
+                    && f.bezug["combination"]["factors"]["Q"] == 1.5
+            })
+            .unwrap();
+        assert_eq!(f.zusatz.len(), 4);
+        assert!(
+            f.bezug["movement"]["horizontalNormalShorteningMm"][2]
+                .as_f64()
+                .unwrap()
+                > 0.
+        );
+        druck += f.werte[2].n;
+        anteile += f.werte[1].n;
+        roh -= f.bezug["sectionControl"][2]["control"]["raw"][0]
+            .as_f64()
+            .unwrap();
+        assert_eq!(f.bezug["sectionControl"][2]["used"], "nodalCorrected");
+        assert_eq!(f.bezug["sectionControl"][3]["used"], "rawOnly");
+        assert!(f.bezug["sectionControl"][3]["control"]["open"].is_string());
+        w.id = format!("Wandpfeiler {}", teile_test.len() + 1);
+        teile_test.push(w.clone());
+    }
+    assert!(
+        (druck - 222.).abs() < 1e-5 && (anteile - 222.).abs() < 1e-5,
+        "{druck}, {anteile}"
+    );
+    assert!(
+        (roh - 185.465345048032).abs() < 1e-5,
+        "Gegenrechnung des unveränderten groben Felds {roh}"
+    );
+    e.waende = teile_test;
+    for j in 0..e.waende.len() {
+        e.waende[j].stand = e.waende[j].key(&e, &s.bestaetigt);
+    }
+    let pruef = ausgabe(&e, &s, &s.bestaetigt, &m, &l);
+    for w in pruef["walls"].as_array().unwrap() {
+        assert!(w["blocked"].is_null(), "{}", w["blocked"]);
+        assert_eq!(w["reviewCurrent"], true);
+        assert_eq!(w["criteriaMet"], false);
+    }
+    let mut stand = Stand::neu(&p);
+    stand.system = s.clone();
+    stand.mauerwerk = Some(e.clone());
+    crate::nachweisplan::pruefaufgabe(
+        &mut stand,
+        &s.teile[0].id,
+        13,
+        "Beide Pfeiler der Fensteröffnung einschließlich zusätzlicher Schnitte und relativer Wege",
+    );
+    crate::raum::pfeilerprobe(&p, &stand, &m, &l);
+    if let Some(ziel) = std::env::var_os("STRUCT_MATERIAL_PROBEN") {
+        let ziel = std::path::PathBuf::from(ziel).join("Fensterpfeiler.json");
+        assert!(!ziel.exists());
+        crate::entwurf::speichern(&ziel, &p, &stand).unwrap();
+        assert_eq!(stand, crate::entwurf::lesen(&ziel, &p).unwrap());
+    }
+    // Zwei durch das Fenster getrennte Schnittteile. Zusätzlich Eigenlast,
+    // veränderliche Streckenlast auf nur einem Pfeiler und ein Einzelkraftsprung.
+    let id = s.teile[0].id.clone();
+    s.teile[0].wichte = Some(25.);
+    s.lasten.push(Last {
+        id: id.clone(),
+        fall: "G".into(),
+        eigengewicht: true,
+        ..Default::default()
+    });
+    s.lasten.push(Last {
+        id: id.clone(),
+        fall: "G".into(),
+        v: [0., 0., -2.],
+        linie: Some(crate::streckenlast::Linie {
+            a: pt(0.5, 0.),
+            b: pt(0.5, 3.),
+            faktor_b: 3.,
+        }),
+        ..Default::default()
+    });
+    s.lasten.push(Last {
+        id: id.clone(),
+        fall: "G".into(),
+        punkt: Some(pt(0.5, 1.5)),
+        v: [0., 0., -11.],
+        ..Default::default()
+    });
+    use crate::bauwerkslauf::schnitte::{Bericht, Linie, Plan as Schnitte};
+    s.schnitte = Some(Schnitte {
+        linien: [1.5, 1.37]
+            .map(|z| Linie {
+                name: format!("Pfeiler {z}"),
+                id: id.clone(),
+                a: pt(0., z),
+                b: pt(3., z),
+                positive_seite: true,
+                band: [0.; 2],
+                anschluss: false,
+                netzkante: false,
+                stationen_m: vec![],
+            })
+            .into(),
+        ..Default::default()
+    });
+    s.bestaetigt = s.stand(&p);
+    let m = s.netz(&p).unwrap();
+    let l = fem::rechnen(&m, false).unwrap();
+    let j = m
+        .design
+        .iter()
+        .find(|q| q.factors.get("G") == Some(&1.35) && q.factors.get("Q") == Some(&1.5))
+        .unwrap();
+    let mut sum = [0.; 2];
+    for w in &e.waende {
+        let (a, _) = w.faelle(&s, &s.bestaetigt, Some((&m, &l))).unwrap();
+        let f = a.iter().find(|q| q.name == j.case).unwrap();
+        for i in 0..2 {
+            sum[i] += f.werte[i + 1].n;
+        }
+    }
+    let soll = 222. + 1.35 * (4. * 0.24 * 25. + 1.5 * 5.);
+    assert!(
+        (sum[1] - soll).abs() < 1e-5 && (sum[0] - soll - 1.35 * 11.).abs() < 1e-5,
+        "{sum:?}"
+    );
+    let b = Bericht::neu(
+        &s,
+        &s.bestaetigt,
+        &m,
+        &l,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    for r in &b.lines {
+        let a = r.cases.iter().find(|c| c.case == j.case).unwrap();
+        assert_eq!(a.spans.len(), 2);
+        assert!(
+            a.span_residual_global
+                .is_some_and(|q| q.iter().all(|v| v.abs() < 1e-7)),
+            "{:?}",
+            a.span_residual_global
+        );
+        let z = r.line.a[2];
+        let n = if z == 1.5 {
+            soll
+        } else {
+            let g = (4. + 2. * (1.5 - z)) * 6.;
+            let lin = (3. - z) * (2. + 4. * z / 3. + 6.) / 2.;
+            222. + 1.35 * (g + lin + 11.)
+        };
+        let ist = -a.section_force.as_ref().unwrap().local[0];
+        assert!(
+            (n - ist).abs() < 1e-5,
+            "{z} m · {n} erwartet, {ist} aus Ufer"
+        );
+    }
+}

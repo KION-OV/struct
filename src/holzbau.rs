@@ -318,6 +318,8 @@ enum Systemart {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Feld {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quer: Option<[Option<crate::querweg::Ziel>; 3]>,
     anfang_m: f64,
     ende_m: f64,
     system: Systemart,
@@ -372,6 +374,15 @@ impl Eingabe {
             ende_m: laenge(t),
             ..Default::default()
         });
+        v
+    }
+    pub(crate) fn entwurfskopie(&self) -> Self {
+        let mut v = self.clone();
+        v.bestaetigt.clear();
+        v.voraussetzungen = false;
+        v.kontakte.clear();
+        v.auflagerbeleg.clear();
+        v.feldbeleg.clear();
         v
     }
     fn zuteilen(&mut self, aktionen: &BTreeMap<String, Aktion>) {
@@ -713,7 +724,8 @@ fn rechnen(v: &Eingabe, t: &Körper, run: &str, s: &System, m: &Netz, l: &Lauf) 
                     })
                     .transpose()?;
                 for feld in &v.felder {
-                    let fall = verformung::bemessen(v, &geo, &p, f, seg, qp, q, feld)?;
+                    let fall =
+                        verformung::bemessen(v, &geo, &p, f, seg, qp, q, feld, Some((m, l)))?;
                     if fall.maximal > 1. {
                         ueberschritten.push(format!(
                             "{} · {} · {:.4}",

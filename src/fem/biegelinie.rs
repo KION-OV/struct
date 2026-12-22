@@ -24,6 +24,15 @@ pub(crate) fn wert(u: Punkt, j: usize) -> f64 {
     }
 }
 impl Linie {
+    pub(crate) fn paar(y: [f64; 5], z: [f64; 5], laenge: f64) -> Self {
+        Self {
+            c: std::array::from_fn(|i| [0., y[i], z[i]]),
+            laenge,
+        }
+    }
+    pub(crate) fn lokal(&self, achse: Punkt) -> [f64; 5] {
+        self.c.map(|a| dot(a, achse))
+    }
     pub fn neu(m: &Netz, f: &Fall, k: usize, i: usize) -> Option<Self> {
         if m.iteration.is_some()
             || !f.schritte.is_empty()

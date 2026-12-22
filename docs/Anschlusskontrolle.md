@@ -1,5 +1,17 @@
 # Örtliche Querkräfte und Anschlussbereiche
 
+## Getrennte Abschnitte an Öffnungen
+
+Eine Linie A–B kann durch mehrere voneinander getrennte Teile einer Schale verlaufen. STRUCT bestimmt je Schnittufer die Intervalle mit tatsächlich vorhandenem Material. Nur eine geometrische Lücke trennt zwei selbstständig bilanzierbare Abschnitte. Wenn die Auswahl in einer weiterlaufenden Schale endet, lässt sich die virtuelle Arbeit eines angeschnittenen Dreiecks diesem Teilstreifen nicht eindeutig zuweisen. Das Feldintegral bleibt verfügbar und die Knotenbilanz bleibt offen.
+
+Für den diskreten Weg werden alle Dreiecke mit Knoten auf verschiedenen Seiten der Schnittebene berücksichtigt. Das gilt auch bei einem einzigen Knoten auf der Linie. Die Summe der negierten inneren Knotenwirkungen auf der unteren Seite liefert die Schnittwirkung am unteren Teil. Der Bezugspunkt ist die Mitte des jeweiligen Materialabschnitts. Bei verteilten Lasten wird der Unterschied zwischen tatsächlicher und auf Knoten verteilter Last im Halbraum abgezogen. Bei Streckenlasten verwendet die Korrektur dieselben eindeutigen Dreiecksintervalle wie die Lastaufbringung. Eine Last an einer gemeinsamen Kante geht einmal ein. Eine Einzelkraft genau auf der Schnittlinie verursacht einen Sprung zwischen den beiden Ufern.
+
+`sectionBalance.lines[].spanReferences` und `cases[].spans[].balance` dokumentieren bei unterbrochenen Schnitten den einzelnen Abschnitt. `localAtCenter` und die zugehörige Bilanz verwenden dieselbe Mitte. Für die Summation werden die Momente mit dem Hebelarm der Kräfte zur Linienmitte transportiert. `spanResidualGlobal` vergleicht diese Summe mit dem gemeinsamen Freischnitt. Die bisherigen Werte `global` und `local` der Abschnittsintegrale behalten ihren Bezug zur Linienmitte.
+
+Für die Wandachsen h = Z × n, Z nach oben, n positiv zur Plusseite ist die Reihenfolge der [Wandbilanz](Pruefmappe.md) Nv, Vh, Qv, Mv, Mt, Mplane. Die drei Kräfte sind auf +Z, +h und +n bezogen. Die drei Momente drehen um −h, +Z und +n. Bei einem horizontalen Hebel x ab der Abschnittsmitte ergibt sich Mt = ∫(Mhv − x Qv) dx. Der Hebel der vertikalen Kraft geht in Mplane ein. Im EC6-Eingabesatz gelten N = −Nv und Mw = −Mplane.
+
+Das Gleichgewicht gilt für die diskrete FE-Lösung. Es belegt weder eine eindeutige Aufteilung lokaler Spitzen noch die Genauigkeit des Werkstoffmodells. Die Gegenrechnung mit dem Feldintegral, beide Schnittufer, die wirksame Breite und die Netzabhängigkeit bleiben sichtbar. Projektgrenzen unter den Kontrollschnitten mit ihrer Quelle festlegen.
+
 Am Rücksprung einer Wand, an einer Öffnung oder direkt über einem Lager kann die höchste Querkraft eines einzelnen Dreiecks bei feinerem Netz weiter steigen. Die frühere Abweichung von [35,16 % am Wandfuß](Bauwerkspruefung.md) betraf zwei verschiedene Elementflächen. Zur Beurteilung einer Anschlusskraft braucht man feste physische Bezugsbereiche, dieselben Lastfälle und die Lasten der tatsächlichen Anschlussseite.
 
 ## Vom Gebäude zur einzelnen Stelle

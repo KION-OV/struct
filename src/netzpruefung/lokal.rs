@@ -20,6 +20,10 @@ pub(crate) struct Bereich {
     /// in Metern über jede der sechs Seiten. Null bedeutet exakt die Box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raumzugabe_m: Option<f64>,
+    /// Ab dieser einsbasierten Stufe nur Dreiecke beidseits der sechs
+    /// tatsächlichen Schnittflächen, frühere Teilungen samt Zugabe bleiben.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nur_rand_ab: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kreis: Option<Kreis>,
     pub stufen: u8,
@@ -84,6 +88,7 @@ pub(crate) fn eingabe(ui: &mut egui::Ui, s: &mut System, wahl: Option<&str>) {
                             s.verdichtung.push(Bereich {
                                 id:l.id.clone(),
                                 raumzugabe_m:None,
+                                nur_rand_ab:None,
                                 kreis:Some(Kreis{mitte:l.a,ende:Some(l.b),radius_m:if radius>0.{radius}else{s.zielweite.unwrap_or(1.)},raeumlich:true}),
                                 stufen:1,zusaetzlich:u8::from(s.kontrollnetz.is_some())
                             });
@@ -95,7 +100,7 @@ pub(crate) fn eingabe(ui: &mut egui::Ui, s: &mut System, wahl: Option<&str>) {
         }
         if ui.add_enabled(!teile.is_empty()&&s.verdichtung.len()<256,egui::Button::new(if aktuell.is_some(){"Ausgewählte Fläche hinzufügen"}else{"Bereich hinzufügen"})).clicked(){
             let t=aktuell.unwrap_or(teile[0]);
-            s.verdichtung.push(Bereich{id:t.id.clone(),raumzugabe_m:None,kreis:None,stufen:1,zusaetzlich:u8::from(s.kontrollnetz.is_some())});
+            s.verdichtung.push(Bereich{id:t.id.clone(),raumzugabe_m:None,nur_rand_ab:None,kreis:None,stufen:1,zusaetzlich:u8::from(s.kontrollnetz.is_some())});
         }
         let mut raus=None;
         for (i,b) in s.verdichtung.iter_mut().enumerate(){
@@ -126,6 +131,15 @@ pub(crate) fn eingabe(ui: &mut egui::Ui, s: &mut System, wahl: Option<&str>) {
                     ui.horizontal_wrapped(|ui|{
                         ui.label("Zugabe je Seite");
                         ui.add(egui::DragValue::new(abstand).range(0.0..=500.).speed(0.01).suffix(" m"));
+                        let max=b.stufen.saturating_add(b.zusaetzlich).clamp(1,4);
+                        let mut rand=b.nur_rand_ab.is_some();
+                        if ui.checkbox(&mut rand, "Nur Schnittflächen ab Stufe").changed() {
+                            b.nur_rand_ab=rand.then_some(max);
+                        }
+                        if let Some(ab)=&mut b.nur_rand_ab {
+                            ui.add(egui::DragValue::new(ab).range(1..=max));
+                            ui.small("Ab hier ohne Zugabe und ohne reine Innendreiecke.");
+                        }
                     });
                     match b.raum(s.schnitte.as_ref()){
                         Ok(Some(r))=>{ui.small(format!("Alle Schalen um {:.3?} m · äußere Halbmaße {:.3?} m · Achsen wie im Freischnitt. Die Schnittlage bleibt gleich.",r.mitte,r.halb.unwrap()));}
@@ -301,6 +315,7 @@ impl Bereich {
         Self {
             id: id.into(),
             raumzugabe_m: Some(0.),
+            nur_rand_ab: None,
             kreis: None,
             stufen: 1,
             zusaetzlich: u8::from(kontrolle),
@@ -339,6 +354,13 @@ impl Bereich {
         self.zusaetzlich = 0;
     }
     fn stufen_pruefen(&self) -> R<()> {
+        if self.nur_rand_ab.is_some_and(|ab| {
+            self.raumzugabe_m.is_none()
+                || ab == 0
+                || ab > self.stufen.saturating_add(self.zusaetzlich)
+        }) {
+            return Err(format!("{} · Die erste reine Randstufe muss in der Teilungsfolge eines Anschlussraums liegen.", self.id));
+        }
         if self.stufen > 4
             || self.zusaetzlich > 4 - self.stufen
             || self.stufen + self.zusaetzlich == 0
@@ -405,10 +427,20 @@ fn markiert(
                         || &a.id == id
                         || a.kreis.as_ref().is_some_and(|k| k.raeumlich))
             })
+            .map(|(a, mut raum)| {
+                let rand = a.nur_rand_ab.is_some_and(|ab| level >= ab - 1);
+                if rand {
+                    if let Some(k) = &mut raum {
+                        k.halb = k.halb.map(|b| b.map(|x| x - a.raumzugabe_m.unwrap_or(0.)));
+                    }
+                }
+                (a, raum, rand)
+            })
             .collect::<Vec<_>>();
         for &t in &r.dreiecke {
             let k = kanten(r, t);
-            if aktiv.iter().any(|(a, raum)| match raum {
+            if aktiv.iter().any(|(a, raum, rand)| match raum {
+                Some(k) if *rand => k.teilt(t.map(|j| r.punkte[j])),
                 Some(k) => im_raum(*k, r, t),
                 None => a.kreis.as_ref().is_none_or(|v| getroffen(r, t, v)),
             }) {
@@ -577,6 +609,7 @@ fn lokaler_uebergang_mit_oeffnung() {
     let mut zone = Bereich {
         id: a.clone(),
         raumzugabe_m: None,
+        nur_rand_ab: None,
         kreis: Some(Kreis {
             mitte: [1.5, 0., 1.5],
             radius_m: 0.1,
@@ -703,6 +736,31 @@ fn raumverdichtung_auch_ohne_eingeschlossenen_knoten() {
     )
     .unwrap();
     assert!(n[&b].dreiecke.len() > 2);
+    z.nur_rand_ab = Some(1);
+    let mut rand = netz();
+    verdichten(
+        std::slice::from_ref(&z),
+        Some(&plan),
+        &mut rand,
+        &mut vec![],
+        1,
+    )
+    .unwrap();
+    assert_eq!(rand[&b].dreiecke.len(), 2);
+    assert_eq!(rand[&a].dreiecke.len(), m[&a].dreiecke.len());
+    z.nur_rand_ab = Some(2);
+    z.kontrollieren();
+    let mut folge = netz();
+    verdichten(
+        std::slice::from_ref(&z),
+        Some(&plan),
+        &mut folge,
+        &mut vec![],
+        1,
+    )
+    .unwrap();
+    assert_eq!(folge[&b].dreiecke.len(), n[&b].dreiecke.len());
+    assert!(folge[&a].dreiecke.len() > n[&a].dreiecke.len());
     assert!(plan.ebenen[0] == e);
     let daten = serde_json::to_string(&z).unwrap();
     assert_eq!(serde_json::from_str::<Bereich>(&daten).unwrap(), z);

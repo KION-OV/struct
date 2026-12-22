@@ -27,6 +27,7 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
         })
     };
     add(38, "Feld- und Schnittprüfung", "Feldmessung Durchbiegung Sehne Verformung Stahl Holz Platten Querkraft EC2 Streifen Material Bemessungsschnittgrößen", !s.felder.is_empty());
+    add(39,"Nachweisplan","Bauteile Prüfplan Materialbemessung Stahlbeton Stahl Holz Mauerwerk Geotechnik Lastfälle Vollständigkeit",!s.pruefplan.is_empty());
     add(
         8,
         "Erdbeben",
@@ -185,6 +186,12 @@ pub fn liste(s: &Stand) -> Vec<Bereich> {
         !s.holzbrand.is_empty(),
     );
     add(
+        40,
+        "Setzungslinien",
+        "Geotechnik Bodenplatte Sohldruck Differenzsetzung Neigung Messlinie Bettung GEO",
+        !s.sohllinien.is_empty(),
+    );
+    add(
         9,
         "Gründung",
         "EC7 Einzelfundament Sohle Baugrund Grundbruch 1997",
@@ -256,7 +263,7 @@ pub fn gruppe(id: usize) -> &'static str {
         34 => 2,
         7 | 35 | 11 | 20 | 23 | 27 | 31 | 15 => 3,
         6 | 16 | 26 | 22 | 14 | 30 | 29 | 17 | 12 => 4,
-        9 | 24 | 28 | 32 => 5,
+        9 | 24 | 28 | 32 | 40 => 5,
         36 => 6,
         37 => 7,
         _ => 0,

@@ -889,6 +889,7 @@ mod tests {
             assert_eq!(s, s2);
             k.korb.basis = eingabestand(&s);
             let d = Daten {
+                gesamt: None,
                 formen: vec![],
                 stand: Some(&s),
                 p: &p,

@@ -46,7 +46,7 @@ impl Wand {
                         "AT · klaffende Fuge, gesonderter GZG erforderlich",
                     );
                 }
-            } else if de && i == 0 && l / self.h < 0.5 {
+            } else if fall.art == "SLS_FREQ" && de && i == 0 && l / self.h < 0.5 {
                 pruefe(&mut offen, ew <= l / 3., "Häufige Ausmitte am Fuß über l/3");
             }
             r["issues"] = json!(offen);
@@ -205,6 +205,14 @@ impl Wand {
         let de = e.land == "DE";
         let (faelle, netz) = self.faelle(s, run, f)?;
         let mut offen = vec![];
+        if self.pfeiler.is_some() {
+            offen.push("Pfeilerausschnitt · Lastumlagerung, Sturz, lokale Auflager, Verbund und übrige Wandbereiche separat prüfen.".into());
+        }
+        if let Some(q) = &self.wege {
+            if !faelle.iter().any(|d| d.art == q.familie) {
+                offen.push(format!("Wegkontrolle · {} fehlt", q.familie));
+            }
+        }
         pruefe(
             &mut offen,
             self.ausgesteift,
@@ -242,6 +250,23 @@ impl Wand {
         let mut maxwert = 0.;
         let mut kritisch = Value::Null;
         for fall in &faelle {
+            if let Some(q) = fall.bezug["sectionControl"].as_array() {
+                let mut ursachen = std::collections::BTreeSet::new();
+                for a in q {
+                    let c = &a["control"];
+                    if let Some(text) = c["open"].as_str() {
+                        ursachen.insert(text.to_string());
+                    }
+                    if c["balanced"][4].as_f64().is_some_and(|x| x.abs() > 1e-8) {
+                        ursachen.insert(
+                            "Drillmoment um die Hochachse gesondert untersuchen.".to_string(),
+                        );
+                    }
+                }
+                for text in ursachen {
+                    offen.push(format!("{} · {text}", fall.name));
+                }
+            }
             let kopf = fall.werte[3];
             let rho = if self.massiv && kopf.n > 0. {
                 (0.5 + 1.5 * kopf.m.abs() / (kopf.n * self.t)).clamp(0.75, 1.)
@@ -270,6 +295,45 @@ impl Wand {
             }
             if sl > 27. {
                 offen.push(format!("{} · Schlankheit über 27", fall.name))
+            }
+            if fall.bezug["movement"]["exceeded"] == true {
+                offen.push(format!(
+                    "{} · Relative Wege zwischen Kopf und Fuß überschritten.",
+                    fall.name
+                ));
+            }
+            for &(z, oben, q) in &fall.zusatz {
+                let i = if oben { 2 } else { 1 };
+                let mut werte = fall.werte;
+                werte[i] = q;
+                let ort = Fall {
+                    name: fall.name.clone(),
+                    art: fall.art.clone(),
+                    bezug: Value::Null,
+                    werte,
+                    zusatz: vec![],
+                };
+                // Die Öffnungsränder sind keine neuen Lagerstellen. Zusatz-
+                // schnitte daher nur mit ausgewiesenem Vergleich zur Feldregel.
+                let mut v = self
+                    .schnitt(de, &ort, i, sl, fd)
+                    .unwrap_or_else(|x| json!({"issues":[x]}));
+                let name = format!(
+                    "z {z:.4} m · {} · Feldvergleich",
+                    if oben { "oben" } else { "unten" }
+                );
+                if v["issues"].as_array().is_none_or(|a| !a.is_empty()) {
+                    offen.push(format!("{} · {name}", fall.name));
+                }
+                if let Some(u) = v["governing"].as_f64().filter(|x| *x > maxwert) {
+                    maxwert = u;
+                    kritisch = json!({"case":fall.name,"location":name,"actions":q,"ratio":u,"additional":true});
+                }
+                v["location"] = json!(name);
+                v["actions"] = json!(q);
+                v["heightM"] = json!(z);
+                v["additional"] = json!(true);
+                teile.push(v);
             }
             rows.push(json!({"case":fall.name,"kind":fall.art,"source":fall.bezug,"rho":rho,"effectiveHeightM":rho*self.h,"slenderness":sl,"sections":teile}));
         }

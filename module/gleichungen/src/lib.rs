@@ -3,6 +3,7 @@
 //! jede Spalte der unteren Dreiecksmatrix einmal aufgebaut. Eine Spalte
 //! wartet jeweils in der Liste ihrer nächsten betroffenen Zeile.
 #![forbid(unsafe_code)]
+pub mod feld;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 type Ergebnis<T> = Result<T, String>;

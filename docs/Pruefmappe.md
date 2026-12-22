@@ -40,6 +40,13 @@ Jede Datei enthält ausschließlich Daten aus einem Lauf. Der letzte Nummernbloc
 | 12/13 Schwingungen | Formen, Rest, effektive Massen, Drehbeteiligung, zugeordnete Mess- und Rechenwerte mit Abweichungen. |
 | 14 Relativwege | Beide Enden, Vektordifferenz, ausgewählte Richtung, Geschossdrift und projektbezogene Grenzen. |
 | 15 Anschlussräume | Getrennte Schalenbeiträge der Knotenbilanz, des rohen Felds, der Schubkorrektur und des ausgeglichenen Felds. |
+| 16 Nachweisplan | Alle tragenden Bauteile mit Auftrag, bestätigtem Umfang, Fachbericht und Zeilenindex, Ergebnis, belegten und fehlenden Fällen, offenen Netzvergleichen und Konflikten. |
+| 17 Setzungslinien | Jede Netzquerung einer Messlinie mit Interpolationsgewichten und Setzung je Kombination. Der größte Knotendruck bezieht sich auf die gesamte gebettete Platte. |
+| 18 Wandfelder | Maßgebende geprüfte Stelle je Schalenzuschnitt mit den acht gleichzeitigen Schnittgrößen in Wandachsen. Die Schubobergrenze ist eine zusätzliche Schranke. |
+| 19 Querweg | Betrag und gemeinsames Grenzverhältnis von y und z bei Stahl- und Holzstäben mit Ort, Zeitstufe, Einzelfall und gegebenenfalls Kriechanteil aus der zugehörigen quasi-ständigen Kombination. |
+| 20 Wandbilanz | Für jeden zusammenhängenden Abschnitt und jedes Schnittufer getrennt, je sechs Wirkungen im zugpositiven Bezug mit geometrischer Lastkorrektur, Feldintegral, Differenz und angegebenem Vergleichsziel. |
+
+Die [Arbeitsanleitung zum Nachweisplan](Nachweisplan.md) beschreibt die Prüfgrenzen. Ob ein Lastfall ausgewertet wurde, ergibt sich aus dem zugehörigen Rechenweg. Die Anzahl der Hüllwerte erlaubt keinen Rückschluss auf die vollständige Abdeckung der Fälle.
 
 Netzknoten, Elemente und Fallindizes beginnen bei 0. Die in der Ansicht durchnummerierten Schwingungsformen beginnen bei 1. Die globalen Sechservektoren sind Fx, Fy, Fz in kN, anschließend Mx, My, Mz in kNm. Für Schalen beziehen sich die Resultierenden auf einen Meter. Ein lokaler Maximalwert nahe einer Singularität ist keine belastbare Querschnittsgröße. Zusammen mit den [Schnittkontrollen](Anschlusskontrolle.md) die Breite, beide Seiten, die Lastgrenze und den Netzvergleich beurteilen.
 

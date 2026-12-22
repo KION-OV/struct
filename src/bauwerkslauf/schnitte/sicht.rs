@@ -413,7 +413,12 @@ impl Bericht {
                     for (n,(v,intervall)) in x.spans.iter().zip(&z.spans_m).enumerate(){
                         ui.label(format!("Abschnitt {} · {:.3} bis {:.3} m · Q-Spitze {:+.3} kN/m",n+1,intervall[0],intervall[1],v.shear_kn_m));
                         ui.small(format!("Senkrecht {:+.4} mm · relativ {:+.4} mm · relativ Z {:+.4} mm",v.normal_mm,v.chord_normal_mm,v.chord_z_mm));
+                        if let Some(a)=v.balance.as_ref().filter(|a|a.load_correction.is_some()){
+                            ui.small(format!("Bezug Abschnittsmitte {:.4?} m · Bilanz lokal {:+.4?} · Feld minus Bilanz {:+.4?} (kN, kNm)",v.center_m,a.local,a.stress_minus_local));
+                        }
+                        if let Some(t)=z.span_references.get(n).and_then(|a|a.open.as_deref()){ui.colored_label(crate::design::RED,t);}
                     }
+                    if let Some(u)=x.span_residual_global{ui.small(format!("Gesamtbilanz abzüglich Abschnitte an gemeinsamer Mitte {} (kN, kNm)",u.map(|x|format!("{x:.3e}")).join(" · ")));}
                     if let Some(p)=x.samples.iter().max_by(|a,b|a.local_per_m[2].abs().total_cmp(&b.local_per_m[2].abs())){
                         if ui.link("Ort der höchsten Schnittquerkraft in 3D zeigen").clicked(){
                             let info=format!("{} · Q an der Linie {:+.4} kN/m · Farbfläche zeigt |Q| in Elementmitte",z.line.name,p.local_per_m[2]);

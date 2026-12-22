@@ -2,6 +2,7 @@
 //! Gemeinsame, beim Schreiben getrennte Daten halten Rücknahme und Varianten klein.
 //! Das Dateiformat und die Quellenprüfung ändern sich dabei nicht.
 use super::{Element, Last};
+pub(super) mod paket;
 use serde::{Deserialize, Serialize};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, Weak};
@@ -106,6 +107,7 @@ mod tests {
             punkte: [[0., 0.], [1., 0.], [0., 1.]],
         });
         v.lasten.push(Last {
+            feld: None,
             element: 7,
             fall: "K".into(),
             art: "ULS_STR".into(),

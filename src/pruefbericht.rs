@@ -17,6 +17,7 @@ mod feld;
 mod kontrollschnitt;
 mod lastplan;
 pub(crate) mod mappe;
+mod material;
 mod vergleich;
 type R<T> = Result<T, String>;
 const LIMIT: usize = 128 * 1024 * 1024;
@@ -630,6 +631,7 @@ fn html(d: &V) -> R<String> {
     let mut out = String::new();
     kopf(d, &mut out)?;
     fach::uebersicht(d, &mut out)?;
+    material::abschnitt(d, &mut out)?;
     bauwerk::kennwerte(d, &mut out)?;
     bauteile::ausgabe(d, &mut out)?;
     modell(d, &mut out)?;

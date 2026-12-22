@@ -112,9 +112,33 @@ fn eingeben(ui: &mut Ui, w: &mut Wand, de: bool, s: &System) {
             .filter(|t| t.flaeche && t.rolle == Rolle::Tragend)
             .map(|t| t.id.as_str()),
     );
+    let vorher = w.objekt.clone();
     wahl(ui, "Modellwand · leer für Handmaß", &mut w.objekt, &ids);
+    if vorher != w.objekt {
+        w.schnitte_ok = false;
+        w.stand.clear();
+    }
+    if w.pfeiler.is_some()
+        && !s
+            .teile
+            .iter()
+            .any(|t| t.id == w.objekt && pfeiler::Bild::neu(t).is_ok())
+    {
+        ui.colored_label(
+            ui.visuals().error_fg_color,
+            "Der gespeicherte Pfeiler hat keine verwendbare Wandkontur.",
+        );
+        if ui.button("Ausschnitt verwerfen").clicked() {
+            w.pfeiler = None;
+            w.stand.clear();
+            w.schnitte_ok = false;
+        }
+    }
     if let Some(t) = s.teile.iter().find(|t| t.id == w.objekt) {
-        match schale::masse(t, s) {
+        if let Ok(bild) = pfeiler::Bild::neu(t) {
+            pfeilerbild(ui, w, &bild);
+        }
+        match schale::masse(t, s, w.pfeiler.as_ref()) {
             Ok([l, h, d]) => {
                 ui.label(format!(
                     "{} · {} · L {l:.3} m · H {h:.3} m · t {d:.3} m · E {:.1} MPa",
@@ -224,17 +248,47 @@ fn eingeben(ui: &mut Ui, w: &mut Wand, de: bool, s: &System) {
     );
 }
 fn lasten(ui: &mut Ui, w: &mut Wand, m: Fem) {
-    ui.strong("Einwirkungen · ganze Wand");
+    ui.strong(if w.pfeiler.is_some() {
+        "Einwirkungen · tatsächlicher Pfeiler"
+    } else {
+        "Einwirkungen · ganze Wand"
+    });
     if ui
-        .checkbox(
-            &mut w.fem,
-            "Alle STR-, charakteristischen und häufigen Kombinationen aus der FEM",
-        )
+        .checkbox(&mut w.fem, "Alle STR- und GZG-Kombinationen aus der FEM")
         .changed()
     {
         w.schnitte_ok = false
     }
     ui.label("N Druck positiv in kN, M quer und Mw in der Wandebene in kNm, V in der Wandebene und Q quer in kN.");
+    if w.fem || w.wege.is_some() {
+        let mut wege = w.wege.is_some();
+        if ui
+            .checkbox(
+                &mut wege,
+                "Mittlere Wege zwischen Kopf und Fuß gegen Projektwerte prüfen",
+            )
+            .changed()
+        {
+            w.wege = wege.then(Wegziel::default);
+        }
+        if let Some(q) = &mut w.wege {
+            wahl(
+                ui,
+                "Grenzwert gilt für",
+                &mut q.familie,
+                &["SLS_CHAR", "SLS_FREQ", "SLS_QP"],
+            );
+            ui.horizontal_wrapped(|ui| {
+                for (i, txt) in ["horizontal mm", "normal mm", "vertikal mm"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    zahl(ui, txt, &mut q.grenze_mm[i]);
+                }
+            });
+            text(ui, "Quelle und Anwendung der drei Weggrenzen", &mut q.beleg);
+        }
+    }
     if !w.fem || !w.faelle.is_empty() {
         if w.fem {
             ui.label("Handfälle separat halten. Für die FEM eine eigene Wand anlegen.");
@@ -366,11 +420,14 @@ fn ergebnis(ui: &mut Ui, r: &Value, fall: &mut usize) {
             .selected_text(name(&rows[*fall]["case"]))
             .show_ui(ui, |ui| {
                 for (j, a) in rows.iter().enumerate() {
-                    let offen = a["sections"]
+                    let offen = a["source"]["sectionControl"]
                         .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|v| !v["issues"].as_array().unwrap().is_empty());
+                        .is_some_and(|w| w.iter().any(|q| q["control"]["open"].is_string()))
+                        || a["sections"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|v| !v["issues"].as_array().unwrap().is_empty());
                     ui.selectable_value(
                         fall,
                         j,
@@ -384,15 +441,54 @@ fn ergebnis(ui: &mut Ui, r: &Value, fall: &mut usize) {
                 }
             });
         let a = &rows[*fall];
+        let weg = &a["source"]["movement"];
+        if let Some([h, n, v]) = weg["horizontalNormalShorteningMm"]
+            .as_array()
+            .map(|x| x.as_slice())
+        {
+            ui.label(format!(
+                "Kopf gegen Fuß · horizontal {} mm · normal {} mm · Verkürzung {} mm",
+                wert(h),
+                wert(n),
+                wert(v)
+            ));
+            if let Some(r) = weg["ratios"].as_array() {
+                ui.small(format!(
+                    "η Weggrenzen · horizontal {} · normal {} · vertikal {}",
+                    wert(&r[0]),
+                    wert(&r[1]),
+                    wert(&r[2])
+                ));
+            }
+        }
         ui.label(format!(
             "ρ {} · hef {} m · hef/t {}",
             wert(&a["rho"]),
             wert(&a["effectiveHeightM"]),
             wert(&a["slenderness"])
         ));
-        for v in a["sections"].as_array().unwrap() {
+        for (i, v) in a["sections"].as_array().unwrap().iter().enumerate() {
             let p = &v["actions"];
             ui.strong(name(&v["location"]));
+            let schnitt = &a["source"]["sectionControl"][i];
+            if let Some(q) = schnitt.get("control") {
+                if schnitt["used"] == "nodalCorrected" {
+                    ui.small("Ansatz aus Knotenkräften und geometrischer Lastgrenze");
+                } else {
+                    ui.colored_label(
+                        crate::design::RED,
+                        "Nur örtliches Feldintegral. Schnittbilanz offen.",
+                    );
+                }
+                if let Some(t) = q["open"].as_str() {
+                    ui.colored_label(crate::design::RED, t);
+                }
+                ui.push_id(i, |ui| {
+                    ui.collapsing("Kräfte und Momente vergleichen", |ui| {
+                        crate::bauwerkslauf::schnitte::wandufer::zeigen(ui, q);
+                    })
+                });
+            }
             ui.label(format!(
                 "N {} · M {} · Mw {} · V {} · Q {}",
                 wert(&p["n"]),
@@ -463,6 +559,11 @@ fn ergebnis(ui: &mut Ui, r: &Value, fall: &mut usize) {
     }
 }
 impl Sicht {
+    pub(crate) fn abschnitt(&mut self, i: usize) {
+        self.wahl = i;
+        self.weg = None;
+        self.fall = 0;
+    }
     pub fn zeigen(&mut self, ui: &mut Ui, s: &System, v: &mut Option<Eingabe>, run: &str, f: Fem) {
         ui.heading("Tragendes Mauerwerk");
         ui.label("EC6 · Generation 1 · Unbewehrte Rechteckwände. Keine Bemessungsfreigabe.");
@@ -572,5 +673,134 @@ impl Sicht {
                 }
             }
         }
+    }
+}
+
+fn pfeilerbild(ui: &mut Ui, w: &mut Wand, bild: &pfeiler::Bild) {
+    if w.pfeiler.is_none() && bild.flaeche(bild.kasten(None)).is_ok() && !w.fem {
+        return;
+    }
+    let vorher = w.pfeiler.clone();
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(w.pfeiler.is_none(), "Ganze Wand")
+            .clicked()
+        {
+            w.pfeiler = None;
+        }
+        if ui
+            .selectable_label(w.pfeiler.is_some(), "Pfeiler festlegen")
+            .clicked()
+            && w.pfeiler.is_none()
+        {
+            w.pfeiler = Some(Pfeiler {
+                bereich_m: bild.kasten(None),
+                ..Default::default()
+            });
+        }
+        for g in bild
+            .vorschlaege()
+            .into_iter()
+            .filter(|v| v[1] - v[0] < bild.l - 1e-8)
+        {
+            if ui
+                .button(format!("{:.3} bis {:.3} m", g[0], g[1]))
+                .clicked()
+            {
+                w.pfeiler = Some(Pfeiler {
+                    bereich_m: g,
+                    ..Default::default()
+                });
+            }
+        }
+    });
+    let farbe = ui.visuals().text_color();
+    let akzent = ui.visuals().selection.stroke.color;
+    let [l, h] = [bild.l as f32, bild.h as f32];
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 155.), Sense::hover());
+    let mass = ((r.width() - 16.) / l).min(135. / h).max(0.01);
+    let ort = |[x, y]: [f64; 2]| r.center() + vec2(x as f32 - l * 0.5, h * 0.5 - y as f32) * mass;
+    let p = ui.painter_at(r);
+    let [a, b, c, d] = bild.kasten(w.pfeiler.as_ref());
+    let boxx = Rect::from_two_pos(ort([a, c]), ort([b, d]));
+    let farbe_lokal = if bild.flaeche([a, b, c, d]).is_ok() {
+        akzent
+    } else {
+        ui.visuals().warn_fg_color
+    };
+    p.rect_filled(boxx, 0., farbe_lokal.gamma_multiply(0.2));
+    p.rect_stroke(
+        boxx,
+        0.,
+        Stroke::new(1.5_f32, farbe_lokal),
+        StrokeKind::Inside,
+    );
+    for (i, k) in bild.rand.iter().enumerate() {
+        let pts = k.iter().copied().map(ort).collect();
+        p.add(Shape::closed_line(
+            pts,
+            Stroke::new(
+                1.5_f32,
+                if i == 0 {
+                    farbe
+                } else {
+                    ui.visuals().warn_fg_color
+                },
+            ),
+        ));
+    }
+    for z in [c, (c + d) / 2., d].into_iter().chain(
+        w.pfeiler
+            .iter()
+            .flat_map(|q| &q.zusatzhoehen_m)
+            .map(|z| z + c),
+    ) {
+        p.line_segment(
+            [ort([a, z]), ort([b, z])],
+            Stroke::new(1.5_f32, farbe_lokal),
+        );
+    }
+    ui.small(format!(
+        "Lokal ab {:.3?} m · horizontal entlang {:.3?} · Z nach oben · netto {:.3} m²",
+        bild.start, bild.x, bild.netto
+    ));
+    if let Some(q) = &mut w.pfeiler {
+        ui.horizontal_wrapped(|ui| {
+            for (j, t) in ["von x", "bis x", "Fuß z", "Kopf z"].iter().enumerate() {
+                zahl(ui, t, &mut q.bereich_m[j]);
+            }
+            ui.label("m");
+        });
+        text(
+            ui,
+            "Quelle für den Ausschnitt, Knicklänge und Anschluss an Sturz und Brüstung",
+            &mut q.beleg,
+        );
+        ui.small("Zusätzliche Schnitte in m über dem Pfeilerfuß. Beide Seiten der Schnitthöhe werden ausgewertet.");
+        let mut weg = None;
+        ui.horizontal_wrapped(|ui| {
+            for (i, z) in q.zusatzhoehen_m.iter_mut().enumerate() {
+                ui.push_id(i, |ui| {
+                    zahl(ui, "z", z);
+                    if ui
+                        .small_button("×")
+                        .on_hover_text("Schnitt entfernen")
+                        .clicked()
+                    {
+                        weg = Some(i);
+                    }
+                });
+            }
+            if q.zusatzhoehen_m.len() < 32 && ui.small_button("+ Schnitt").clicked() {
+                q.zusatzhoehen_m.push(0.);
+            }
+        });
+        if let Some(i) = weg {
+            q.zusatzhoehen_m.remove(i);
+        }
+    }
+    if vorher != w.pfeiler {
+        w.schnitte_ok = false;
+        w.stand.clear();
     }
 }

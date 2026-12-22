@@ -183,7 +183,7 @@ fn ueberdeckt(b: &Bereich, s: &System, id: &str, xyz: Punkt) -> R<bool> {
     Ok(id == b.id)
 }
 
-fn raeume(s: &System, v: &Schritt) -> R<System> {
+fn raeume(s: &System, v: &Schritt, nur_rand: bool) -> R<System> {
     let mut neu = s.clone();
     let vorgaben = s.schnitte.as_ref().ok_or("Kontrollräume fehlen.")?;
     for name in v.joints.rooms.keys() {
@@ -213,10 +213,14 @@ fn raeume(s: &System, v: &Schritt) -> R<System> {
             .iter_mut()
             .find(|b| b.id == *name && b.raumzugabe_m.is_some())
         {
+            if nur_rand && k.nur_rand_ab.is_none() && k.stufen < stufen {
+                k.nur_rand_ab = Some(k.stufen + 1);
+            }
             k.stufen = stufen;
         } else {
             let mut b = Bereich::fuer_raum(name, false);
             b.stufen = stufen;
+            b.nur_rand_ab = nur_rand.then_some(1);
             neu.verdichtung.push(b);
         }
     }
@@ -317,8 +321,9 @@ impl Auftrag {
     ) -> R<(System, Netz)> {
         abbrechen(stop)?;
         if self.anschlussraeume {
-            let neu = raeume(s, v)?;
-            if Raster::aus(&neu) != Raster::aus(s) {
+            let neu = raeume(s, v, false)?;
+            let voll = Raster::aus(&neu);
+            if voll != Raster::aus(s) {
                 match self.bauen(neu, p, vor, stop) {
                     Ok(w) => {
                         v.next = format!(
@@ -329,6 +334,20 @@ impl Auftrag {
                         return Ok(w);
                     }
                     Err(e) => v.marked.trials.push(e),
+                }
+                // Alle Fälle und Schnitte bleiben aktiv. Dieselben Ränder
+                // mit kürzeren Kanten prüfen, wenn die Volumenstufe zu groß ist.
+                abbrechen(stop)?;
+                let rand = raeume(s, v, true)?;
+                if Raster::aus(&rand) != voll {
+                    match self.bauen(rand, p, vor, stop) {
+                        Ok(w) => {
+                            v.next=format!("An den Schnittflächen aller {} Anschlussräume weiter unterteilen. Frühere Stufen samt Zugabe bleiben erhalten.",v.joints.rooms.len());
+                            v.marked.rooms = v.joints.rooms.keys().cloned().collect();
+                            return Ok(w);
+                        }
+                        Err(e) => v.marked.trials.push(format!("Schnittflächen · {e}")),
+                    }
                 }
             } else {
                 v.marked.trials.push(
@@ -358,6 +377,7 @@ impl Auftrag {
                             id: b.member.clone(),
                             kreis: Some(ort),
                             raumzugabe_m: None,
+                            nur_rand_ab: None,
                             stufen: b.level,
                             zusaetzlich: 0,
                         });

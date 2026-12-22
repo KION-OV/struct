@@ -84,6 +84,7 @@ fn fenster_vereinigen_und_loch_abziehen() {
 #[test]
 fn druck_und_momente_richtig_zuordnen() {
     let l = Last {
+        feld: None,
         fall: "U".into(),
         art: "ULS_STR".into(),
         element: 0,

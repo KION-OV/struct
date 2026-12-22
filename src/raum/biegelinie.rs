@@ -28,6 +28,7 @@ mod tests {
             m.frei.insert(0, [frei; 2]);
             let lauf = crate::fem::rechnen(&m, false).unwrap();
             let d = Daten {
+                gesamt: None,
                 formen: vec![],
                 stand: None,
                 system: &s,

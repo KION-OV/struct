@@ -192,6 +192,17 @@ fn stahl(d: f64) -> f64 {
     std::f64::consts::PI * d * d / 4.
 }
 impl Eingabe {
+    pub(crate) fn entwurfskopie(&self) -> Option<Self> {
+        if self.manuell {
+            return None;
+        }
+        let mut v = self.clone();
+        v.bestaetigt.clear();
+        v.werte.clear();
+        v.braced = false;
+        v.annahmen.clear();
+        Some(v)
+    }
     fn schluessel(&self, run: &str, id: &str) -> String {
         let mut v = self.clone();
         v.bestaetigt.clear();
@@ -1054,6 +1065,12 @@ pub struct Sicht {
     wechsel: korbwechsel::Dialog,
 }
 impl Sicht {
+    pub(crate) fn waehlen(&mut self, id: &str) {
+        if self.auswahl != id {
+            *self = Default::default();
+            self.auswahl = id.into();
+        }
+    }
     pub fn zeigen(
         &mut self,
         ui: &mut Ui,

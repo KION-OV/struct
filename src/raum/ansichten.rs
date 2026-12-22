@@ -360,8 +360,8 @@ impl Ansicht {
                 .map(Some)
                 .ok_or_else(|| "Lastfall fehlt.".into());
         }
-        if let Some((_, bezug, _)) = &self.fach {
-            if &fachwerte::eingaben(s) != bezug {
+        if let Some((fach, bezug, _)) = &self.fach {
+            if &fachwerte::kartenschluessel(s, *fach) != bezug {
                 return Err("Facheingaben geändert. Prüfkarte erneut abrufen.".into());
             }
         }
@@ -765,6 +765,7 @@ mod tests {
         k.schnitt = Some((1, 1.3, true));
         k.sicht.box3d = Some([[-1.; 3], [3.; 3]]);
         let d = Daten {
+            gesamt: None,
             stand: Some(&s),
             p: &p,
             system: &s.system,
@@ -785,6 +786,7 @@ mod tests {
         std::fs::remove_file(f).unwrap();
         assert_eq!(neu, s);
         let d = Daten {
+            gesamt: None,
             stand: Some(&neu),
             p: &p,
             system: &neu.system,

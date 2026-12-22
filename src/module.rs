@@ -115,6 +115,17 @@ fn fachstand(s: &Stand, b: bewehrung::Bereich) -> String {
     // lassen. Entsprechend der gelieferten Fachwerte separat verfolgen.
     let x = match b {
         Traeger => hash(&s.betontraeger),
+        Flaechen
+            if s.mauerwerk.is_some() || s.holztafel.is_some() || s.brettsperrholz.is_some() =>
+        {
+            hash(&(
+                &s.betonwand,
+                &s.gebaeude,
+                &s.mauerwerk,
+                &s.holztafel,
+                &s.brettsperrholz,
+            ))
+        }
         Flaechen => hash(&(&s.betonwand, &s.gebaeude)),
         Stuetzen => hash(&s.stuetzen),
         Fundamente => hash(&(&s.gruendung, &s.baugrund)),

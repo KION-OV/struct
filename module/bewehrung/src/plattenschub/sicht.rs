@@ -135,8 +135,12 @@ fn kombi(t: &Zeile) -> String {
     )
 }
 fn titel(t: &Zeile) -> String {
+    let ort = t
+        .baryzentrisch
+        .map(|[a, b, c]| format!(" · N = {a:.4} / {b:.4} / {c:.4}"))
+        .unwrap_or_default();
     format!(
-        "E{} · {} · Qx/Qy {:.2}/{:.2} kN/m · {}",
+        "E{} · {}{ort} · Qx/Qy {:.2}/{:.2} kN/m · {}",
         t.element,
         t.fall,
         t.werte[6],

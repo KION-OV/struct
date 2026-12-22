@@ -81,6 +81,9 @@ pub struct Platz {
     bauwerk: crate::bauwerkslauf::Sicht,
     bebenziel: Option<(String, usize, crate::raum::Modus)>,
     feldsicht: crate::bauwerkslauf::bemessung::Sicht,
+    sohlen: crate::sohllinie::Sicht,
+    pruefplan: crate::nachweisplan::Sicht,
+    pruefvorschlag: crate::nachweisplan::Vorgaben,
     vorlauf: crate::bauwerkslauf::Vorlauf,
     gebaeude: crate::gebaeude::Sicht,
     stuetzen: crate::druckglied::Sicht,
@@ -124,6 +127,7 @@ pub struct Platz {
     fertig: Option<(String, Ergebnis)>,
     vorschlag: Option<(String, System)>,
     feldvorschlag: Vec<crate::bauwerkslauf::bemessung::Feld>,
+    sohlenvorschlag: Vec<crate::sohllinie::Linie>,
     ki: Option<(String, Receiver<R<crate::agent::Reaktion>>)>,
     fokus: bool,
     frage: String,
@@ -899,14 +903,13 @@ impl Platz {
         *self = neu;
     }
 
-    pub fn migration(
-        &mut self,
-        alt: &System,
-        p: &Plan,
-        s: System,
-        felder: &[crate::bauwerkslauf::bemessung::Feld],
-    ) {
-        self.feldvorschlag = crate::bauwerkslauf::bemessung::fortschreiben(felder);
+    pub fn migration(&mut self, alt: &System, p: &Plan, s: System, vorher: &Stand) {
+        self.feldvorschlag = crate::bauwerkslauf::bemessung::fortschreiben(&vorher.felder);
+        self.sohlenvorschlag = vorher.sohllinien.clone();
+        self.pruefvorschlag = crate::nachweisplan::vorrevision(&vorher.pruefplan);
+        for l in &mut self.sohlenvorschlag {
+            l.neu_bewerten();
+        }
         self.vorschlag = Some((alt.stand(p), s));
         self.meldung =
             "Neue Revision · Fortschreibung von Lasten, Lagern und Zuordnungen im Agentendialog prüfen."
@@ -1194,6 +1197,7 @@ impl Platz {
                 .map(|(_, m)| m.as_ref())
         });
         let d = crate::raum::Daten {
+            gesamt: komplett,
             formen: vec![],
             stand: Some(s),
             system: &s.system,
@@ -1284,6 +1288,7 @@ impl Platz {
             raum.erdbebenfall(i, modus);
         }
         let daten = crate::raum::Daten {
+            gesamt: last,
             formen,
             stand: (!vorschau).then_some(stand),
             system: s,
@@ -1316,6 +1321,54 @@ impl Platz {
                 _ => {}
             }
         }
+    }
+    pub(super) fn nachweisziel(
+        &mut self,
+        n: usize,
+        i: Option<usize>,
+        stand: &Stand,
+        wahl: Option<&str>,
+    ) {
+        let id = wahl.unwrap_or_default();
+        let i = i.or_else(|| match n {
+            19 => stand
+                .betonwand
+                .as_ref()?
+                .waende
+                .iter()
+                .position(|w| w.id == id),
+            13 => stand
+                .mauerwerk
+                .as_ref()?
+                .waende
+                .iter()
+                .position(|w| w.objekt == id),
+            33 => stand.betontraeger.as_ref()?.ids().position(|k| k == id),
+            40 => stand.sohllinien.iter().position(|l| l.id() == id),
+            _ => None,
+        });
+        match n {
+            5 => self.stuetzen.waehlen(id),
+            6 => self.stahlbau.waehlen(id),
+            7 => self.holzbau.waehlen(id),
+            13 => {
+                if let Some(i) = i {
+                    self.mauerwerk.abschnitt(i);
+                }
+            }
+            40 => {
+                if let Some(i) = i {
+                    self.sohlen.waehlen(i);
+                }
+            }
+            9 | 11 | 16 | 20 | 24 | 26 | 28 => {
+                if let Some(i) = i {
+                    self.anschlussziel(n, i, stand, wahl);
+                }
+            }
+            _ => {}
+        }
+        self.fachziel(n, i);
     }
     pub fn anschlussziel(&mut self, id: usize, i: usize, s: &Stand, wahl: Option<&str>) {
         match id {
@@ -1356,6 +1409,8 @@ impl Platz {
         self.meldung.clear();
         self.vorschlag = None;
         self.feldvorschlag.clear();
+        self.sohlenvorschlag.clear();
+        self.pruefvorschlag.clear();
     }
     pub fn status(&self) -> &'static str {
         if self.ki.is_some() {
@@ -1442,6 +1497,8 @@ impl Platz {
         if self.vorschlag.as_ref().is_some_and(|(k, _)| *k != key) {
             self.vorschlag = None;
             self.feldvorschlag.clear();
+            self.sohlenvorschlag.clear();
+            self.pruefvorschlag.clear();
         }
         if let Some(id) = wahl {
             ui.label(txt(format!("Auswahl · {id}")));
@@ -1644,6 +1701,12 @@ Netzprüfung · {hinweis}"
             ui.label(format!("{} Lager · {}", s.lager.len(), s.annahmen));
             ui.collapsing("Lasten prüfen", |ui| lasten(ui, s, p));
             ui.collapsing("Lager prüfen", |ui| lager(ui, s));
+            if !self.sohlenvorschlag.is_empty() {
+                ui.label(format!("{} Setzungslinien der Vorrevision als Eingabe beibehalten. Lage, Bettung und Projektbelege erneut prüfen.",self.sohlenvorschlag.len()));
+            }
+            if !self.pruefvorschlag.is_empty() {
+                ui.label(format!("{} Nachweisaufgaben als unbestätigten Arbeitsstand übernehmen. Materialeingaben und Bauteilbezug für die neue Revision prüfen.",self.pruefvorschlag.len()));
+            }
             if !self.feldvorschlag.is_empty() {
                 ui.label(format!("{} Feldprüfungen der Vorrevision als unbestätigte Eingaben beibehalten. Lage, Werkstoff und Grenzwerte erneut prüfen.",self.feldvorschlag.len()));
             }
@@ -1655,6 +1718,10 @@ Netzprüfung · {hinweis}"
                         }
                         stand.system = s.clone();
                         stand.felder.append(&mut self.feldvorschlag);
+                        stand.sohllinien.append(&mut self.sohlenvorschlag);
+                        for (id, q) in std::mem::take(&mut self.pruefvorschlag) {
+                            stand.pruefplan.entry(id).or_insert(q);
+                        }
                         stand.vorschlag=Some("Systemvorschlag im lokalen Entwurf übernommen. Annahmen vor der Rechnung prüfen.".into());
                         fertig = true;
                     }
@@ -1671,6 +1738,8 @@ Netzprüfung · {hinweis}"
         if fertig {
             self.vorschlag = None;
             self.feldvorschlag.clear();
+            self.sohlenvorschlag.clear();
+            self.pruefvorschlag.clear();
         }
         stand.gespraech = mit_dialog.then(|| self.verlauf.clone());
         if !self.meldung.is_empty() {
@@ -1678,6 +1747,36 @@ Netzprüfung · {hinweis}"
         }
     }
     pub fn zeigen(&mut self, ui: &mut Ui, p: &Plan, stand: &mut Stand, wahl: &mut Option<String>) {
+        if self.seite == 39 {
+            let key = stand.system.stand(p);
+            let e = self
+                .fertig
+                .as_ref()
+                .filter(|(k, _)| *k == key && stand.system.bestaetigt == key)
+                .map(|(_, e)| e);
+            let alt = crate::system::hash(&stand.pruefplan);
+            let vorher = crate::raum::fachwerte::eingaben(stand);
+            if let Some(z) = self.pruefplan.zeigen(ui, p, stand, wahl, &key, e) {
+                match z {
+                    crate::nachweisplan::Ziel::Ort(z) => {
+                        self.seite = 4;
+                        self.fall = z.wert.ort.fall;
+                        *wahl = Some(z.wert.ort.bauteil.clone());
+                        self.bauwerk.sprung = Some(z);
+                    }
+                    crate::nachweisplan::Ziel::Fach(n, i) => {
+                        self.nachweisziel(n, i, stand, wahl.as_deref());
+                    }
+                }
+                ui.ctx().request_repaint();
+            }
+            if alt != crate::system::hash(&stand.pruefplan)
+                || vorher != crate::raum::fachwerte::eingaben(stand)
+            {
+                self.geprueft = false;
+            }
+            return;
+        }
         let bereiche = crate::nachweise::liste(stand);
         let kalt_konflikt = kaltprofil_konflikt(stand);
         let s = &mut stand.system;
@@ -2139,6 +2238,10 @@ Netzprüfung · {hinweis}"
                 }
             }
         }
+        if self.seite == 39 {
+            ui.ctx().request_repaint();
+            return;
+        }
         if bereiche.iter().any(|f| f.id == self.seite) {
             let fem = self
                 .fertig
@@ -2159,6 +2262,7 @@ Netzprüfung · {hinweis}"
                             &stand.stahlermuedung,
                             &stand.brettsperrholz,
                             &stand.felder,
+                            &stand.sohllinien,
                         ),
                         (
                             &stand.stuetzen,
@@ -2224,6 +2328,17 @@ Netzprüfung · {hinweis}"
                 crate::bauwerkslauf::bemessung::hinweis(ui, e, wahl.as_deref());
             }
             match self.seite {
+                40 => {
+                    if let Some((i, modus)) =
+                        self.sohlen
+                            .zeigen(ui, s, &mut stand.sohllinien, wahl, &key, gerechnet)
+                    {
+                        self.seite = 4;
+                        self.fall = i;
+                        self.bebenziel = Some((key.clone(), i, modus));
+                        ui.ctx().request_repaint();
+                    }
+                }
                 38 => {
                     if let Some(ziel) =
                         self.feldsicht
@@ -2974,7 +3089,7 @@ pub(crate) fn materialpruefung(stand: &Stand) -> R<()> {
     Ok(())
 }
 fn bericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool) -> R<Value> {
-    let mut daten = fachbericht(stand, p, e, geprueft, false)?;
+    let mut daten = fachbericht(stand, p, e, geprueft, Auszug::Bericht)?;
     crate::module::bericht(stand, p, &mut daten);
     Ok(daten)
 }
@@ -2984,6 +3099,17 @@ impl Platz {
         k == stand.system.bestaetigt && self.fertig.as_ref().is_some_and(|(key, _)| key == &k)
     }
     pub(crate) fn fachlauf(&self, stand: &Stand, p: &Plan) -> R<(String, Vec<u8>)> {
+        self.details(stand, p, Auszug::Detail)
+    }
+    pub(crate) fn schalenlauf(
+        &self,
+        stand: &Stand,
+        p: &Plan,
+        id: Option<&str>,
+    ) -> R<(String, Vec<u8>)> {
+        self.details(stand, p, Auszug::Flaechen(id))
+    }
+    fn details(&self, stand: &Stand, p: &Plan, ziel: Auszug<'_>) -> R<(String, Vec<u8>)> {
         p.aktuell()?;
         if !self.aktueller_lauf(stand, p) || self.lauf.is_some() {
             return Err("Für diesen Stand fehlt eine abgeschlossene Gesamtberechnung. Modell bestätigen und unter FEM berechnen.".into());
@@ -2992,7 +3118,7 @@ impl Platz {
             .fertig
             .as_ref()
             .ok_or("Bitte zunächst die FEM berechnen.")?;
-        let daten = fachbericht(stand, p, e, self.geprueft, true)?;
+        let daten = fachbericht(stand, p, e, self.geprueft, ziel)?;
         let modell = daten
             .pointer("/sourceModel/modelId")
             .and_then(Value::as_str)
@@ -3001,13 +3127,27 @@ impl Platz {
         let bytes = serde_json::to_vec(&daten).map_err(|e| e.to_string())?;
         if bytes.len() > 128 * 1024 * 1024 {
             return Err(
-                "Die Auswertung überschreitet 128 MiB. Auflösung der Stationen prüfen.".into(),
+                "Der Fachauszug überschreitet 128 MiB. Nur eine Fläche wählen oder den Abschnitt im Detailnachweis eingrenzen.".into(),
             );
         }
         Ok((modell, bytes))
     }
 }
-fn fachbericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool, intern: bool) -> R<Value> {
+#[derive(Clone, Copy)]
+enum Auszug<'a> {
+    Bericht,
+    Detail,
+    Flaechen(Option<&'a str>),
+}
+fn fachbericht(
+    stand: &Stand,
+    p: &Plan,
+    e: &Ergebnis,
+    geprueft: bool,
+    ziel: Auszug<'_>,
+) -> R<Value> {
+    let intern = !matches!(ziel, Auszug::Bericht);
+    let nur_schale = matches!(ziel, Auszug::Flaechen(_));
     materialpruefung(stand)?;
     let alu = aluminium_ids(stand.aluminium.as_ref());
     let s = &stand.system;
@@ -3088,7 +3228,7 @@ fn fachbericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool, intern: bo
     }).collect();
     let mut members = vec![];
     let mut anzahl = 0;
-    for t in &s.teile {
+    for t in s.teile.iter().filter(|_| !nur_schale) {
         let Some(bars) = referenzen.get(&t.id) else {
             continue;
         };
@@ -3127,18 +3267,39 @@ fn fachbericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool, intern: bo
         }
         members.push(member);
     }
-    let globalwerte: Vec<_> =
-        e.l.faelle
-            .iter()
-            .map(|f| {
-                e.m.schalen
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (_, _, id))| e.m.basis(i, id).map(|&basis| global(basis, f.mitte[i])))
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-    let mut data = json!({"analysis":if s.iteration.is_some(){"incremental"}else{"linear"},"storeys":p.geschosse,"rigidLinks":e.m.arme,"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"triangleResultantsXYZ":globalwerte,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"results":e.l.faelle,"units":{"u":"mm","drehung":"rad","armkraefte":"arm on node XYZ [kN, kN, kN, kNm, kNm, kNm]","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}});
+    let auswahl = crate::schalenexport::Auswahl::neu(
+        s,
+        &e.m,
+        match ziel {
+            Auszug::Flaechen(x) => x,
+            _ => None,
+        },
+        nur_schale,
+    )?;
+    let mut data = json!({"analysis":if s.iteration.is_some(){"incremental"}else{"linear"},"storeys":p.geschosse,"rigidLinks":e.m.arme,"objectResults":objektwerte,"elementReleases":e.m.frei,"segmentAxesXYZ":e.m.segmentbasis,"surfaceAxesXYZ":e.m.rahmen,"memberResults":members,"reviewed":geprueft,"fixtureOnly":false,"designApproved":false,"release":null,"source":p.bezug,"system":s,"run":s.stand(p),"pointsM":e.m.punkte,"bars":e.m.staebe,"faces":e.m.schalen,"supportNodes":e.m.lager,"cases":e.m.faelle,"equations":e.l.anzahl,"units":{"u":"mm","drehung":"rad","armkraefte":"arm on node XYZ [kN, kN, kN, kNm, kNm, kNm]","forces":"kN","moments":"kNm","axes":"XYZ","endForces":"A/B local N Vy Vz Mt My Mz","mitte":"Nx Ny Nxy [kN/m] Mx My Mxy [kNm/m] Qx Qy [kN/m]"}});
+
+    data["results"]=match ziel{
+        Auszug::Bericht=>{
+            let globalwerte: Vec<_> =e.l.faelle.iter().map(|f|
+                e.m.schalen.iter().enumerate().map(|(i,(_,_,id))|
+                    e.m.basis(i,id).map(|&basis|global(basis,f.mitte[i]))).collect::<Vec<_>>()).collect();
+            data["triangleResultantsXYZ"]=json!(globalwerte);
+            json!(&e.l.faelle)
+        }
+        Auszug::Detail=>Value::Array(e.l.faelle.iter().map(|f|json!({
+            "last":f.last,"reaktion":f.reaktion,"lager":f.lager,"fehler":f.fehler,
+            "enden":f.enden,"my":f.my,"schritte":f.schritte,"zusatzmoment":f.zusatzmoment,
+            "armkraefte":f.armkraefte
+        })).collect()),
+        Auszug::Flaechen(_)=>Value::Array(e.l.faelle.iter().map(|f|auswahl.ergebnis(f)).collect::<R<_>>()?),
+    };
+    if intern {
+        data["internalProjection"] = json!(if nur_schale {
+            "surface"
+        } else {
+            "member-and-support"
+        });
+    }
     // Lokale, reproduzierbare Rechenproben haben einen eigenen Namensraum.
     // Auch beim erneuten Öffnen ohne EN-1990-Lauf bleiben sie Testdaten.
     if p.lokal() && p.bezug.projekt_id.starts_with("struct-local-probe-") {
@@ -3148,31 +3309,35 @@ fn fachbericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool, intern: bo
         data["fixtureOnly"] = json!(true);
         data["referenceOnly"] = json!(true);
     }
-    data["loadManager"] = crate::lastmanager::bericht(s, p, &e.m, &e.l)?;
-    data["loadManager"]["verification"] = json!(&e.eingang);
-    if let Some(b) = &s.wetter {
-        data["weatherActions"] = b.bericht(s, p, &e.m)?;
-    }
-    if let Some(b) = &e.beben {
-        data["seismicLateral"] = json!(b);
-    }
-    data["buildingResponse"] = json!(crate::bauwerkslauf::auswerten(s, &e.m, &e.l, None)?);
-    data["buildingResponse"]["run"] = json!(s.stand(p));
-    data["memberEnvelopes"] = json!(&e.teile);
-    data["responseChecks"] = crate::bauwerkslauf::bemessung::ausgabe(&stand.felder, s, &run, e);
-    data["meshQuality"] = json!(crate::netzpruefung::Studie::neu(s, p, &e.m, &e.l));
-    if s.schnitte.is_some() || !s.auflagerflaechen.is_empty() || e.schnitte.shear_recovery.is_some()
-    {
-        data["sectionBalance"] = json!(&e.schnitte);
-    }
-    data["loadPaths"] = json!(&e.wege);
-    if let Some(v) = &e.eigentest {
-        data["modalComparison"] = v.clone();
-    }
-    let bindung = crate::referenz::Bindung::neu(s, p, a, &run)?;
-    data["referenceComparison"] = crate::referenz::bericht(&stand.referenzen, &bindung, s, e)?;
-    if let Some(b) = &stand.gebaeude {
-        data["structureDerivation"] = b.bericht(s, p);
+    if !intern {
+        data["loadManager"] = crate::lastmanager::bericht(s, p, &e.m, &e.l)?;
+        data["loadManager"]["verification"] = json!(&e.eingang);
+        if let Some(b) = &s.wetter {
+            data["weatherActions"] = b.bericht(s, p, &e.m)?;
+        }
+        if let Some(b) = &e.beben {
+            data["seismicLateral"] = json!(b);
+        }
+        data["buildingResponse"] = json!(crate::bauwerkslauf::auswerten(s, &e.m, &e.l, None)?);
+        data["buildingResponse"]["run"] = json!(s.stand(p));
+        data["memberEnvelopes"] = json!(&e.teile);
+        data["responseChecks"] = crate::bauwerkslauf::bemessung::ausgabe(&stand.felder, s, &run, e);
+        data["meshQuality"] = json!(crate::netzpruefung::Studie::neu(s, p, &e.m, &e.l));
+        if s.schnitte.is_some()
+            || !s.auflagerflaechen.is_empty()
+            || e.schnitte.shear_recovery.is_some()
+        {
+            data["sectionBalance"] = json!(&e.schnitte);
+        }
+        data["loadPaths"] = json!(&e.wege);
+        if let Some(v) = &e.eigentest {
+            data["modalComparison"] = v.clone();
+        }
+        let bindung = crate::referenz::Bindung::neu(s, p, a, &run)?;
+        data["referenceComparison"] = crate::referenz::bericht(&stand.referenzen, &bindung, s, e)?;
+        if let Some(b) = &stand.gebaeude {
+            data["structureDerivation"] = b.bericht(s, p);
+        }
     }
     if s.kontrollnetz.is_some() != e.vergleich.is_some() {
         return Err("Beauftragter Netzvergleich fehlt oder ist veraltet.".into());
@@ -3181,11 +3346,12 @@ fn fachbericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool, intern: bo
         if s.netzfolge.is_some() != v.adaptive.is_some() {
             return Err("Beauftragte automatische Netzfolge fehlt oder ist veraltet.".into());
         }
-        let v = json!(v);
-        if v["run"] != data["run"] {
+        if v.run != run {
             return Err("Netzvergleich gehört zu einem anderen Gebäudelauf.".into());
         }
-        data["meshStudy"] = v;
+        if !intern {
+            data["meshStudy"] = json!(v);
+        }
     }
     if !s.linienlager.is_empty() {
         data["lineSupports"] = crate::linienlager::ausgabe(s, &e.m, &e.l, &run)?;
@@ -3204,105 +3370,120 @@ fn fachbericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool, intern: bo
             .collect::<std::collections::BTreeMap<_, _>>());
         data["designScope"]=json!("Einwirkungskombinationen. Geltung, Lastansätze, Widerstände, Stabilität und Gebrauchstauglichkeit gesondert prüfen.");
     }
-    if s.lasten.iter().any(|l| l.modell.is_some()) {
-        data["loadDerivations"] = crate::lastmodelle::bericht(s, p)?;
-    }
-    // EC4 bemisst Bau- und Endzustand getrennt. Nur auf ausdrückliche Eingabe
-    // auch den nackten Stahlträger unter der vollen Endlast nach EC3 prüfen.
-    let separat = alu
-        .union(&verbund_ids(stand.verbund.as_ref()))
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
-    if !stahlbau.is_empty()
-        || s.teile.iter().any(|t| {
-            t.stahlprofil.is_some()
-                && t.rolle == Rolle::Tragend
-                && !t.flaeche
-                && !separat.contains(t.id.as_str())
-        })
-    {
-        data["steelDesign"] = crate::stahlbau::fuer_stahl(stahlbau, s, &run, &e.m, &e.l, &separat);
-    }
-    if !holzbau.is_empty() {
-        data["timberDesign"] = crate::holzbau::ausgabe(holzbau, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &stand.erdbeben {
-        data["seismicDesign"] = if v.erforderlich == Some(true) && v.vertikal == Some(true) {
-            if let Some(r) = &stand.bebenraum {
-                crate::bebenraum::ausgabe(r, s, &run, &e.m, &e.l, Some(v))
-            } else {
-                json!({"schema":"kionov.ec8-spatial/1","block":"Vertikalanteil erforderlich. Raumansatz in der Erdbebenbemessung ergänzen.","run":run,"basis":v,"designApproved":false})
-            }
-        } else {
-            crate::erdbeben::ausgabe(v, s, &run, &e.m, &e.l)
-        };
-    }
-    if let Some(v) = &stand.knicklast {
-        data["elasticBuckling"] = crate::knicklast::ausgabe(v, s, &run, &e.m, &e.l);
-    }
-    if stand.kaltprofil.is_some() || s.teile.iter().any(|t| t.kaltprofil.is_some()) {
-        let leer = crate::kaltprofil::Eingabe::default();
-        data["coldFormedSteelDesign"] = crate::kaltprofil::ausgabe(
-            stand.kaltprofil.as_ref().unwrap_or(&leer),
-            s,
-            &run,
-            &e.m,
-            &e.l,
-        );
-    }
-    if let Some(v) = &stand.betontraeger {
-        data["concreteBeamDesign"] = crate::betontraeger::ausgabe(v, s, &run, &e.m, &e.l);
-    }
     if let Some(v) = &stand.betonwand {
-        data["concreteWallDesign"] = crate::betonwand::ausgabe(v, s, &run, &e.m, &e.l);
+        if nur_schale {
+            let mut teil = v.clone();
+            teil.waende.retain(|w| auswahl.ids.contains(&w.id));
+            if !teil.waende.is_empty() {
+                data["concreteWallDesign"] = crate::betonwand::ausgabe(&teil, s, &run, &e.m, &e.l);
+            }
+        } else if !intern {
+            data["concreteWallDesign"] = crate::betonwand::ausgabe(v, s, &run, &e.m, &e.l);
+        }
     }
-    if let Some(v) = &stand.stabwerk {
-        data["strutTieDesign"] = crate::stabwerk::ausgabe(v, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &stand.vorspannung {
-        data["prestressDesign"] = crate::vorspannung::ausgabe(v, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &stand.stuetzenfuss {
-        data["steelColumnBases"] = crate::stuetzenfuss::ausgabe(v, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &stand.blech {
-        data["plateGirderDesign"] = crate::blech::ausgabe(v, stahlbau, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &stand.holzdetails {
-        data["timberDetails"] = crate::holzdetails::ausgabe(v, holzbau, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &stand.holzdecke {
-        data["timberFloorDesign"] = crate::holzdecke::ausgabe(v, holzbau, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &stand.holztafel {
-        data["timberWallDesign"] = crate::holztafel::ausgabe(v, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &s.stuetzwand {
-        data["retainingWallDesign"] = crate::stuetzwand::ausgabe(v, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &stand.pfahlgruppe {
-        data["pileFoundationDesign"] = crate::pfahlgruppe::ausgabe(v, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &stand.stahlermuedung {
-        data["steelFatigueDesign"] = crate::stahlermuedung::ausgabe(v, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &stand.brettsperrholz {
-        data["timberCltDesign"] = crate::brettsperrholz::ausgabe(v, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &stand.gruendung {
-        data["foundationDesign"] = crate::gruendung::ausgabe(v, s, &run, &e.m, &e.l);
-    }
-    if s.teile.iter().any(|t| t.bettung.is_some()) {
-        data["plateBedding"] = crate::bettung::ausgabe(s, &e.m, &e.l, &run)?;
-    }
-    if let Some(v) = &stand.baugrund {
-        data["groundDesign"] =
-            crate::baugrund::ausgabe(v, s, &run, &e.m, &e.l, stand.gruendung.as_ref());
-    }
-    if !stuetzen.is_empty() {
-        data["columnDesign"] = crate::druckglied::ausgabe(stuetzen, s, &run, &e.m, &e.l);
-        crate::planpunkt::ergaenzen(&mut data["columnDesign"], p, &s.teile, &run)?;
-        crate::druckglied::rueckgabe(&mut data["columnDesign"], &stand.ruecklaeufe);
+    if !nur_schale {
+        if s.lasten.iter().any(|l| l.modell.is_some()) {
+            data["loadDerivations"] = crate::lastmodelle::bericht(s, p)?;
+        }
+        // EC4 bemisst Bau- und Endzustand getrennt. Nur auf ausdrückliche Eingabe
+        // auch den nackten Stahlträger unter der vollen Endlast nach EC3 prüfen.
+        let separat = alu
+            .union(&verbund_ids(stand.verbund.as_ref()))
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>();
+        if !stahlbau.is_empty()
+            || s.teile.iter().any(|t| {
+                t.stahlprofil.is_some()
+                    && t.rolle == Rolle::Tragend
+                    && !t.flaeche
+                    && !separat.contains(t.id.as_str())
+            })
+        {
+            data["steelDesign"] =
+                crate::stahlbau::fuer_stahl(stahlbau, s, &run, &e.m, &e.l, &separat);
+        }
+        if !holzbau.is_empty() {
+            data["timberDesign"] = crate::holzbau::ausgabe(holzbau, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.erdbeben {
+            data["seismicDesign"] = if v.erforderlich == Some(true) && v.vertikal == Some(true) {
+                if let Some(r) = &stand.bebenraum {
+                    crate::bebenraum::ausgabe(r, s, &run, &e.m, &e.l, Some(v))
+                } else {
+                    json!({"schema":"kionov.ec8-spatial/1","block":"Vertikalanteil erforderlich. Raumansatz in der Erdbebenbemessung ergänzen.","run":run,"basis":v,"designApproved":false})
+                }
+            } else {
+                crate::erdbeben::ausgabe(v, s, &run, &e.m, &e.l)
+            };
+        }
+        if let Some(v) = &stand.knicklast {
+            data["elasticBuckling"] = crate::knicklast::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if stand.kaltprofil.is_some() || s.teile.iter().any(|t| t.kaltprofil.is_some()) {
+            let leer = crate::kaltprofil::Eingabe::default();
+            data["coldFormedSteelDesign"] = crate::kaltprofil::ausgabe(
+                stand.kaltprofil.as_ref().unwrap_or(&leer),
+                s,
+                &run,
+                &e.m,
+                &e.l,
+            );
+        }
+        if let Some(v) = &stand.betontraeger {
+            data["concreteBeamDesign"] = crate::betontraeger::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.stabwerk {
+            data["strutTieDesign"] = crate::stabwerk::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.vorspannung {
+            data["prestressDesign"] = crate::vorspannung::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.stuetzenfuss {
+            data["steelColumnBases"] = crate::stuetzenfuss::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.blech {
+            data["plateGirderDesign"] = crate::blech::ausgabe(v, stahlbau, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.holzdetails {
+            data["timberDetails"] = crate::holzdetails::ausgabe(v, holzbau, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.holzdecke {
+            data["timberFloorDesign"] = crate::holzdecke::ausgabe(v, holzbau, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.holztafel {
+            data["timberWallDesign"] = crate::holztafel::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &s.stuetzwand {
+            data["retainingWallDesign"] = crate::stuetzwand::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.pfahlgruppe {
+            data["pileFoundationDesign"] = crate::pfahlgruppe::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.stahlermuedung {
+            data["steelFatigueDesign"] = crate::stahlermuedung::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.brettsperrholz {
+            data["timberCltDesign"] = crate::brettsperrholz::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.gruendung {
+            data["foundationDesign"] = crate::gruendung::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if s.teile.iter().any(|t| t.bettung.is_some()) {
+            data["plateBedding"] = crate::bettung::ausgabe(s, &e.m, &e.l, &run)?;
+        }
+        if !intern && !stand.sohllinien.is_empty() {
+            data["plateSettlement"] =
+                crate::sohllinie::bericht(&stand.sohllinien, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.baugrund {
+            data["groundDesign"] =
+                crate::baugrund::ausgabe(v, s, &run, &e.m, &e.l, stand.gruendung.as_ref());
+        }
+        if !stuetzen.is_empty() {
+            data["columnDesign"] = crate::druckglied::ausgabe(stuetzen, s, &run, &e.m, &e.l);
+            crate::planpunkt::ergaenzen(&mut data["columnDesign"], p, &s.teile, &run)?;
+            crate::druckglied::rueckgabe(&mut data["columnDesign"], &stand.ruecklaeufe);
+        }
     }
     if stand.gruendung.is_some()
         || !stuetzen.is_empty()
@@ -3353,34 +3534,72 @@ fn fachbericht(stand: &Stand, p: &Plan, e: &Ergebnis, geprueft: bool, intern: bo
             }
         }
     }
-    if let Some(v) = &stand.mauerwerk {
-        data["masonryDesign"] = crate::mauerwerk::ausgabe(v, s, &run, &e.m, &e.l);
+    if !intern {
+        if let Some(v) = &stand.mauerwerk {
+            data["masonryDesign"] = crate::mauerwerk::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.aluminium {
+            data["aluminiumDesign"] = crate::aluminium::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if !stand.stahlanschluss.is_empty() {
+            data["steelConnections"] =
+                crate::stahlanschluss::ausgabe(&stand.stahlanschluss, s, &run, &e.m, &e.l);
+        }
+        if !stand.holzbrand.is_empty() {
+            data["timberFireDesign"] =
+                crate::holzbrand::ausgabe(&stand.holzbrand, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.verbund {
+            data["compositeDesign"] = crate::verbund::ausgabe(v, s, &run, &e.m, &e.l);
+        }
+        if !stand.stahlbrand.is_empty() {
+            data["steelFireDesign"] =
+                crate::stahlbrand::fuer_stahl(&stand.stahlbrand, s, &run, &e.m, &e.l, &alu);
+        }
+        if !stand.holzanschluss.is_empty() {
+            data["timberConnections"] =
+                crate::holzanschluss::ausgabe(&stand.holzanschluss, s, &run, &e.m, &e.l);
+        }
+        if let Some(v) = &stand.betonbrand {
+            data["concreteFireDesign"] = crate::betonbrand::ausgabe(v, s, &run, &e.m, &e.l);
+        }
     }
-    if let Some(v) = &stand.aluminium {
-        data["aluminiumDesign"] = crate::aluminium::ausgabe(v, s, &run, &e.m, &e.l);
+    if !intern || nur_schale {
+        crate::schalenexport::schreiben(s, p, a, &e.m, &run, &mut data)?;
+        if nur_schale {
+            auswahl.begrenzen(&mut data)?;
+        }
+        if let Some(q) = data["surfaceMembers"]["members"].as_array_mut() {
+            let holz = stand
+                .holztafel
+                .iter()
+                .flat_map(|x| x.ids())
+                .chain(stand.brettsperrholz.iter().flat_map(|x| x.ids()))
+                .collect::<std::collections::BTreeSet<_>>();
+            let stein = stand
+                .mauerwerk
+                .iter()
+                .flat_map(|q| &q.waende)
+                .map(|w| w.objekt.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            for t in q {
+                let Some(id) = t["memberId"].as_str() else {
+                    continue;
+                };
+                if stein.contains(id) {
+                    t["materialSystem"] = json!("MASONRY");
+                } else if holz.contains(id) && t["materialSystem"].is_null() {
+                    t["materialSystem"] = json!("TIMBER");
+                }
+            }
+        }
     }
-    if !stand.stahlanschluss.is_empty() {
-        data["steelConnections"] =
-            crate::stahlanschluss::ausgabe(&stand.stahlanschluss, s, &run, &e.m, &e.l);
+    if !intern {
+        if let Some(v) = crate::nachweisplan::beleg(stand, p, &run) {
+            data["reinforcedSurfaceDesign"] = v;
+        }
+        data["materialSchedule"] = crate::nachweisplan::bericht(stand, &run, e, &data);
     }
-    if !stand.holzbrand.is_empty() {
-        data["timberFireDesign"] = crate::holzbrand::ausgabe(&stand.holzbrand, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &stand.verbund {
-        data["compositeDesign"] = crate::verbund::ausgabe(v, s, &run, &e.m, &e.l);
-    }
-    if !stand.stahlbrand.is_empty() {
-        data["steelFireDesign"] =
-            crate::stahlbrand::fuer_stahl(&stand.stahlbrand, s, &run, &e.m, &e.l, &alu);
-    }
-    if !stand.holzanschluss.is_empty() {
-        data["timberConnections"] =
-            crate::holzanschluss::ausgabe(&stand.holzanschluss, s, &run, &e.m, &e.l);
-    }
-    if let Some(v) = &stand.betonbrand {
-        data["concreteFireDesign"] = crate::betonbrand::ausgabe(v, s, &run, &e.m, &e.l);
-    }
-    crate::schalenexport::schreiben(s, p, a, &e.m, &run, &mut data)?;
     Ok(data)
 }
 fn export(p: &Plan, a: Option<&Value>, an_plan: bool, data: Value) -> R<Value> {
@@ -3410,7 +3629,7 @@ fn fall_index(m: &Netz, fall: Option<&str>) -> R<usize> {
         Ok(0)
     }
 }
-fn vollstaendig(p: &Plan, stand: &Stand) -> R<Ergebnis> {
+pub(crate) fn vollstaendig(p: &Plan, stand: &Stand) -> R<Ergebnis> {
     p.aktuell()?;
     let s = &stand.system;
     if p.bezug.beispiel || s.pruefer.trim().is_empty() || s.bestaetigt != s.stand(p) {

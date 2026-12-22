@@ -381,7 +381,7 @@ impl App {
         if let Some(s) = migration {
             self.rahmen.agent = true;
             self.platz
-                .migration(&neu.system, &self.plan, s, &self.stand.felder);
+                .migration(&neu.system, &self.plan, s, &self.stand);
         }
         self.stand = neu;
         self.gesichert = self.stand.clone();
@@ -1348,8 +1348,12 @@ impl App {
         if (34..=37).contains(&self.platz.seite()) {
             self.fachmodul(ui)
         } else {
+            let aus_plan = self.platz.seite() == 39;
             self.platz
                 .zeigen(ui, &self.plan, &mut self.stand, &mut self.wahl);
+            if aus_plan && self.platz.seite() == 34 {
+                self.module.flaechenziel();
+            }
         }
         let titel = match self.platz.seite() {
             34 => "Bewehrung",
@@ -1357,6 +1361,8 @@ impl App {
             36 => "Ausführung",
             37 => "Dokumentation",
             38 => "Feld- und Schnittprüfung",
+            39 => "Nachweisplan",
+            40 => "Setzungslinien",
             _ => "Fachmodell",
         };
         if self.stand != alt {
@@ -1819,6 +1825,10 @@ mod tests {
             (36, 1440., 900.),
             (37, 720., 620.),
             (38, 720., 620.),
+            (39, 1440., 900.),
+            (40, 1280., 720.),
+            (39, 720., 620.),
+            (40, 720., 620.),
         ] {
             app.fach_oeffnen(seite);
             assert!(test_frame(&c, &mut app, w, h, vec![]) > 10);

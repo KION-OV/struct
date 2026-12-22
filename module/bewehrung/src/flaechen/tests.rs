@@ -418,6 +418,7 @@ fn beispiel() -> Feld {
     };
     for (i, art) in FAMILIEN.iter().enumerate() {
         f.lasten.push(Last {
+            feld: None,
             fall: format!("K{i}"),
             art: art.to_string(),
             element: 0,

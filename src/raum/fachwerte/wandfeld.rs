@@ -1,5 +1,6 @@
-//! EC2-Wandabschnitt in genau einer Kombination. Die dargestellten Polygone
-//! sind dieselben Nettoanteile der Dreiecke wie in der Abschnittsrechnung.
+//! Wandabschnitt in genau einer Kombination. EC2 verwendet die Nettoanteile
+//! der Dreiecke, EC6 die tatsächlich geprüften Streifen und ihre beiden Ufer.
+mod pfeiler;
 use super::*;
 use crate::betonwand::netz::{clip, Geometrie};
 use ergebnis::Status;
@@ -16,6 +17,7 @@ struct Abschnitt {
     rand: Vec<Vec<Punkt>>,
     achsen: [Punkt; 3],
     felder: Vec<Feld>,
+    pfeiler: Option<pfeiler::Gebiet>,
     faelle: Vec<Lastfall>,
     spitze: usize,
 }
@@ -32,9 +34,11 @@ struct Lastfall {
     art: String,
     werte: Vec<Wert>,
     maximum: Option<f64>,
+    schnitte: Option<pfeiler::Streifen>,
 }
 struct Wert {
     eta: Option<f64>,
+    punkt: Option<Punkt>,
     status: Status,
     text: String,
     schnitt: [f64; 8],
@@ -82,6 +86,7 @@ impl Felder {
                 rand: g.ringe.iter().map(ring).collect(),
                 achsen: g.achsen,
                 felder: Vec::new(),
+                pfeiler: None,
                 faelle: Vec::new(),
                 spitze: 0,
             };
@@ -134,14 +139,23 @@ impl Felder {
                         .into(),
                     werte: Vec::new(),
                     maximum: None,
+                    schnitte: None,
                 };
                 for (f, r) in a.felder.iter().zip(rows) {
                     if r["element"] != f.index {
                         return Err("Schalenindex stimmt nicht mit dem Wandnetz überein.".into());
                     }
-                    let check = &r["check"];
+                    let lokal = r.get("fieldPeak").filter(|p| p["check"].is_object());
+                    let stelle = lokal.unwrap_or(r);
+                    let check = &stelle["check"];
+                    let punkt = lokal
+                        .map(|p| {
+                            serde_json::from_value::<Punkt>(p["xyzM"].clone())
+                                .map_err(|_| "Ort der Feldprüfung fehlt")
+                        })
+                        .transpose()?;
                     let eta = check["eta"].as_f64().filter(|v| v.is_finite() && *v >= 0.);
-                    let (status, text) = if !check["blocked"].is_null() {
+                    let (mut status, mut text) = if !check["blocked"].is_null() {
                         (Status::Gesperrt, grenze(&check["blocked"]))
                     } else if eta.is_some_and(|x| x > 1.) {
                         (Status::Grenze, grenze(&check["unresolved"]))
@@ -155,6 +169,22 @@ impl Felder {
                     } else {
                         (Status::Wert, String::new())
                     };
+                    if let Some(p) = punkt {
+                        text.push_str(&format!(
+                            "\nÖrtliche Prüfung XYZ {:.4?} m · {} Stellen im Zuschnitt",
+                            p, stelle["stations"]
+                        ));
+                    }
+                    if let Some(u) = r["fieldShear"]["eta"].as_f64() {
+                        text.push_str(&format!("\nGetrennte Schubobergrenze {u:.4}"));
+                    }
+                    if status == Status::Wert
+                        && (stelle["allSampleChecksAndShearBoundMet"] == false
+                            || v["fieldPeak"]["variableMoments"] == true)
+                    {
+                        status = Status::Offen;
+                        text.push_str("\nZwischenwerte und gesonderte Schubgrenze prüfen.");
+                    }
                     let eta = eta.filter(|_| status != Status::Gesperrt);
                     if let Some(q) = eta {
                         l.maximum = Some(l.maximum.map_or(q, |m| m.max(q)));
@@ -163,10 +193,11 @@ impl Felder {
                             a.spitze = a.faelle.len();
                         }
                     }
-                    let schnitt = serde_json::from_value(r["wall"].clone())
+                    let schnitt = serde_json::from_value(stelle["wall"].clone())
                         .map_err(|_| "Schalenschnitt unvollständig")?;
                     l.werte.push(Wert {
                         eta,
+                        punkt,
                         status,
                         text,
                         schnitt,
@@ -211,6 +242,12 @@ impl Felder {
     }
     pub fn hinweis(&self) -> Option<String> {
         let (a, l) = self.aktiv()?;
+        if let Some(q) = &l.schnitte {
+            return Some(format!(
+                "{} · {} · {} · {} · {}",
+                a.id, a.name, l.art, l.name, q.hinweis
+            ));
+        }
         Some(format!(
             "{} · {} · {} · {} · FE-Anteile · Randbereiche gesondert prüfen",
             a.id, a.name, l.art, l.name
@@ -221,7 +258,8 @@ impl Felder {
             return;
         }
         let mut neu = self.sprung.take();
-        ui.menu_button("Schalenwerte",|ui|{
+        let mw = self.liste.values().any(|a| a.pfeiler.is_some());
+        ui.menu_button(if mw{"Wandschnitte"}else{"Schalenwerte"},|ui|{
             ui.set_max_width(320.);
             ui.strong("Abschnitt im Wandnetz");
             if ui.selectable_label(self.wahl.is_none(),"Bauteilübersicht").clicked(){self.wahl=None;ui.close_menu();}
@@ -289,6 +327,10 @@ impl Felder {
                 z.linie(p, q, [137, 153, 172], basis, 1.3);
             }
         }
+        if let (Some(b), Some(q)) = (&a.pfeiler, &l.schnitte) {
+            self.streifen(z, a, l, b, q, achsen);
+            return true;
+        }
         let mut groesse = 0.;
         let mut mitte = None;
         for (f, w) in a.felder.iter().zip(&l.werte) {
@@ -297,6 +339,9 @@ impl Felder {
                 .map_or_else(|| w.status.text().into(), |x| format!("η {x:.4}"));
             let info=format!("{id} · {} · {} · {} · Schale {} · Anteil {:.1} %\n{betrag} · {} · {}\nNh / Nv / Nhv {:.4?} kN/m\nMh / Mv / Mhv {:.4?} kNm/m\nQh / Qv {:.4?} kN/m\n{}",a.name,l.name,l.art,f.index,100.*f.anteil,w.status.text(),f.randzone,&w.schnitt[0..3],&w.schnitt[3..6],&w.schnitt[6..8],w.text);
             let key = z.teil(id, info, None);
+            if let Some(p) = w.punkt.filter(|_| w.eta.is_some() && w.eta == l.maximum) {
+                z.marke(p, key, None, [255, 173, 39], "◎");
+            }
             let farbe = if w.status == Status::Wert {
                 mix(
                     [212, 235, 243],

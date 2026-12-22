@@ -1,0 +1,59 @@
+# Nachweisplan im Gebäude
+
+Der Plan verknüpft die Rechenergebnisse mit den Aufgaben an jedem tragenden Bauteil. Er enthält auch Teile ohne Facheingabe. Eine Farbe oder ein Quotient in der Übersicht erteilt keine Bemessungsfreigabe. Für die verwendbaren Verfahren gelten die Grenzen der jeweiligen [Fachbereiche](Module.md) und des [Gesamtmodells](Fachstand.md).
+
+## Vom Modell zum Rechenweg
+
+1. Im System alle tragenden Teile, ihre Anschlüsse, Geschosse und Lasten zuordnen. Quellen, Modellrevision und Land mit den benötigten Normausgaben prüfen. Die lokalen Vergleichsziele einschließlich der [Netzfolge](Netzfolge.md) für empfindliche Bereiche festlegen. Das Gebäude bestätigen und rechnen.
+2. **Nachweisplan** öffnen, in 3D ein Bauteil wählen und **Nachweisumfang anlegen**. Den Hauptnachweis und bei Bedarf weitere Prüfungen auswählen. Aufgabe, Beleg und Bearbeiter erfassen. Die verfügbaren Verfahren hängen von der Modellart ab. Die Prüfung der tatsächlichen Querschnitts- und Materialeignung erfolgt im jeweiligen Verfahren.
+3. Im Fachbereich die Daten eingeben und dessen Annahmen prüfen. Bei gleicher Geometrie, gleichem Querschnitt und gleichem Material können ausgewählte Eingaben für Stützen, Stahl- oder Holzstäbe, Betonträger, Beton- oder Mauerwerkswände als Vorlage dienen. Mit **Kopie prüfen** die Herkunft ansehen. **Unbestätigte Kopie anlegen** übernimmt den Entwurf ohne fachliche Bestätigung. Bestehende Zielnachweise, Rückläufe und unpassende Quellabschnitte schützen die Eingabe vor einer Überschreibung.
+4. Zum Nachweisplan zurückkehren, den Umfang für diesen Stand bestätigen und **Nachweise aus dem Gebäudelauf auswerten**. Die Fachmodule lesen den vorhandenen FEM-Lauf. Die Berechnung des Gesamtmodells bleibt von der Wahl eines Bauteils oder Geschosses unabhängig. Bei geänderten Lasten, Steifigkeiten oder Geometrien muss der Gebäudelauf erneuert werden.
+5. In der Prüfkarte die Fachwerte abrufen. Eine Zeile zeigt die zugehörigen Fälle und die offenen Gründe. **Zum Rechenweg** führt in den Fachbereich. Zu hohe Werte haben Vorrang bei der Farbgebung. Weitere Sperren und Lücken bleiben in der Liste stehen. Bei fehlender eindeutiger Zuordnung steht der Hinweis außerhalb der Bauteilliste. Das gilt auch für entfernte Objekte nach einer Revision.
+6. Den Fachentwurf speichern und bei PLAN-Projekten mit derselben Quelle wieder öffnen. Die [Prüfmappe](Pruefmappe.md) dokumentiert den Stand der Zuordnung, die einzelnen Nachweise und die zugehörigen Lastfälle. Nach einer Revision erfordern die Zuordnungen eine neue Bestätigung. Geänderte Facheingaben machen auch die Bestätigung über den bisherigen Umfang ungültig.
+
+## Wie die Übersicht zu lesen ist
+
+Für den direkten Einstieg in einen bereits bestätigten lokalen Entwurf können Fachdialog und 3D-Ansicht zusammen geöffnet werden.
+
+```powershell
+kionov-struct.exe --entwurf Stahl-Nachweisplan.json --bereich nachweisplan --3d pruefkarte
+kionov-struct.exe --entwurf Bodenplatte.json --bereich setzungslinien --3d setzung --fall GEO-P
+```
+
+Bei einem an PLAN gebundenen Entwurf steht die zugehörige Datei `Projekt.kplan` direkt nach dem Programmnamen. Die Auswahl der Ansicht ersetzt keine Bestätigung.
+
+`materialSchedule` verweist je Bauteil über `source` und `index` auf den ursprünglichen Fachbericht. `recordedCases` nennt die expliziten Ergebnisfälle der unterstützten Verfahren. `missingCases` dokumentiert Lücken im jeweiligen vorgesehenen Fallumfang. Angegeben werden nur tatsächlich belegte Fälle. Ein manuell benannter Schnitt erhält allein durch Namensgleichheit keinen Bezug zum Gebäudelauf. Bei Verfahren ohne vollständiges Fallregister den Einzelbericht öffnen. Der Plan leitet aus dem größten Quotienten keine Aussage über weitere Lastfälle ab.
+
+`meshOpen` nennt numerische Einschränkungen. `open` erfasst fachlich ungeklärte Punkte. `conflicts` bezeichnet beispielsweise eine fehlende eindeutige FEM-Zuordnung, widersprüchliche Materialzuweisungen oder gesperrte Prüfungen. Bei `globalOpen` und `detached` auch die Auftragsgrenzen, die Lastbilanz und die Lastpfade prüfen. Unter `foundations` stehen die gesondert bezeichneten Gründungsnachweise. Punktfundamente, Pfahlgruppen und Baugrundprofile lassen sich nicht pauschal einer einzigen Stütze zuschreiben.
+
+### Stahlbetonflächen
+
+Für ebene isotrope Dreiecksschalen wird das lokale Feld an die interne Flächenbewehrung übergeben. Die Zusatzdaten `surfaceMembers.members[].fieldModel` kennzeichnen das Verfahren und die zur Rekonstruktion benötigten Angaben. Das Schalenfeld enthält in der jeweiligen orthonormalen Basis die acht Komponenten Nx, Ny, Nxy, Mx, My, Mxy, Qx und Qy. Positive Normalresultierende bedeuten Zug. Vorzeichen der Biegung, Seitenwechsel und Richtungswechsel werden beim Übergang in die Verlegeachsen berücksichtigt. Ein Flächenauszug übernimmt nur die ausgewählten Bauteile aus dem unveränderten Gesamtmodell.
+
+Für eine elementweise konstante Membran, quadratische Biegemomente und affine Querkräfte umfasst die Auswertung die Ecken, Randmitten, einen inneren Punkt sowie die verfügbaren Rand- und inneren Extremstellen der Einzelmomente und wesentlicher linearer Momentenkombinationen. Es bleibt der vollständige gleichzeitige Satz am einzelnen Ort erhalten. Beim Schnitt eines Plattenstreifens wird die örtliche Verteilung auf den zugeschnittenen Elementteilen integriert. Bei Wandabschnitten wird das tatsächliche Dreieck mit dem Abschnitt geschnitten. Öffnungen und Lücken werden ausgespart. In `concreteWallDesign` bleiben die bisherigen Schwerpunktwerte für den Rückvergleich erhalten. `fieldPeak`, `fieldCuts` und `fieldShear` sind gesondert ausgewiesen. Die [Wandanleitung](Betonwand.md) erläutert den Unterschied.
+
+Eine Obergrenze für die Summe der beiden Querkraftquotienten verbindet den jeweils kleinsten angesetzten Widerstand mit dem Rand des affinen Querkraftfelds. Bei Überschreitung der Schranke ist die örtliche Beurteilung offen. Nichtlineare Interaktionsfunktionen können ihre größten Werte zwischen den untersuchten Stellen erreichen. Einzelne erfolgreiche Streifenprüfungen decken weder Singularitäten noch Verankerung, D-Bereiche, Stabilität und sämtliche Lastpfade ab. Maßgebend für die zu prüfenden Abschnitte sind die projektspezifisch eingeführten Regeln zu [EN 1992-1-1](https://www.niedersachsen.de/download/80807/Nds._MBl._Nr._37_2012_vom_30.10.2012_Anlagenband_37g.pdf) mit den [deutschen Ergänzungen](https://www.niedersachsen.de/download/140002/Nds._MBl._Nr._3_2019_vom_24.01.2019_Anlagenband_1-Teil_1.pdf) bzw. dem [österreichischen Anhang](https://www.austrian-standards.at/en/shop/onorm-b-1992-1-1-2018-01-01~p2354397).
+
+### Stahl- und Holzstäbe
+
+Für jedes zulässige Feld werden die lokalen Querwege y(x) und z(x) am selben Ort verglichen. Extremstellen liegen an den Enden der Teilintervalle oder bei einer Nullstelle der Ableitung von y² + z². Der Abgleich des elastischen Biegeanteils mit dem globalen Verschiebungsfeld verwendet das gesamte Differenzpolynom. Die Auswertung weist die größte Differenz in mm aus. Bei einem Widerspruch wird die Prüfung gesperrt.
+
+Mit **Querweg gemeinsam begrenzen** eine eigene Grenze in mm oder eine Ellipse aus den beiden Einzelgrenzen wählen. Für die Ellipse ist der Quotient √((y/a)² + (z/b)²). Den Beleg der gemeinsamen Vorgabe angeben. Der größte Betrag und der größte Quotient dürfen an verschiedenen Stellen auftreten. Bei Holz sind Anfang, Ende und Netto getrennt ablesbar. Die zugehörige quasi-ständige Kombination ist für die zeitabhängigen Anteile entscheidend. Das globale elastische Biegefeld kann die zusätzliche Schubverformung, Vorform und das Kriechen des Holzmodells nicht bestätigen. Diese Komponenten bleiben im Fachbericht getrennt. Das gemeinsame Wegkriterium ist eine Projektvorgabe. Zu den fachlichen Voraussetzungen siehe [Stahlbau](Stahlbau.md) und [Holzbau](Holzbau.md).
+
+### Mauerwerk mit Öffnungen
+
+Für eine lotrechte Wand die waagrechte lokale Richtung Z × n und die Bezugsecke prüfen. Die Grenzen des Pfeilers in m beziehen sich auf das umschließende Rechteck. Die Vorschläge zeigen zusammenhängende Bereiche neben Öffnungen. Ein Bereich ist nur verwendbar, wenn die Schnittfläche der tatsächlichen Dreiecke die gesamte angegebene Rechteckfläche deckt. Die Linienintegrale werden an den Grenzen aufgeteilt und die zusätzlichen Schnitthöhen, gegebenenfalls von beiden Seiten, ausgewertet. Für Wege sind die Bewegungen der unteren und oberen Schnittlinie und deren Differenz maßgebend. Grenzwerte und GZG-Familie projektbezogen angeben.
+
+Die Einzelprüfung eines Pfeilers lässt Sturz, Brüstung, Lager und den räumlichen Lastabtrag um die Öffnung offen. Die Geltung des [Mauerwerksverfahrens](Mauerwerk.md) ist für den tatsächlichen Ausschnitt zu prüfen. Siehe auch [deutsche Fassung und Ergänzungen](https://www.niedersachsen.de/download/140012/Nds._MBl._Nr._3_2019_vom_24.01.2019_AB_4-Teil_2.pdf) und [ÖNORM B 1996-1-1](https://www.austrian-standards.at/de/shop/onorm-b-1996-1-1-2016-07-01~p2432198).
+
+Für den [Wandschnitt](Anschlusskontrolle.md) wird die Wirkung am unteren Teil betrachtet. Nur vollständig begrenzte Schnittabschnitte erhalten eine eigene Knotenbilanz. EC6 verwendet dafür die resultierende Kraft nach geometrischer Lastkorrektur. In den Facheingaben ist Druck positiv. Für den Vergleich `sectionControl` sind Normalkräfte dagegen zugpositiv. Bei einer Teilstrecke steht `rawOnly` für das Feldintegral zur Orientierung. Eine offene Bilanz, ein nicht behandeltes Torsionsmoment oder eine Zielüberschreitung bleiben als Prüfpunkte erhalten. Die Einzelprüfung eines Pfeilers reicht für die übrige Wand nicht aus.
+
+### Geotechnik und Bodenplatte
+
+Unter **Setzungslinien** eine horizontal gebettete Platte wählen und A und B im Grundriss setzen oder als globale Koordinaten in m eintragen. An der Platte müssen die Bettung und ihre Herkunft hinterlegt sein. Eine Linie über eine Öffnung oder einen Netzspalt erfordert getrennte Auswertestrecken. Für die gewünschte GZG-Familie vier positive Grenzwerte mit dem vollständigen Projektbeleg eingeben.
+
+Jede Netzquerung liefert aus den Knotenverschiebungen eine Setzung s = −uz. Δs ist der Unterschied B minus A. Die Sehnenneigung folgt aus Δs/L. Die größte Abweichung zur Sehne und die größte abschnittsweise Neigung relativ zu ihr schließen alle inneren Netzquerungen ein. Nur zwei Stützstellen reichen für eine Aussage zur Krümmung nicht aus. Einheiten sind mm und mrad. Die angenommene lokale Bettung wird mit den Einzelreaktionen und Einzugsflächen kontrolliert. Zuganteile, abhebende Federn und fehlende Druckvergleiche erscheinen eigens.
+
+Für einen zusätzlichen Druckvergleich unter **Lasten** eine separate freie Kombination mit den projektspezifischen GEO-Faktoren anlegen und rechnen. Der Abgleich mit dem zulässigen G/Q-Stellungsmuster prüft die Auswahl der Basisfälle. Die Faktoren bleiben diejenigen der frei eingegebenen Kombination. In der Linie die Bemessungssituation, die Herkunft und den zulässigen lokalen Vergleichswert in kPa angeben. `PROJECT_GEO` vergleicht den größten Knotendruck auf der ganzen Platte. Eine Einzelspitze kann netzabhängig sein.
+
+Eine lokale Federbettung erfasst weder die weiträumige Schichtverformung noch die Wechselwirkung über den Boden zwischen getrennten Gründungen. Grundbruch, Bauzustände, Grundwasser und Setzungen aus Schichtmodellen sind separat zu prüfen. [JRC zu Setzungen und Verdrehungen](https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/2013_06_WS_GEO.pdf#page=37), [DIN 4019](https://www.dinmedia.de/de/norm/din-4019/231877538), [DIN 1054](https://www.dinmedia.de/de/norm/din-1054/335418422) und [ÖNORM B 1997-1-1](https://www.austrian-standards.at/de/shop/onorm-b-1997-1-1-2021-06-01~p2580312) dienen der fachlichen Einordnung. Die projektspezifische Geltung, das Gutachten und die nationalen Parameter müssen belegt werden. Eine automatische Gleichsetzung von STR und GEO findet nicht statt.

@@ -64,6 +64,19 @@ Die mittlere absolute Abweichung von den zwölf Wegmessungen beträgt 0,262 mm b
 
 Beim Wohnhaus in Grenoble weicht das Verhältnis der ersten beiden horizontalen Frequenzen aus Umgebungsanregung um +0,53 % ab. Die höheren Frequenzverhältnisse weichen in Querrichtung um −36,40 % und −44,28 % ab. Die erste Form war bereits Grundlage der Ersatzsteifigkeiten. Die höheren Formen zeigen die Grenze des reduzierten Modells. Die Originaldaten, die getroffenen Annahmen und die unsichere Modenzuordnung sind bei den jeweiligen Zeilen angegeben.
 
+Beim SPEAR-Gebäude mit 1.158 Knoten und 1.350 Schalendreiecken wurden vier Lastfälle an drei Geschossschnitten überprüft. Bei allen 72 Komponenten liegt die Differenz zur unabhängigen statischen Summation unter 0,00000002 kN bzw. kNm. Für die Eigenfrequenzen ergibt sich beim Sortieren nach aufsteigender Frequenz ein anderes Bild.
+
+| Rang | STRUCT in Hz | [Vergleichsrechnung](https://www.iitk.ac.in/nicee/wcee/article/14_05-01-0158.PDF#page=2) in Hz | Abweichung | [Versuch bei 0,02 g](https://www.iitk.ac.in/nicee/wcee/article/13_3304.pdf#page=8) in Hz | Abweichung |
+|---|---:|---:|---:|---:|---:|
+| 1 | 1,953 | 1,613 | +21,06 % | 1,19 | +64,08 % |
+| 2 | 2,228 | 1,887 | +18,07 % | 1,29 | +72,69 % |
+| 3 | 2,665 | 2,273 | +17,27 % | 1,50 | +77,69 % |
+| 4 | 5,488 | 4,545 | +20,74 % | – | – |
+| 5 | 6,499 | 5,556 | +16,99 % | – | – |
+| 6 | 7,823 | 7,143 | +9,52 % | – | – |
+
+Die Rangfolge für Torsion und Querverschiebung ist in den beiden Quellen verschieden. Ohne übereinstimmende Formvektoren ist der Vergleich nach Rang nur ein Hinweis. Materialzustand, Lagerung, Massenverteilung, Verbund und Steifigkeitsansätze erfordern eine eigene Prüfung. Die statische Gleichgewichtsprüfung validiert weder die Steifigkeit noch die Erdbebenberechnung.
+
 Für die Mess- und Fremdvergleichsreihen wurde keine Annahmegrenze erfunden. Der Bericht weist sie als Vergleiche ohne Grenzwert aus. Auch bei engen Übereinstimmungen bleibt die fachliche Beurteilung offen.
 
 ## Wiederholen

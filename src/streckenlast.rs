@@ -111,9 +111,19 @@ impl Linie {
         }))
     }
     pub fn anteile(&self, m: &Netz, id: &str) -> R<BTreeMap<usize, f64>> {
+        self.aufteilen(m, id, |_, _, _, _| {})
+    }
+    /// Die Teilintervalle mit ihrer eindeutigen Dreieckszuordnung auch
+    /// für die geometrische Lastgrenze einzelner Wandpfeiler bereitstellen.
+    pub(crate) fn aufteilen(
+        &self,
+        m: &Netz,
+        id: &str,
+        mut besuch: impl FnMut(usize, [f64; 2], [usize; 3], [f64; 3]),
+    ) -> R<BTreeMap<usize, f64>> {
         let laenge = self.laenge();
         let mut seg = vec![];
-        for (ind, _, objekt) in &m.schalen {
+        for (i, (ind, _, objekt)) in m.schalen.iter().enumerate() {
             if objekt != id {
                 continue;
             }
@@ -122,17 +132,17 @@ impl Linie {
                 .try_into()
                 .map_err(|_| "Streckenlast erfordert ein Dreiecksnetz.")?;
             if let Some(q) = self.schneiden(ids, ids.map(|i| m.punkte[i]))? {
-                seg.push(q)
+                seg.push((i, q))
             }
         }
-        seg.sort_by(|x, y| {
+        seg.sort_by(|(_, x), (_, y)| {
             x.von
                 .total_cmp(&y.von)
                 .then_with(|| y.bis.total_cmp(&x.bis))
         });
         let mut ende = 0f64;
         let mut w = BTreeMap::<usize, f64>::new();
-        for r in seg {
+        for (element, r) in seg {
             if r.bis <= ende {
                 continue;
             }
@@ -144,12 +154,15 @@ impl Linie {
             let (a, b) = (ende, r.bis);
             let qa = 1. + a * (self.faktor_b - 1.);
             let qb = 1. + b * (self.faktor_b - 1.);
+            let mut lasten = [0.; 3];
             for j in 0..3 {
                 let na = r.a[j] + a * (r.b[j] - r.a[j]);
                 let nb = r.a[j] + b * (r.b[j] - r.a[j]);
                 let last = laenge * (b - a) * ((2. * qa + qb) * na + (qa + 2. * qb) * nb) / 6.;
                 *w.entry(r.ids[j]).or_default() += last;
+                lasten[j] = last;
             }
+            besuch(element, [a, b], r.ids, lasten);
             ende = b;
         }
         if (1. - ende) * laenge > 1e-7 || w.is_empty() {

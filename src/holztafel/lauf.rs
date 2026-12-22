@@ -54,9 +54,6 @@ impl Wand {
     pub(super) fn rechnen(&self, e: &Eingabe, s: &System, run: &str, f: Fem) -> R<Value> {
         let t = self.basis(e, s, run)?;
         let (m, l) = f.ok_or("Bestätigte lineare Gesamt-FEM öffnen.")?;
-        if m.innenrotation {
-            return Err(crate::schalenexport::FELDGRENZE.into());
-        }
         let n = s.norm.as_ref().ok_or("Lastklassifizierung fehlt.")?;
         if self.key(e, run) != self.stand {
             return Err(
@@ -165,7 +162,7 @@ impl Wand {
                 let [x, y, t, ..] = g.drehen(p);
                 membran.push([x, y, t]);
             }
-            if last.quer_max.iter().any(|f| *f > 1e-5) {
+            if last.q_normal_max_kn_m > 1e-5 || last.momenten_max_knm_m.iter().any(|f| *f > 1e-5) {
                 offen.insert("Biegung oder Querkraft senkrecht zur Wand. Platten, Ständer und ihre Interaktion mit dem Scheibenlastfall gesondert nachweisen.".into());
             }
             if last.v_gegen_kn.iter().all(|&x| x > 1e-5) {

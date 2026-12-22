@@ -173,6 +173,19 @@ impl Stand {
             )
             .collect()
     }
+
+    pub fn flaechenstand(&self) -> Vec<(String, &str)> {
+        self.flaechen.iter().map(|f| f.bezugsstand()).collect()
+    }
+    pub fn flaechenbericht(&self, run: &str, aktuell: bool) -> serde_json::Value {
+        let members = self
+            .flaechen
+            .iter()
+            .map(|f| f.kurzbericht(run, aktuell))
+            .collect::<Vec<_>>();
+        serde_json::json!({"schema":"kionov.reinforced-surfaces/1","run":run,"members":members,"designApproved":false,
+            "scope":"Örtliche Rechenwerte in den Verlegeachsen. N und Q in kN/m, M in kNm/m, As in mm²/m. Öffnungen, Singularitäten und konstruktive Einzelheiten getrennt beurteilen."})
+    }
 }
 
 impl Stand {
@@ -274,6 +287,17 @@ impl Stand {
         modell: &str,
         bytes: &[u8],
     ) -> Result<(Self, Vec<String>), String> {
+        self.revision_mit_feldern(p, modell, bytes, |_id| Ok(bytes.to_vec()))
+    }
+    /// Für große Projekte je Fläche einen eigenen konsistenten Auszug
+    /// aus demselben Lauf laden. Eingaben aus dem Archiv bleiben erhalten.
+    pub fn revision_mit_feldern(
+        &self,
+        p: &Plan,
+        modell: &str,
+        bytes: &[u8],
+        mut feld: impl FnMut(&str) -> Result<Vec<u8>, String>,
+    ) -> Result<(Self, Vec<String>), String> {
         let mut neu = Self::neu(p);
         neu.notiz = self.notiz.clone();
         let mut offen = vec![];
@@ -304,15 +328,15 @@ impl Stand {
                 Err(e) => offen.push(format!("{id} · {e}")),
             }
         }
-        if !self.flaechen.is_empty() {
-            match flaechen::uebertrag(&self.flaechen, p, bytes) {
-                Ok(f) => neu.flaechen = f,
-                Err(e) => offen.push(e),
+        for a in &self.flaechen {
+            match feld(a.kennung())
+                .and_then(|b| flaechen::uebertrag(std::slice::from_ref(a), p, &b))
+            {
+                Ok(f) => neu.flaechen.extend(f),
+                Err(e) => offen.push(format!("{} · {e}", a.kennung())),
             }
-            for a in &self.flaechen {
-                if !neu.flaechen.iter().any(|f| f.kennung() == a.kennung()) {
-                    offen.push(format!("{} · Fläche neu zuordnen", a.kennung()))
-                }
+            if !neu.flaechen.iter().any(|f| f.kennung() == a.kennung()) {
+                offen.push(format!("{} · Fläche neu zuordnen", a.kennung()))
             }
         }
         if let Some(x) = &self.stuetzenkorb {

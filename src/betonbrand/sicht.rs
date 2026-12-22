@@ -192,7 +192,7 @@ fn auswahl(ui: &mut Ui, n: &mut Nachweis, s: &System, f: Fem) {
                     }
                 } else {
                     ui.checkbox(&mut n.y_achse, "Lokale y-Richtung verwenden (sonst x)");
-                    ComboBox::from_label("Schalenmitte")
+                    ComboBox::from_label("Schalendreieck")
                         .selected_text(format!("#{}", n.station))
                         .show_ui(ui, |ui| {
                             for (j, (p, _, id)) in m.schalen.iter().enumerate() {
@@ -205,6 +205,22 @@ fn auswahl(ui: &mut Ui, n: &mut Nachweis, s: &System, f: Fem) {
                                 }
                             }
                         });
+                    let mut ort = n.feldpunkt.is_some();
+                    if ui
+                        .checkbox(&mut ort, "Gleicher Prüfort für Brand und Kaltbemessung")
+                        .changed()
+                    {
+                        n.feldpunkt = ort.then_some([1. / 3.; 2]);
+                    }
+                    if let Some([x, y]) = &mut n.feldpunkt {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Anteile der zweiten und dritten Ecke");
+                            for a in [&mut *x, &mut *y] {
+                                ui.add(DragValue::new(a).speed(0.005).range(0.0..=1.));
+                            }
+                            ui.label(format!("Erste Ecke {:.3}", 1. - *x - *y));
+                        });
+                    }
                 }
             }
         } else {
@@ -536,6 +552,7 @@ impl Sicht {
         if n.fall != vorher.fall
             || n.objekt != vorher.objekt
             || n.station != vorher.station
+            || n.feldpunkt != vorher.feldpunkt
             || n.y_achse != vorher.y_achse
             || n.referenz != vorher.referenz
         {

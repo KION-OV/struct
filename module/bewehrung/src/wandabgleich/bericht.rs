@@ -118,6 +118,13 @@ fn fall(t: &mut String, f: &Fall) {
                 })
                 .unwrap_or_default()
         };
+        let _ = write!(
+            t,
+            "<p>h/v in m · {} · {} Prüfstellen im gewählten Element · Obergrenze Querkraft {}.</p>",
+            werte(&q["hzM"]),
+            q["stations"].as_u64().unwrap_or_default(),
+            opt(q["shearUpperBound"].as_f64())
+        );
         let _=write!(t,"<p>Nh, Nv, Nhv, Mh, Mv, Mhv, Qh, Qv in kN/m und kNm/m · {}<br>η Druckstrebe {} · η Querkraftsumme {} · Zusatzmoment {} kNm/m</p>",werte(&q["wall"]),opt(d["eta"].as_f64()),opt(s["etaShearSum"].as_f64()),opt(s["stability"]["Madd"].as_f64()));
         for j in 0..2 {
             let v = &s["directions"][j];

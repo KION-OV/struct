@@ -50,6 +50,7 @@ mod lastmodelle;
 mod mauerwerk;
 mod module;
 mod nachweise;
+mod nachweisplan;
 mod netzpruefung;
 mod norm;
 mod pfahlgruppe;
@@ -59,10 +60,12 @@ mod planpunkt;
 mod polygon;
 mod profil;
 mod pruefbericht;
+mod querweg;
 mod raum;
 mod referenz;
 mod schalenexport;
 mod schnitt;
+mod sohllinie;
 mod stabschnitt;
 mod stabwerk;
 mod stahlanschluss;
@@ -348,7 +351,7 @@ fn starten() -> Result<(), String> {
                 size = [w as f32, h as f32]
             }
             Some("--help" | "-h") => {
-                println!("{} [Projekt.kplan] [--beispiel] [--check] [--plan-3d] [--entwurf Entwurf.json] [--rechnen Entwurf.json [--pruefbericht Bericht.html] [--rechendaten Lauf.json] [--pruefmappe NeuerOrdner]] [--mappe-pruefen Ordner] [--vorschlag Entwurf.json] [--fem 2|4|6] [--grat] [--cpu] [--ansicht Name] [--bereich tragwerk|lastmanager|fem|ergebnisse|messfelder|erdbeben|massivbau|bewehrung|holzbau|holzwerk|stahlbau|geotechnik|ausfuehrung|dokumentation] [--bewehrung Bewehrung.json] [--holzwerk Werk.json] [--rebar Plan.json] [--3d bauteile|achsen|lasten|raeume|bewehrung|holzbau|stahlbau|geotechnik|montage|pruefkarte|netz|winkel|formzahl|kurzkante|langkante|dreieck|stablaenge|knoten|u|ux|uy|uz|rx|ry|rz|n|vy|vz|mt|my|mz|nx|ny|nxy|mxp|myp|mxy|qx|qy|mhaupt|qabs|qeck|qdelta|udelta|qgleich|qrest|qrestmax|mrand|qgleichx|qgleichy|reaktion|sohldruck|setzung] [--fall Name | --huelle min|max|betrag [--gruppe Name]] [--schnitt Z=2.5 | --abstand 1.5 | --isolieren Bauteilkennung | --anschlussraum Name] [--size 1440x900] [--capture Fenster.png | --modellbild Modell.png]",profil::NAME);
+                println!("{} [Projekt.kplan] [--beispiel] [--check] [--plan-3d] [--entwurf Entwurf.json] [--rechnen Entwurf.json [--pruefbericht Bericht.html] [--rechendaten Lauf.json] [--pruefmappe NeuerOrdner]] [--mappe-pruefen Ordner] [--vorschlag Entwurf.json] [--fem 2|4|6] [--grat] [--cpu] [--ansicht Name] [--bereich tragwerk|lastmanager|fem|ergebnisse|messfelder|nachweisplan|setzungslinien|erdbeben|massivbau|bewehrung|holzbau|holzwerk|stahlbau|geotechnik|ausfuehrung|dokumentation] [--bewehrung Bewehrung.json] [--holzwerk Werk.json] [--rebar Plan.json] [--3d bauteile|achsen|lasten|raeume|bewehrung|holzbau|stahlbau|geotechnik|montage|pruefkarte|netz|winkel|formzahl|kurzkante|langkante|dreieck|stablaenge|knoten|u|ux|uy|uz|rx|ry|rz|n|vy|vz|mt|my|mz|nx|ny|nxy|mxp|myp|mxy|qx|qy|mhaupt|qabs|qeck|qdelta|udelta|qgleich|qrest|qrestmax|mrand|qgleichx|qgleichy|reaktion|sohldruck|setzung] [--fall Name | --huelle min|max|betrag [--gruppe Name]] [--schnitt Z=2.5 | --abstand 1.5 | --isolieren Bauteilkennung | --anschlussraum Name] [--size 1440x900] [--capture Fenster.png | --modellbild Modell.png]",profil::NAME);
                 return Ok(());
             }
             _ if pfad.is_none()
@@ -688,6 +691,11 @@ fn starten() -> Result<(), String> {
                 }
                 if bereich == Some(38) && modus.result() && !modellbild {
                     app.feldstart();
+                }
+                if let Some(id @ (39 | 40)) =
+                    bereich.filter(|&id| modus == raum::Modus::Karte || id == 40 && modus.boden())
+                {
+                    app.nachweisstart(id, !modellbild);
                 }
                 if let Some(id) = isolieren {
                     app.allein_zeigen(&id)?;

@@ -18,7 +18,7 @@ pub(crate) fn einfeld_s355(land: &str, region: &str, run: &str, id: &str) -> Ein
     v.bestaetigt = v.schluessel(run, id);
     v
 }
-fn beispiel(land: &str) -> (Plan, Stand) {
+pub(crate) fn beispiel(land: &str) -> (Plan, Stand) {
     let p = Plan::neu();
     let mut stand = Stand::neu(&p);
     let s = &mut stand.system;
@@ -231,6 +231,7 @@ fn einfeldtraeger_gesamtmodell_de_at() {
         nah(z.ausnutzung, 0.788554775, 1e-6);
         for f in &e.gebrauch {
             // Gelenkig gelagerter Balken, -5 q L⁴ / (384 E Iy).
+            assert!(f.quer.abgleich_mm < 1e-8);
             nah(f.z_mm.wert, -9.616574, 1e-5);
             nah(f.z_mm.ort_m, 3., 1e-7);
             nah(f.ausnutzung.unwrap(), 9.616574 / 20., 1e-6);
@@ -259,6 +260,40 @@ fn einfeldtraeger_gesamtmodell_de_at() {
         assert!(rechnen(&v, &s.teile[0], &s.bestaetigt, s, Some((&m, &l))).is_err());
         v.region = "Wien".into();
         assert!(v.modell(s, &s.teile[0]).is_err());
+    }
+}
+
+#[test]
+fn querweg_mit_eigener_grenze_und_kombination() {
+    let (p, mut stand) = beispiel("DE");
+    let s = &mut stand.system;
+    s.lasten[0].v = [0., 0.2, -10.];
+    s.bestaetigt = s.stand(&p);
+    let v = stand.stahlbau.get_mut("ST-01").unwrap();
+    v.gzg[0].quer = Some(crate::querweg::Ziel::probe(12.));
+    v.bestaetigt = v.schluessel(&s.bestaetigt, "ST-01");
+    let m = s.netz(&p).unwrap();
+    let l = fem::rechnen(&m, false).unwrap();
+    let e = rechnen(v, &s.teile[0], &s.bestaetigt, s, Some((&m, &l))).unwrap();
+    let f = e.gebrauch.iter().find(|f| f.familie == "SLS_CHAR").unwrap();
+    let weg = |q: f64, i: f64| 5. * q * 6000_f64.powi(4) / (384. * 210000. * i);
+    nah(
+        f.quer.eta().unwrap(),
+        weg(10., e.geometrie.iy_mm4).hypot(weg(0.2, e.geometrie.iz_mm4)) / 12.,
+        1e-7,
+    );
+    assert!(f.quer.abgleich_mm < 1e-7);
+    if let Some(dir) = std::env::var_os("STRUCT_MATERIAL_PROBEN") {
+        crate::nachweisplan::pruefaufgabe(
+            &mut stand,
+            "ST-01",
+            6,
+            "Kombinierte Durchbiegung und Stabilität am IPE 300",
+        );
+        let datei = std::path::Path::new(&dir).join("Stahl-Querweg.json");
+        assert!(!datei.exists());
+        entwurf::speichern(&datei, &p, &stand).unwrap();
+        assert_eq!(stand, entwurf::lesen(&datei, &p).unwrap());
     }
 }
 

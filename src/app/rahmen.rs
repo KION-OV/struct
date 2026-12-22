@@ -858,11 +858,28 @@ impl App {
             .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let plan = self.plan.raummodell.vorhanden();
+                    let quelle = plan
+                        && !self.raum.gross
+                        && self.seite == Seite::Modell
+                        && !self.fachmodell()
+                        && self.ansicht.raum;
+                    if plan
+                        && ui
+                            .selectable_label(quelle, "PLAN 3D")
+                            .on_hover_text("Gebäudemodell aus KIONOV.plan · schreibgeschützt")
+                            .clicked()
+                    {
+                        self.plan_3d();
+                    }
                     if !self.plan.bezug.beispiel
                         && ui
-                            .selectable_label(self.raum.gross, "3D")
-                            .on_hover_text("Raumansicht · D")
+                            .selectable_label(
+                                self.raum.gross,
+                                if plan { "Tragwerk 3D" } else { "3D" },
+                            )
+                            .on_hover_text("Tragwerk, Eingaben und Ergebnisse · D")
                             .clicked()
                     {
                         self.werkzeug(Raumansicht);
@@ -955,6 +972,7 @@ impl App {
                         && self.seite == Seite::Modell
                         && !self.plan.lokal()
                         && !self.plan.bezug.beispiel
+                        && !self.ansicht.raum
                     {
                         if ui.selectable_label(!self.fachmodell(), "PLAN").clicked() {
                             self.rahmen.system = false;

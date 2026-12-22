@@ -315,6 +315,7 @@ fn haus_schubkontrolle_und_auflager() {
             s.verdichtung = vec![Bereich {
                 id: l.id.clone(),
                 raumzugabe_m: None,
+                nur_rand_ab: None,
                 kreis: Some(Kreis {
                     mitte: l.a,
                     ende: Some(l.b),

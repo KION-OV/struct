@@ -27,7 +27,7 @@ pub use sicht::Sicht;
 type R<T> = Result<T, String>;
 type Punkt = [f64; 2];
 type Ort = [f64; 3];
-const MAX_LASTEN: usize = 40_000;
+const MAX_LASTEN: usize = 131_072;
 const LAGEN: [&str; 4] = ["Unterseite X", "Unterseite Y", "Oberseite X", "Oberseite Y"];
 const SEITEN: [&str; 4] = ["−Z · X", "−Z · Y", "+Z · X", "+Z · Y"];
 const FAMILIEN: [&str; 4] = ["ULS_STR", "SLS_CHAR", "SLS_FREQ", "SLS_QP"];
@@ -100,6 +100,7 @@ pub struct Feld {
     achsen: [Ort; 3],
     ringe_mm: Vec<Vec<Punkt>>,
     netz: daten::Liste<Element>,
+    #[serde(with = "daten::paket")]
     lasten: daten::Liste<Last>,
     #[serde(skip)]
     merkmal: daten::Merkmal,
@@ -613,6 +614,13 @@ impl Feld {
         let mut schluessel = BTreeSet::new();
         let mut arten = BTreeMap::new();
         let mut werte = self.lasten.to_vec();
+        let feld = werte[0].feld.is_some();
+        if feld && self.herkunft.is_none() || werte.iter().any(|l| l.feld.is_some() != feld) {
+            return Err(
+                "Feldverlauf nur vollständig aus einer zugeordneten STRUCT-Fläche übernehmen."
+                    .into(),
+            );
+        }
         let (s, c) = self.winkel_grad.to_radians().sin_cos();
         for f in &mut werte {
             if !FAMILIEN.contains(&f.art.as_str())
@@ -631,6 +639,9 @@ impl Feld {
                 );
             }
             f.werte = drehen(f.werte, c, s, 1.);
+            if let Some(d) = f.feld.as_deref_mut() {
+                *d = felddrehung(*d, c, s, 1., 1.);
+            }
         }
         if !werte.iter().any(|f| f.art == "ULS_STR") {
             return Err("Tragfähigkeitskombination ULS_STR fehlt.".into());
@@ -934,9 +945,65 @@ fn drehen(v: [f64; 8], c: f64, s: f64, seite: f64) -> [f64; 8] {
     w
 }
 
+fn felddrehung(
+    d: gleichungen::feld::Randwerte,
+    c: f64,
+    s: f64,
+    seite: f64,
+    m: f64,
+) -> gleichungen::feld::Randwerte {
+    d.map(|[x, y, xy, qx, qy]| {
+        let w = drehen([0., 0., 0., m * x, m * y, m * xy, qx, qy], c, s, seite);
+        [w[3], w[4], w[5], w[6], w[7]]
+    })
+}
+
 impl Feld {
     pub(crate) fn kennung(&self) -> &str {
         &self.id
+    }
+    pub(crate) fn bezugsstand(&self) -> (String, &str) {
+        (self.stand(), &self.bestaetigt)
+    }
+    /// Für den bauteilbezogenen Arbeitsstand. Es gelten dieselben Sperren
+    /// wie bei der Ausgabe des Verlegeplans.
+    pub(crate) fn kurzbericht(&self, run: &str, aktuell: bool) -> serde_json::Value {
+        use serde_json::json;
+        let block = |x: &str| json!({"memberId":self.id,"blocked":x,"wall":self.eingabe.wand});
+        let Some(q) = &self.herkunft else {
+            return block("Manuelle Flächenwerte ohne Bezug zum Gebäudelauf.");
+        };
+        if !aktuell || q.lauf != run || q.stand != self.quelle_hash() {
+            return block("Flächenstand, Berechnung oder zugeordnete Quelle haben sich geändert. Fläche neu abgleichen.");
+        }
+        let e = match self.rechnen() {
+            Ok(x) => x,
+            Err(x) => return block(&x),
+        };
+        let a = &e.nachweis;
+        let spitzen = a
+            .massgebend()
+            .map(|(titel, eta, l)| {
+                json!({
+                    "criterion":titel,"case":l.fall,"kind":l.art,"element":l.element,
+                    "ratio":eta,"actions":l.werte,"factors":q.kombinationen.get(&l.fall)
+                })
+            })
+            .collect::<Vec<_>>();
+        let faelle = self
+            .lasten
+            .iter()
+            .map(|l| (&l.fall, &l.art))
+            .collect::<BTreeMap<_, _>>()
+            .into_iter()
+            .map(|(fall, art)| json!({"case":fall,"kind":art}))
+            .collect::<Vec<_>>();
+        json!({"memberId":self.id,"inputKey":e.stand,"wall":self.eingabe.wand,"country":self.land,"region":self.region,"evaluatedCases":faelle,
+            "generation":1,"synthetic":q.probe,"sourceReviewed":q.geprueft,"issues":e.offen,"failureCount":e.fehlerzahl(),
+            "fieldFailures":a.fehler,"missingDemand":a.ohne_bedarf,"stations":a.stationen,"maxRequired":a.maxima,"provided":a.vorhanden,
+            "peaks":spitzen,"ratiosAndStations":a,"shear":e.plattenschub,"deformation":e.verformung,
+            "wallCheck":e.wandabgleich,"punching":e.durchstanzen,"cover":e.deckung,"edge":e.randstahl,"connection":e.wandanschluss,
+            "designApproved":false})
     }
     pub(crate) fn laufkennung(&self) -> Option<&str> {
         self.herkunft.as_ref().map(|h| h.lauf.as_str())

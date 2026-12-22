@@ -102,6 +102,64 @@ fn zeilen(
             }
         });
 }
+pub(crate) fn bauteilzeilen(ui: &mut Ui, g: &Gruppe, key: &str) -> Option<Sprung> {
+    let mut z = None;
+    zeilen(
+        ui,
+        "Stäbe · lokal",
+        &g.stab,
+        &STAB,
+        Modus::Stab,
+        key,
+        &mut z,
+    );
+    zeilen(
+        ui,
+        "Schalen · lokale Elementmitten",
+        &g.schale,
+        &SCHALEN,
+        Modus::Schale,
+        key,
+        &mut z,
+    );
+    zeilen(
+        ui,
+        "Schalen · örtliche Randwerte",
+        &g.schalenrand,
+        &SCHALEN,
+        Modus::Schale,
+        key,
+        &mut z,
+    );
+    zeilen(
+        ui,
+        "Verschiebung · global",
+        &g.verschiebung,
+        &UX,
+        Modus::U,
+        key,
+        &mut z,
+    );
+    zeilen(
+        ui,
+        "Abweichung zur Stabsehne",
+        &g.sehne,
+        &UX,
+        Modus::U,
+        key,
+        &mut z,
+    );
+    zeilen(
+        ui,
+        "Auflager am Bauteil",
+        &g.auflager,
+        &REAKTION,
+        |_| Modus::Reaktion,
+        key,
+        &mut z,
+    );
+    z
+}
 impl Sicht {
     pub(crate) fn fallwahl(&mut self, ui: &mut Ui, m: &Netz, fall: &mut usize) {
         if m.faelle.len() <= 8 {

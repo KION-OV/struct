@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::Value;
 use std::io::Read;
+mod verlauf;
 
 const LIMIT: u64 = 128 * 1024 * 1024;
 fn liste<'a>(v: &'a Value, feld: &str) -> R<&'a [Value]> {
@@ -40,9 +41,10 @@ fn fremder_baustoff(r: &Value, teil: &Value, id: &str) -> bool {
         ]
         .iter()
         .any(|&(fach, werte)| {
-            r[fach][werte]
-                .as_array()
-                .is_some_and(|v| v.iter().any(|b| b["memberId"] == id))
+            r[fach][werte].as_array().is_some_and(|v| {
+                v.iter()
+                    .any(|b| b["memberId"] == id || (fach == "masonryDesign" && b["object"] == id))
+            })
         })
 }
 
@@ -195,9 +197,17 @@ pub(super) fn lesen(bytes: &[u8], p: &Plan) -> R<Bericht> {
         if !ids.insert(id) {
             return Err(format!("Doppelte Fläche {id}."));
         }
-        if let Some(grund) = teil["blocked"].as_str() {
-            offen.push(format!("{id} · {grund}"));
-            continue;
+        if let Some(block) = teil.get("blocked") {
+            let grund = block
+                .as_str()
+                .ok_or("Unlesbare Sperre für den Flächenimport.")?;
+            if grund != gleichungen::feld::MITTENSPERRE || teil.get("fieldModel").is_none() {
+                offen.push(format!("{id} · {grund}"));
+                continue;
+            }
+            if r["system"]["innenrotation"] != true {
+                return Err(format!("{id} · Grund der Feldsperre nicht eindeutig."));
+            }
         }
         if fremder_baustoff(r, teil, id) {
             offen.push(format!("{id} · Fachnachweis eines anderen Baustoffs oder orthotroper Querschnitt. Keine Übernahme als Stahlbeton."));
@@ -297,6 +307,7 @@ pub(super) fn lesen(bytes: &[u8], p: &Plan) -> R<Bericht> {
         {
             return Err(format!("{id} · Systemdaten und Schale widersprechen sich."));
         }
+        let feld = verlauf::lesen(r, teil, t, fem_basis, run).map_err(|e| format!("{id} · {e}"))?;
         let wand = fem_basis[2][2].abs() < 1e-8;
         let seite = if !wand && fem_basis[2][2] < 0. {
             -1.
@@ -390,10 +401,16 @@ pub(super) fn lesen(bytes: &[u8], p: &Plan) -> R<Bericht> {
                     return Err(format!("{id} · {} · Element {i} · Schnittgrößen weichen von der Kombination der Basisfälle ab.",k.name));
                 }
                 // Das FEM integriert z * sigma. EC2 erwartet Zug unten bei positivem Moment.
+                let feld = feld
+                    .as_ref()
+                    .map(|q| q.auswerten(v, ecken, punkte, k, rows))
+                    .transpose()?
+                    .map(|d| Box::new(felddrehung(d, c, s, seite, -1.)));
                 for m in &mut v[3..6] {
                     *m = -*m;
                 }
                 lasten.push(Last {
+                    feld,
                     fall: k.name.clone(),
                     art: k.art.clone(),
                     element: i,

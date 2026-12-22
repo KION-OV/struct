@@ -131,6 +131,20 @@ struct Modell<'a> {
 }
 
 impl Eingabe {
+    pub(crate) fn entwurfskopie(&self) -> Option<Self> {
+        if self.manuell {
+            return None;
+        }
+        let mut v = self.clone();
+        v.bestaetigt.clear();
+        v.stabilitaet.clear();
+        v.je_fall.clear();
+        v.schnitte.clear();
+        v.ungeschwaecht = false;
+        v.ausgesteift = false;
+        v.regeln = false;
+        Some(v)
+    }
     /// Übernimmt Werkstoff und Geometrie aus der bestätigten Stabbemessung.
     pub(crate) fn blechwerte(
         &self,

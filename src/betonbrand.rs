@@ -104,6 +104,8 @@ pub struct Nachweis {
     pub fall: String,
     pub referenz: String,
     pub station: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feldpunkt: Option<[f64; 2]>,
     pub y_achse: bool,
     pub quelle: String,
     pub brand: bool,
@@ -245,7 +247,7 @@ impl Nachweis {
         }
         let t = t.ok_or("Modellbezug fehlt")?;
         let (m, l) = f.ok_or("Gesamtmodell rechnen")?;
-        if s.norm.is_none() || m.faelle.len() != l.faelle.len() {
+        if s.norm.is_none() || m.faelle.len() != l.faelle.len() || m.iteration.is_some() {
             return Err("Klassifizierter Lauf fehlt".into());
         }
         let reihe = if t.flaeche {
@@ -275,20 +277,28 @@ impl Nachweis {
                     json!({"combination":d,"section":p}),
                 ))
             } else {
-                let (_, _, id) = m.schalen.get(j).ok_or("Schale fehlt")?;
-                if m.innenrotation {
-                    return Err(crate::schalenexport::FELDGRENZE.into());
-                }
-                if *id != t.id {
+                let (knoten, _, id) = m.schalen.get(j).ok_or("Schale fehlt")?;
+                if *id != t.id || m.orthotrop.contains_key(id) || knoten.len() != 3 {
                     return Err("Schale gehört zu einem anderen Bauteil".into());
                 }
-                let v = l.faelle[i].mitte.get(j).ok_or("Feldmitte fehlt")?;
+                let [x,y]=match self.feldpunkt {
+                    Some(p)=>p,
+                    None if m.innenrotation=>return Err("Prüfort im Dreieck für beide Kombinationen festlegen. Bei veränderlichen Momenten genügt die voreingestellte Mitte nicht.".into()),
+                    None=>[1./3.;2]
+                };
+                if !(x >= 0. && y >= 0. && x + y <= 1.) {
+                    return Err("Prüfort außerhalb des Dreiecks. Anteile ab null und Summe bis eins wählen.".into());
+                }
+                let [a, b, c] = [0, 1, 2].map(|i| m.punkte[knoten[i]]);
+                let xyz = std::array::from_fn(|r| a[r] + x * (b[r] - a[r]) + y * (c[r] - a[r]));
+                let vf = crate::fem::Verlauf::neu(m, &l.faelle[i], j)?;
+                let v = vf.bei(xyz);
                 let k = self.y_achse as usize;
                 Ok((
                     if self.typ == Wand { -v[k] } else { v[k + 3] },
                     v[k + 3],
                     0.,
-                    json!({"combination":d,"shell":j,"local":v}),
+                    json!({"combination":d,"shell":j,"local":v,"xyzM":xyz,"basis":vf.achsen,"axis":k,"nodes":knoten,"barycentric":[1.-x-y,x,y],"pointOnly":true}),
                 ))
             }
         };
@@ -483,6 +493,9 @@ impl Nachweis {
         }
         let (fi, ed, my, mz, quelle) = self.lasten(s, f)?;
         let mut fehler = Vec::new();
+        if self.fem && !t.stab() && t != Trennwand && f.is_some_and(|(m, _)| m.innenrotation) {
+            fehler.push("Auswertung am festgelegten Schalenpunkt. Weitere maßgebende Stellen und räumliche Momentenverteilung für die gesamte Fläche prüfen.".to_string());
+        }
         let mut check = |ok: bool, msg: &str| {
             if !ok {
                 fehler.push(msg.to_string())

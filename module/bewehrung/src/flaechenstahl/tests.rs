@@ -6,6 +6,7 @@ fn nah(x: f64, y: f64, tol: f64) {
 }
 fn last(element: usize, art: &str, werte: [f64; 8]) -> Last {
     Last {
+        feld: None,
         element,
         art: art.into(),
         fall: format!("<Last & {art}>"),

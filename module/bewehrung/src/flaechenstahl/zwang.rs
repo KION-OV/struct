@@ -343,6 +343,7 @@ mod tests {
             "DE",
             "Bayern",
             &[Last {
+                feld: None,
                 art: GZT.into(),
                 fall: "N".into(),
                 element: 0,

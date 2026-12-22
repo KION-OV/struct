@@ -123,6 +123,21 @@ impl App {
         self.raum.gross = !geteilt;
         Ok(())
     }
+    pub(crate) fn nachweisstart(&mut self, seite: usize, geteilt: bool) {
+        self.fach_oeffnen(seite);
+        if seite == 40 {
+            if let Some(l) = self.stand.sohllinien.first() {
+                if self.stand.system.teile.iter().any(|t| t.id == l.id()) {
+                    self.wahl = Some(l.id().to_owned());
+                    if let Some(i) = self.plan.index(l.id()) {
+                        self.plan.aktiv = self.plan.teile[i].geschoss;
+                    }
+                }
+            }
+        }
+        self.raum.startmodus(self.raum.modus, seite);
+        self.raum.gross = !geteilt;
+    }
     pub(crate) fn feldstart(&mut self) {
         self.fach_oeffnen(38);
         if let Some(id) = self.stand.felder.first().map(|feld| feld.bauteil()) {
@@ -259,9 +274,15 @@ impl App {
             );
         }
         if let Some((seite, index)) = self.raum.fachziel() {
-            self.platz.fachziel(seite, index);
-            self.weg(Seite::Arbeit);
-            self.raum.aus = false;
+            self.fach_oeffnen(seite);
+            if self.platz.seite() == seite {
+                self.platz
+                    .nachweisziel(seite, index, &self.stand, self.wahl.as_deref());
+                if seite == 34 {
+                    self.module.flaechenziel();
+                }
+                self.raum.gross = false;
+            }
         }
         if std::mem::take(&mut self.raum.agent) {
             self.rahmen.ganz = false;

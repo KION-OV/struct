@@ -770,6 +770,7 @@ mod tests {
                     k.zeigen(
                         ui,
                         Daten {
+                            gesamt: None,
                             formen: vec![],
                             stand: None,
                             system: &s,
@@ -882,6 +883,7 @@ mod tests {
         let m = s.netz(&p).unwrap();
         let l = crate::fem::rechnen(&m, false).unwrap();
         let d = Daten {
+            gesamt: None,
             formen: vec![],
             stand: None,
             system: &s,
@@ -924,6 +926,7 @@ mod tests {
         let m = s.netz(&p).unwrap();
         let l = crate::fem::rechnen(&m, false).unwrap();
         let d = Daten {
+            gesamt: None,
             formen: vec![],
             stand: None,
             system: &s,

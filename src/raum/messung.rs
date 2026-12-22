@@ -476,6 +476,7 @@ mod tests {
         let m = s.netz(&p).unwrap();
         let l = crate::fem::rechnen(&m, false).unwrap();
         let mut d = Daten {
+            gesamt: None,
             stand: None,
             system: &s,
             p: &p,

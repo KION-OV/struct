@@ -459,6 +459,11 @@ impl Platte {
     }
 }
 
+impl Eingabe {
+    pub(crate) fn ids(&self) -> impl Iterator<Item = &str> {
+        self.platten.keys().map(String::as_str)
+    }
+}
 pub fn ausgabe(v: &Eingabe, s: &System, run: &str, m: &Netz, l: &Lauf) -> Value {
     let ids: BTreeSet<_> = v.platten.keys().chain(s.schichtplatten.keys()).collect();
     let rows = ids

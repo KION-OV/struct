@@ -645,6 +645,7 @@ mod tests {
         k.abgleich(&b, &neu, None, None, None);
         assert!(k.vergleicht());
         let d = Daten {
+            gesamt: None,
             stand: None,
             system: &neu,
             p: &b,

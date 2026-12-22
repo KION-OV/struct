@@ -149,6 +149,7 @@ impl Vorschau {
             ..Raum::default()
         };
         let d = Daten {
+            gesamt: None,
             p,
             system: &s.system,
             stand: Some(s),

@@ -13,7 +13,7 @@ pub(crate) mod bemessung;
 pub(crate) mod schnitte;
 mod sicht;
 mod vorlauf;
-pub(crate) use sicht::{Sicht, Sprung};
+pub(crate) use sicht::{bauteilzeilen, Sicht, Sprung};
 pub(crate) use vorlauf::Vorlauf;
 #[cfg(test)]
 mod tests;

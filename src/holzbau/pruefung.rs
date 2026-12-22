@@ -207,6 +207,7 @@ fn traeger_im_gesamtmodell() {
         let [anfang, ende, netto] = &g.richtungen[1];
         nah(anfang.ort_m, 3.);
         nah(anfang.wert_mm, -w(5.));
+        assert!(g.quer.iter().all(|q| q.abgleich_mm < 1e-7));
         nah(ende.wert_mm, -w(5. + 2.9 * 0.6));
         nah(
             netto.wert_mm,
@@ -218,6 +219,37 @@ fn traeger_im_gesamtmodell() {
         let aus = ausgabe(&kopie, &s, &s.bestaetigt, &m, &l);
         assert_eq!(aus["designApproved"], false);
         assert_eq!(aus["members"][0]["result"]["stand"], v.bestaetigt);
+        if let Some(dir) = std::env::var_os("STRUCT_MATERIAL_PROBEN").filter(|_| at) {
+            let mut stand = crate::entwurf::Stand::neu(&p);
+            stand.system = s.clone();
+            let mut q = v.clone();
+            q.felder[0].quer = Some([16., 23., 21.].map(|x| Some(crate::querweg::Ziel::probe(x))));
+            q.bestaetigt = q.schluessel(&s.bestaetigt, "H1");
+            let neu = rechnen(&q, t, &s.bestaetigt, &s, &m, &l).unwrap();
+            let g = neu
+                .gzg
+                .iter()
+                .max_by(|a, b| {
+                    a.quer[0]
+                        .eta()
+                        .unwrap()
+                        .total_cmp(&b.quer[0].eta().unwrap())
+                })
+                .unwrap();
+            nah(g.quer[0].eta().unwrap(), w(5.) / 16.);
+            nah(g.quer[1].eta().unwrap(), w(5. + 2.9 * 0.6) / 23.);
+            stand.holzbau.insert("H1".into(), q);
+            crate::nachweisplan::pruefaufgabe(
+                &mut stand,
+                "H1",
+                7,
+                "Holzträger, Auflagerpressung und Querweg mit zeitabhängigen Anteilen",
+            );
+            let datei = std::path::Path::new(&dir).join("Holz-Querweg.json");
+            assert!(!datei.exists());
+            crate::entwurf::speichern(&datei, &p, &stand).unwrap();
+            assert_eq!(stand, crate::entwurf::lesen(&datei, &p).unwrap());
+        }
         if let Some(dir) = std::env::var_os("STRUCT_HOLZ_ORDNER") {
             let o = std::path::Path::new(&dir);
             let name = if at { "Holz-AT.json" } else { "Holz-DE.json" };
@@ -338,8 +370,9 @@ fn kragarm_beide_richtungen_und_vorform() {
             },
             ueberhoehung_mm: [0., 1.],
             grenzen: [[150., 100., 150.]; 2],
+            quer: None,
         };
-        let z = verformung::bemessen(&v, &g, &p, &f, &[seg], None, None, &feld).unwrap();
+        let z = verformung::bemessen(&v, &g, &p, &f, &[seg], None, None, &feld, None).unwrap();
         let [anfang, ende, netto] = &z.richtungen[1];
         let w = 8000. * 4000_f64.powi(3) / (3. * 11000. * g.i_mm4[0])
             + 1.2 * 8000. * 4000. / (690. * 180. * 360.);

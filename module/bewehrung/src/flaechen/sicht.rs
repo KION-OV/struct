@@ -225,6 +225,7 @@ fn lastwerte(ui: &mut Ui, f: &mut Feld, filter: &mut String, nr: &mut usize) {
         ui.label("Je Zeile alle acht gleichzeitigen, bereits gewichteten Werte angeben. Der Satz gilt für die gesamte Fläche.");
         if ui.button("Kombination anlegen").clicked() {
             f.lasten.push(Last {
+                feld: None,
                 fall: String::new(),
                 art: String::new(),
                 element: 0,
@@ -282,6 +283,25 @@ fn lastwerte(ui: &mut Ui, f: &mut Feld, filter: &mut String, nr: &mut usize) {
         }
     });
     let id = treffer[*nr];
+    if f.lasten[id].feld.is_some() {
+        let l = &f.lasten[id];
+        ui.small("Der erste Satz gilt in der Elementmitte. Der Verlauf wird in der Rechnung mit den Verlegeachsen gedreht.");
+        ui.collapsing("Prüforte im Dreieck · Bauteilachsen",|ui|{
+            let Some(d)=f.netz.iter().find(|e|e.id==l.element) else{return};
+            match l.stationen(){
+                Ok(orte)=>for (n,w) in orte{
+                    let Some(n)=n else{continue};
+                    let p=std::array::from_fn(|j|(0..3).map(|k|n[k]*d.punkte[k][j]).sum());
+                    let [x,y,z]=f.global(f.lokal(p),0.);
+                    ui.label(format!("XYZ {x:.4} / {y:.4} / {z:.4} m · Anteile {:.4} / {:.4} / {:.4}",n[0],n[1],n[2]));
+                    ui.small(format!("Mx / My / Mxy  {:.5} / {:.5} / {:.5} kNm/m · Qx / Qy  {:.5} / {:.5} kN/m",w[3],w[4],w[5],w[6],w[7]));
+                },
+                Err(e)=>{ui.colored_label(ui.visuals().error_fg_color,e);}
+            }
+        });
+    } else if !lokal {
+        ui.small("Ältere Übergabe mit Elementmitten. Für die örtlichen Feldverläufe den aktuellen STRUCT-Lauf übernehmen.");
+    }
     let last = &mut f.lasten[id];
     if lokal {
         eingabe(ui, "Kennung", &mut last.fall);

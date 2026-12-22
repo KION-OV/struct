@@ -7,7 +7,7 @@ mod biegelinie;
 mod bild;
 mod boden;
 mod diagramm;
-mod fachwerte;
+pub(crate) mod fachwerte;
 mod geschosse;
 use ansicht3d::{gpu, treffer, welt};
 mod eigen;
@@ -245,6 +245,7 @@ pub struct Raum {
     pub hinweis: String,
 }
 pub struct Daten<'a> {
+    pub(crate) gesamt: Option<&'a crate::arbeit::Ergebnis>,
     pub(crate) formen: Vec<Satz<'a>>,
     pub stand: Option<&'a crate::entwurf::Stand>,
     pub system: &'a System,
@@ -261,6 +262,57 @@ impl Daten<'_> {
     }
 }
 pub use eingabe::{Auftrag, Ziel};
+
+#[cfg(test)]
+pub(crate) fn pfeilerprobe(p: &Plan, s: &crate::entwurf::Stand, m: &Netz, l: &Lauf) {
+    let mut r = Raum {
+        modus: Modus::Karte,
+        ..Default::default()
+    };
+    r.karte.fach = 13;
+    let d = Daten {
+        gesamt: None,
+        formen: Vec::new(),
+        stand: Some(s),
+        system: &s.system,
+        p,
+        netz: Some(m),
+        lauf: Some(l),
+        probe: None,
+        fall: 0,
+        vorschau: false,
+    };
+    r.karte.laden(&d, &s.system.bestaetigt).unwrap();
+    let i = m
+        .design
+        .iter()
+        .position(|fall| {
+            fall.kind == "ULS_STR"
+                && fall.factors.get("G") == Some(&1.35)
+                && fall.factors.get("Q") == Some(&1.5)
+        })
+        .unwrap();
+    for (abschnitt, druck) in [(0, "111.38"), (1, "110.62")] {
+        r.karte.waehlen(Some((abschnitt, i))).unwrap();
+        let sz = Szene::neu(&r, &d, None, "");
+        assert_eq!(sz.flaechen.len(), 2);
+        assert_eq!(sz.beschriftung.len(), 5);
+        let (p, label, nr) = sz
+            .beschriftung
+            .iter()
+            .find(|(p, _, _)| (p[2] - 1.5).abs() < 1e-8)
+            .unwrap();
+        assert!(
+            label.contains(druck) && label.contains("oben") && label.contains("unten"),
+            "{label}"
+        );
+        assert_eq!(sz.objekt(*nr).unwrap().fach, Some((13, abschnitt)));
+        assert!(sz.objekt(*nr).unwrap().info.contains("Bilanz"));
+        let mitte = 0.5 + 2. * abschnitt as f64;
+        assert!(norm(minus(*p, [0.6 * mitte, 0.8 * mitte, 1.5])) < 1e-8);
+    }
+    assert!(r.karte.waehlen(Some((2, 0))).is_err());
+}
 
 #[cfg(test)]
 pub(crate) fn kantenprobe(
@@ -283,6 +335,7 @@ pub(crate) fn kantenprobe(
         assert!((0..3).all(|j| ort[j] >= a[j] && ort[j] <= b[j]));
     }
     let d = Daten {
+        gesamt: None,
         formen: vec![],
         stand: None,
         system: s,
@@ -720,6 +773,12 @@ impl Raum {
                 33 if d.stand.is_some_and(|s| s.betontraeger.is_some()) => Modus::Bewehrung,
                 19 if d.stand.is_some_and(|s| s.betonwand.is_some()) => Modus::Bewehrung,
                 34 => Modus::Bewehrung,
+                40 if r => Modus::Setzung,
+                39 if r => {
+                    self.karte.verwerfen();
+                    self.karte.fach = 39;
+                    Modus::Karte
+                }
                 7 | 11 | 15 | 20 | 23 | 27 | 31 | 35 => Modus::Detail(Fach::Holz),
                 6 | 12 | 14 | 16 | 17 | 22 | 26 | 29 | 30 => Modus::Detail(Fach::Stahl),
                 9 | 24 | 28 | 32 => Modus::Detail(Fach::Grund),
@@ -1021,6 +1080,11 @@ impl Raum {
         }
         if let Some(s) = d.stand.filter(|_| self.modus == Modus::Bewehrung) {
             code.push_str(&self.korb.code(s));
+        }
+        if matches!(self.modus, Modus::Sohldruck | Modus::Setzung) {
+            if let Some(s) = d.stand {
+                code.push_str(&crate::system::hash(&s.sohllinien));
+            }
         }
         if self.modus == Modus::Karte {
             code.push_str(&format!(

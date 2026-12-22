@@ -12,6 +12,33 @@ pub(super) struct Feld {
     pub loch: bool,
     pub anteil: f64,
 }
+impl Feld {
+    pub fn bei(&self, l: &Last, hz: P) -> [f64; 8] {
+        wandseite(l.bei(gleichungen::feld::wand::uv(self.dreieck, hz)))
+    }
+    pub fn pruefen(
+        &self,
+        l: &Last,
+        m: &modell::Modell<'_>,
+        art: &str,
+        bereich: [f64; 4],
+    ) -> R<gleichungen::feld::wand::Feld<Value>> {
+        let ring = clip(self.dreieck.to_vec(), bereich);
+        gleichungen::feld::wand::pruefen(
+            &ring,
+            |hz| self.bei(l, hz),
+            art == ART[0],
+            |p| match m.pruefen(p, art) {
+                Ok((v, u)) => {
+                    let vr = [0usize, 1].map(|j| v["directions"][j]["VRdc"].as_f64().unwrap_or(0.));
+                    let ok = v["criteriaMet"] == true;
+                    (v, u, ok, vr)
+                }
+                Err(x) => (json!({"criteriaMet":false,"blocked":x}), 0., false, [0.; 2]),
+            },
+        )
+    }
+}
 #[derive(Serialize)]
 pub(super) struct Geometrie {
     pub quelle: [Punkt; 3],
@@ -168,7 +195,12 @@ impl Geometrie {
         let [r, t, m] = sym(p[3], p[4], p[5]);
         [x, y, s, r, t, m, a * p[6] + b * p[7], c * p[6] + d * p[7]]
     }
-    pub fn schnitte(&self, w: &Wand, werte: &[[f64; 8]]) -> R<Vec<Value>> {
+    pub fn schnitte(
+        &self,
+        w: &Wand,
+        werte: &[[f64; 8]],
+        lasten: Option<&[&Last]>,
+    ) -> R<Vec<Value>> {
         let [links, rechts, unten, oben] = self.bereich;
         let mut zz = vec![unten, (unten + oben) * 0.5, oben];
         zz.extend(&w.schnitte);
@@ -181,7 +213,7 @@ impl Geometrie {
                     continue;
                 }
                 let mut stuecke = vec![];
-                for (f, p) in self.felder.iter().zip(werte) {
+                for (i, (f, p)) in self.felder.iter().zip(werte).enumerate() {
                     let mut xx = vec![];
                     for j in 0..3 {
                         let a = f.dreieck[j];
@@ -196,6 +228,12 @@ impl Geometrie {
                     }
                     if let [a, b] = xx[..] {
                         if (a - b).abs() > EPS {
+                            let p = match lasten {
+                                Some(l) => {
+                                    gleichungen::feld::wand::mittel(a, b, z, |hz| f.bei(l[i], hz))
+                                }
+                                None => *p,
+                            };
                             stuecke.push((a.min(b), a.max(b), f.index, p))
                         }
                     }

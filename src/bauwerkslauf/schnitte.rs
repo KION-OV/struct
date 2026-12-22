@@ -20,6 +20,7 @@ pub(crate) mod raum;
 pub(crate) mod schub;
 mod sicht;
 mod ufer;
+pub(crate) mod wandufer;
 pub(crate) use sicht::eingabe;
 pub(crate) use ufer::netzlinien;
 #[cfg(test)]
@@ -241,7 +242,12 @@ impl Plan {
         {
             return Err("Räumlicher Knotenschnitt · Stäbe nach Theorie II. Ordnung erfordern Gleichgewicht in verformter Lage. Hier nur lineare Kinematik, ggf. mit Kontakt oder Ausfall. Schalenlinien bleiben möglich.".into());
         }
-        let mut aufwand = 0;
+        // Die Geometrie liegt genau einmal am Schnitt. Die Mittelwerte
+        // werden nacheinander je Fall gebildet. Keine Kopie des Streifens
+        // und keine Fallmatrix an den Quadraturpunkten im Speicher.
+        let mut aufwand = 0usize;
+        let mut streifen = 0usize;
+        let mut flaechen = 0usize;
         for v in &self.ebenen {
             v.seiten(m)?;
             if v.kasten.is_some() {
@@ -256,13 +262,21 @@ impl Plan {
             }
             v.stationierung()?;
             let feld = v.geometrie(m).map_err(|e| format!("{} · {e}", v.name))?;
-            aufwand += feld.anzahl();
+            aufwand += feld.anzahl_pro_fall();
+            streifen += feld.streifen.len();
+            flaechen += feld.elemente_im_band();
             aufwand += 4 * v.stationen_m.len();
         }
         geschoss::pruefen(&self.wege, m)?;
         aufwand += self.wege.len() * 2;
-        if aufwand * m.faelle.len() > 500_000 {
-            return Err("Mehr als 500.000 Schnittanteile über alle Fälle. Weniger Auswertungslinien wählen.".into());
+        let faelle = m.faelle.len();
+        let plaetze = aufwand.saturating_mul(faelle).saturating_add(streifen);
+        if plaetze > 500_000 {
+            return Err(format!("{streifen} Streifengewichte und {aufwand} Anteile × {faelle} Fälle überschreiten 500.000 Einträge. Schnittumfang prüfen."));
+        }
+        let grenze = crate::system::MAX_ANTWORTEN;
+        if flaechen.saturating_mul(faelle) > grenze {
+            return Err(format!("{flaechen} Streifenelemente × {faelle} Fälle überschreiten {grenze} Feldauswertungen. Überlappende Messbänder prüfen."));
         }
         Ok(())
     }

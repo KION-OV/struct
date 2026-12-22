@@ -513,7 +513,9 @@ impl Bezug<'_> {
     }
 }
 fn wandwerte(l: &Last) -> [f64; 8] {
-    let mut v = l.werte;
+    wandseite(l.werte)
+}
+fn wandseite(mut v: [f64; 8]) -> [f64; 8] {
     for m in &mut v[3..6] {
         *m = -*m;
     }
@@ -766,6 +768,7 @@ impl Abschnitt {
                 schnitte: vec![],
             };
             let mut werte = vec![];
+            let mut verlauf = vec![];
             for feld in &g.felder {
                 let last = system
                     .get(&(fall.fall.as_str(), feld.index))
@@ -774,21 +777,24 @@ impl Abschnitt {
                     last.art == fall.art,
                     "Unpassender Grenzzustand im Wandabschnitt.",
                 )?;
-                let schnitt = wandwerte(last);
-                werte.push(schnitt);
-                let (neu, eta) = match modell.pruefen(schnitt, &fall.art) {
-                    Ok(q) => q,
-                    Err(m) => {
-                        f.fehlend.push(feld.index);
-                        hinweis(&mut self.offen, format!("{} · {m}", fall.fall));
-                        continue;
-                    }
-                };
+                werte.push(wandwerte(last));
+                verlauf.push(*last);
+                let sp = feld.pruefen(last, &modell, &fall.art, g.bereich)?;
+                let (neu, eta, schnitt) = (sp.detail, sp.eta, sp.satz);
+                if !sp.alle && eta <= 1. + 1e-8 {
+                    f.fehlend.push(feld.index);
+                    hinweis(&mut self.offen,format!("{} · Eine örtliche Bedingung oder die Obergrenze für Querkraft ist nicht gesichert.",fall.fall));
+                }
+                if sp.variabel {
+                    hinweis(&mut self.offen,"Veränderliche Biegung · Zwischenwerte der nichtlinearen Ausnutzung und Netzabhängigkeit gesondert absichern.");
+                }
                 if eta > 1. + 1e-8 {
                     f.ueber.push(feld.index);
                 }
                 if let Some(hinweise) = neu["unresolved"].as_array().filter(|a| !a.is_empty()) {
-                    f.fehlend.push(feld.index);
+                    if f.fehlend.last() != Some(&feld.index) {
+                        f.fehlend.push(feld.index);
+                    }
                     for q in hinweise.iter().filter_map(Value::as_str) {
                         hinweis(&mut self.offen, format!("{} · {q}", fall.fall));
                     }
@@ -796,10 +802,13 @@ impl Abschnitt {
                 if f.element.is_none() || eta > f.eta {
                     f.element = Some(feld.index);
                     f.eta = eta;
-                    f.kritisch = Some(json!({"wall":schnitt,"check":neu}));
+                    f.kritisch = Some(
+                        json!({"wall":schnitt,"check":neu,"hzM":sp.ort,"stations":sp.stellen,
+                        "shearUpperBound":sp.schub.and_then(|s|s.schranke)}),
+                    );
                 }
             }
-            f.schnitte = g.schnitte(w, &werte)?;
+            f.schnitte = g.schnitte(w, &werte, Some(&verlauf))?;
             if !f.ueber.is_empty() {
                 self.fehler.push(format!("{} · {} Elemente mit Grenzüberschreitung im Abgleich der ausgeführten Bewehrung (η bis {}).",f.name,f.ueber.len(),z(f.eta)));
             }

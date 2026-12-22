@@ -117,6 +117,17 @@ pub(super) fn abschnitt(d: &V, out: &mut String) -> R<()> {
         }
     }
     for w in seq(&d["concreteWallDesign"]["walls"]) {
+        let p = &w["fieldPeak"];
+        if let (Some(i), Some(j)) = (
+            p["governingCaseRow"][0].as_u64(),
+            p["governingCaseRow"][1].as_u64(),
+        ) {
+            let k = &w["cases"][i as usize];
+            let f = &k["rows"][j as usize];
+            let g = &f["fieldPeak"];
+            let _=write!(out,"<h3>Örtliche Wandprüfung · {} · {}</h3><p>{} ausgewertete Stellen · {} · Element {} · XYZ {} m<br>Gleichzeitige N, M, Q je m {} · η {} · veränderliche Biegung {}<br>{}</p>",
+                txt(&w["memberId"]),txt(&w["section"]),txt(&p["stations"]),txt(&k["combination"]["case"]),txt(&f["element"]),txt(&g["xyzM"]),txt(&g["wall"]),txt(&g["eta"]),txt(&p["variableMoments"]),txt(&p["scope"]));
+        }
         let q = &w["fieldShear"];
         if q.is_null() {
             continue;
@@ -130,7 +141,7 @@ pub(super) fn abschnitt(d: &V, out: &mut String) -> R<()> {
         let v = &r["fieldShear"];
         let vertex = v["governingVertex"].as_u64().ok_or("Wandrand fehlt.")? as usize;
         let f = &v["vertices"][vertex];
-        let _=write!(out,"<h3>Wandfeld · {} · {}</h3><p>Maßgebende Stelle im angeschnittenen Element {} · {}<br>XYZ {} m · Qh, Qv {} kN/m · VRd,c {} kN/m<br>Σ |Q|/VRd,c am Mittelpunkt {} · am Feldrand {} · fehlender Widerstand {}<br>{}</p>",
+        let _=write!(out,"<h3>Wandfeld · {} · {}</h3><p>Maßgebende Stelle im angeschnittenen Element {} · {}<br>XYZ {} m · Qh, Qv {} kN/m · untere Grenze VRd,c {} kN/m<br>Σ |Q|/VRd,c am Mittelpunkt {} · Obergrenze im Zuschnitt {} · fehlender Widerstand {}<br>{}</p>",
         txt(&w["memberId"]),txt(&w["section"]),txt(&r["element"]),txt(&c["combination"]["case"]),txt(&f["xyzM"]),txt(&f["QhQv"]),txt(&v["VRdc"]),txt(&r["check"]["etaShearSum"]),txt(&v["eta"]),txt(&v["capacityMissing"]),txt(&q["scope"]));
     }
     begrenzen(out)

@@ -9,6 +9,9 @@ pub(super) fn pruefen(felder: &[Feld], laenge: f64) -> R<()> {
     }
     let mut x = 0.0_f64;
     for (i, f) in felder.iter().enumerate() {
+        for g in f.quer.iter().flatten().flatten() {
+            g.pruefen()?;
+        }
         if !f.anfang_m.is_finite()
             || !f.ende_m.is_finite()
             || (x - f.anfang_m).abs() > 1e-8
@@ -85,6 +88,8 @@ pub(super) struct Durchbiegung {
 
 #[derive(Serialize)]
 pub(super) struct Gzg {
+    pub quer: [crate::querweg::Paar; 3],
+    pub bezug: Systemart,
     pub fall: String,
     pub qp: Option<String>,
     pub feld_m: [f64; 2],
@@ -132,6 +137,53 @@ fn linie(q: &Profil, h: &Stoff, seg: &[Segment], feld: &Feld, richtung: usize) -
     teile
 }
 
+/// Biegung der aus Momenten integrierten Linie gegen die aus dem
+/// Gesamtlauf abgeleitete Verschiebung. Bei einem Kragarm wird die
+/// Tangente am gebundenen Ende abgezogen, bei einem Feld die Sehne.
+fn abgleich(
+    m: &Netz,
+    l: &Lauf,
+    k: &Fall,
+    seg: &[Segment],
+    feld: &Feld,
+    richtung: usize,
+    biegung: &[[Pol; 2]],
+) -> R<f64> {
+    let i = m
+        .faelle
+        .iter()
+        .position(|v| *v == k.case)
+        .ok_or("Holz · Kombination fehlt im Gebäudelauf.")?;
+    let f = &l.faelle[i];
+    let mut linien = Vec::with_capacity(seg.len());
+    for a in seg {
+        let b = crate::fem::biegelinie::Linie::neu(m, f, i, a.element)
+            .ok_or("Holz · unvollständiges FEM-Biegefeld oder unverträgliche Elementenden.")?;
+        let (u, w, ..) = m.staebe[a.element];
+        let ex = crate::stabschnitt::achsen(crate::system::minus(m.punkte[w], m.punkte[u]));
+        linien.push((Pol(b.lokal(ex[richtung + 1])), b.laenge));
+    }
+    let &(a, dx) = linien.first().ok_or("Biegefeld ohne Element.")?;
+    let &(b, dy) = linien.last().unwrap();
+    let breite = feld.ende_m - feld.anfang_m;
+    let (null, neigung) = match feld.system {
+        Systemart::Sehne => (a.wert(0.), (b.wert(1.) - a.wert(0.)) / breite),
+        Systemart::KragarmA => (a.wert(0.), a.ableitung().wert(0.) / dx),
+        Systemart::KragarmB => {
+            let t = b.ableitung().wert(1.) / dy;
+            (b.wert(1.) - t * breite, t)
+        }
+    };
+    let mut fehler = 0f64;
+    for ((a, (p, dx)), wb) in seg.iter().zip(linien).zip(biegung) {
+        let mut soll = p.0;
+        soll[0] -= null + neigung * (a.a - feld.anfang_m);
+        soll[1] -= neigung * dx;
+        fehler = fehler.max(crate::querweg::abgleich(wb[0].0, soll, dx)?);
+    }
+    Ok(fehler)
+}
+
 pub(super) fn bemessen(
     v: &Eingabe,
     q: &Profil,
@@ -141,6 +193,7 @@ pub(super) fn bemessen(
     qp: Option<&Fall>,
     qseg: Option<&[Segment]>,
     feld: &Feld,
+    fem: Option<(&Netz, &Lauf)>,
 ) -> R<Gzg> {
     let a = seg
         .iter()
@@ -160,6 +213,8 @@ pub(super) fn bemessen(
     let teile = &seg[a..=b];
     let l = feld.ende_m - feld.anfang_m;
     let mut z = Gzg {
+        quer: Default::default(),
+        bezug: feld.system,
         fall: fall.case.clone(),
         qp: qp.map(|w| w.case.clone()),
         feld_m: [feld.anfang_m, feld.ende_m],
@@ -167,9 +222,23 @@ pub(super) fn bemessen(
         massgebend: String::new(),
         maximal: 0.,
     };
+    let mut gemeinsam = vec![[[0.; 5]; 3]; teile.len()];
     for j in 0..2 {
         let inst = linie(q, &v.holz, teile, feld, j);
         let quasi = qseg.map(|s| linie(q, &v.holz, &s[a..=b], feld, j));
+        if let Some((m, lauf)) = fem {
+            let anfang = abgleich(m, lauf, fall, teile, feld, j, &inst)?;
+            let lang = if let (Some(qf), Some(v), Some(t)) = (qp, &quasi, qseg) {
+                abgleich(m, lauf, qf, &t[a..=b], feld, j, v)?
+            } else {
+                0.
+            };
+            for (i, p) in z.quer.iter_mut().enumerate() {
+                p.abgleich_mm = p
+                    .abgleich_mm
+                    .max(if i == 0 { anfang } else { anfang.max(lang) });
+            }
+        }
         for (i, u) in teile.iter().enumerate() {
             let x = Pol([(u.a - feld.anfang_m) / l, (u.b - u.a) / l, 0., 0., 0.]);
             let oben = match feld.system {
@@ -191,6 +260,29 @@ pub(super) fn bemessen(
                 Netto::Offen => return Err("Netto-Regel fehlt.".into()),
             };
             for (art, pol) in [wi, ende, netto].into_iter().enumerate() {
+                if j == 0 {
+                    gemeinsam[i][art] = pol.0;
+                } else {
+                    let r = &mut z.quer[art];
+                    let ziel = feld.quer.as_ref().and_then(|v| v[art].as_ref());
+                    r.merke(
+                        u.element,
+                        u.a,
+                        u.b - u.a,
+                        [gemeinsam[i][art], pol.0],
+                        ziel,
+                        [0, 1].map(|i| l * 1000. / feld.grenzen[i][art]),
+                    )?;
+                    if let Some(eta) = r.eta().filter(|v| *v > z.maximal) {
+                        z.maximal = eta;
+                        z.massgebend = format!(
+                            "Querweg · {} · Feld {:.3} bis {:.3} m",
+                            ["Anfang", "Ende", "Netto"][art],
+                            feld.anfang_m,
+                            feld.ende_m
+                        );
+                    }
+                }
                 let [ort, w] = pol.maximum(0., 1., true);
                 let limit = l * 1000. / feld.grenzen[j][art];
                 let eta = w / limit;

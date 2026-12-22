@@ -200,7 +200,7 @@ fn abbrechen(stop: &AtomicBool) -> R<()> {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Bericht {
     schema: &'static str,
-    run: String,
+    pub(crate) run: String,
     comparison_run: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) adaptive: Option<folge::Folge>,

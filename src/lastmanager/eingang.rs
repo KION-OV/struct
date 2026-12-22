@@ -346,6 +346,9 @@ impl Pruefung {
 }
 
 impl Pruefung {
+    pub(crate) fn deckt(&self, run: &str, m: &Netz) -> bool {
+        self.run == run && self.cases.iter().map(|q| &q.case).eq(m.faelle.iter())
+    }
     pub(crate) fn anzeigen(
         &self,
         ui: &mut eframe::egui::Ui,

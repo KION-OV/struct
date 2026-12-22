@@ -97,6 +97,7 @@ struct Detail {
 #[derive(Clone, Debug, Serialize)]
 struct Zeile {
     element: usize,
+    baryzentrisch: Option<[f64; 3]>,
     fall: String,
     werte: [f64; 8],
     lage: [f64; 4],
@@ -444,118 +445,133 @@ pub(super) fn rechnen(
     let mut druck = BTreeSet::new();
     let mut teilung = BTreeSet::new();
     let mut unklar = BTreeSet::new();
-    for l in lasten.iter().filter(|l| l.art == "ULS_STR") {
-        let (ext, as_l) = *bewehrung
-            .get(&l.element)
-            .ok_or("Schub · FEM-Element fehlt")?;
-        let mut offen = vec![];
-        let zone = e.details.iter().find(|q| {
-            (0..2).all(|j| q.feld[0][j] <= ext[0][j] + 1e-6 && q.feld[1][j] >= ext[1][j] - 1e-6)
-        });
-        let theta = l.werte[7].atan2(l.werte[6]);
-        let mut richtungen = vec![
-            model.richtung(l, as_l, 0., "X", zone),
-            model.richtung(l, as_l, PI / 2., "Y", zone),
-            model.richtung(l, as_l, theta, "Q", zone),
-        ];
-        let mut peak = Wert::default();
-        let mut kritisch = -1.;
-        for a in 0..180 {
-            let w = model.richtung(l, as_l, (a as f64).to_radians(), "Raster", zone);
-            let eta = w.v / w.vrc.max(1e-8);
-            if eta > kritisch {
-                kritisch = eta;
-                peak = w
-            }
+    for quelle in lasten.iter().filter(|l| l.art == "ULS_STR") {
+        let mut teil = quelle.clone();
+        teil.feld = None;
+        let orte = quelle.stationen()?;
+        if e.zeilen.len() + orte.len() > 300_000 {
+            return Err("Mehr als 300.000 Prüforte für den örtlichen Plattenschub. Aufteilung und Fallzahl prüfen.".into());
         }
-        richtungen.push(peak);
-        let [nx, ny, nxy, _, _, _, qx, qy] = l.werte;
-        let mut h = l.clone();
-        let n = (nx + ny) / 2. + ((nx - ny) / 2.).hypot(nxy);
-        let q = qx.hypot(qy);
-        h.werte = [n, n, 0., 0., 0., 0., q / 2f64.sqrt(), q / 2f64.sqrt()];
-        let arm = as_l.into_iter().fold(f64::INFINITY, f64::min);
-        let d_min = model
-            .lagen
-            .iter()
-            .map(|l| f.dicke_mm - l[2])
-            .fold(f64::INFINITY, f64::min);
-        let d_max = model
-            .lagen
-            .iter()
-            .map(|l| f.dicke_mm - l[2])
-            .fold(0., f64::max);
-        let mut huelle = model.richtung(&h, [arm * d_min / d_max; 4], PI / 4., "Hülle", zone);
-        huelle.winkel = 0.;
-        let m = spitzen.entry(l.element).or_insert(0f64);
-        *m = m.max(q);
-        richtungen.push(huelle);
-        let mut eng = false;
-        let mut zug = 0f64;
-        for w in &richtungen {
-            if w.vmax <= 0. || w.v > w.vmax + 1e-6 {
-                druck.insert(l.element);
+        let bedarfsorte = gzt.schub_lasten.get(&(quelle.element, quelle.fall.clone()));
+        if bedarfsorte.is_some_and(|x| x.len() != orte.len()) {
+            return Err("Biegezug und Schub haben unterschiedliche Prüfstellen.".into());
+        }
+        for (nummer, (baryzentrisch, werte)) in orte.into_iter().enumerate() {
+            teil.werte = werte;
+            let l = &teil;
+            let (ext, as_l) = *bewehrung
+                .get(&l.element)
+                .ok_or("Schub · FEM-Element fehlt")?;
+            let mut offen = vec![];
+            let zone = e.details.iter().find(|q| {
+                (0..2).all(|j| q.feld[0][j] <= ext[0][j] + 1e-6 && q.feld[1][j] >= ext[1][j] - 1e-6)
+            });
+            let theta = l.werte[7].atan2(l.werte[6]);
+            let mut richtungen = vec![
+                model.richtung(l, as_l, 0., "X", zone),
+                model.richtung(l, as_l, PI / 2., "Y", zone),
+                model.richtung(l, as_l, theta, "Q", zone),
+            ];
+            let mut peak = Wert::default();
+            let mut kritisch = -1.;
+            for a in 0..180 {
+                let w = model.richtung(l, as_l, (a as f64).to_radians(), "Raster", zone);
+                let eta = w.v / w.vrc.max(1e-8);
+                if eta > kritisch {
+                    kritisch = eta;
+                    peak = w
+                }
             }
-            if w.vrc <= 0. || w.z <= 0. || w.cot_limit + 1e-8 < v.cot && w.bedarf > 0. {
-                unklar.insert(l.element);
-            }
-            if w.bedarf > w.vorhanden + 1e-6 {
-                bedarf.insert(l.element);
-            }
-            if w.bedarf > 0. {
-                zug = zug.max(w.as_zusatz);
-                if let Some(z) = zone {
-                    let (s, c) = w.winkel.to_radians().sin_cos();
-                    let (u, t) = if z.y {
-                        (s.abs(), c.abs())
-                    } else {
-                        (c.abs(), s.abs())
-                    };
-                    let (sl, st) = if w.richtung == "Hülle" {
-                        let r = z.sl.hypot(z.st);
-                        (r, r)
-                    } else {
-                        (z.sl * u + z.st * t, z.st * u + z.sl * t)
-                    };
-                    if sl > w.s_l + 1e-6 || st > w.s_t + 1e-6 {
-                        eng = true;
-                        teilung.insert(l.element);
+            richtungen.push(peak);
+            let [nx, ny, nxy, _, _, _, qx, qy] = l.werte;
+            let mut h = l.clone();
+            let n = (nx + ny) / 2. + ((nx - ny) / 2.).hypot(nxy);
+            let q = qx.hypot(qy);
+            h.werte = [n, n, 0., 0., 0., 0., q / 2f64.sqrt(), q / 2f64.sqrt()];
+            let arm = as_l.into_iter().fold(f64::INFINITY, f64::min);
+            let d_min = model
+                .lagen
+                .iter()
+                .map(|l| f.dicke_mm - l[2])
+                .fold(f64::INFINITY, f64::min);
+            let d_max = model
+                .lagen
+                .iter()
+                .map(|l| f.dicke_mm - l[2])
+                .fold(0., f64::max);
+            let mut huelle = model.richtung(&h, [arm * d_min / d_max; 4], PI / 4., "Hülle", zone);
+            huelle.winkel = 0.;
+            let m = spitzen.entry(l.element).or_insert(0f64);
+            *m = m.max(q);
+            richtungen.push(huelle);
+            let mut eng = false;
+            let mut zug = 0f64;
+            for w in &richtungen {
+                if w.vmax <= 0. || w.v > w.vmax + 1e-6 {
+                    druck.insert(l.element);
+                }
+                if w.vrc <= 0. || w.z <= 0. || w.cot_limit + 1e-8 < v.cot && w.bedarf > 0. {
+                    unklar.insert(l.element);
+                }
+                if w.bedarf > w.vorhanden + 1e-6 {
+                    bedarf.insert(l.element);
+                }
+                if w.bedarf > 0. {
+                    zug = zug.max(w.as_zusatz);
+                    if let Some(z) = zone {
+                        let (s, c) = w.winkel.to_radians().sin_cos();
+                        let (u, t) = if z.y {
+                            (s.abs(), c.abs())
+                        } else {
+                            (c.abs(), s.abs())
+                        };
+                        let (sl, st) = if w.richtung == "Hülle" {
+                            let r = z.sl.hypot(z.st);
+                            (r, r)
+                        } else {
+                            (z.sl * u + z.st * t, z.st * u + z.sl * t)
+                        };
+                        if sl > w.s_l + 1e-6 || st > w.s_t + 1e-6 {
+                            eng = true;
+                            teilung.insert(l.element);
+                        }
                     }
                 }
             }
-        }
-        if eng {
-            offen.push("Projizierter Schenkelabstand zu groß".into())
-        }
-        if zug > 0. {
-            offen.push(format!("Zusätzliche Längszugkraft · bis {zug:.2} mm²/m mit Biegezug überlagern und verankern"))
-        }
-        if zone.is_none() && richtungen.iter().any(|w| w.bedarf > 0.) {
-            offen.push("Keine einzelne passende Zone deckt das ganze Element".into())
-        }
-        let biegezug = gzt.schub_lasten.get(&(l.element, l.fall.clone())).copied();
-        let mit_zusatz = biegezug.map(|a| a.map(|x| x + zug));
-        if zug > 0. {
-            if let Some(soll) = mit_zusatz {
-                if (0..4).any(|i| as_l[i] + 1e-6 < soll[i]) {
-                    kombifehler.insert(l.element);
-                    offen.push("Gleichzeitige Bewehrungsanforderung nicht mit weitergeführten Stäben gedeckt".into())
-                }
-            } else {
-                offen.push("Kein rückgerechneter Bewehrungsbedarf für diese Kombination".into())
+            if eng {
+                offen.push("Projizierter Schenkelabstand zu groß".into())
             }
+            if zug > 0. {
+                offen.push(format!("Zusätzliche Längszugkraft · bis {zug:.2} mm²/m mit Biegezug überlagern und verankern"))
+            }
+            if zone.is_none() && richtungen.iter().any(|w| w.bedarf > 0.) {
+                offen.push("Keine einzelne passende Zone deckt das ganze Element".into())
+            }
+            let biegezug = bedarfsorte.and_then(|w| w[nummer]);
+            let mit_zusatz = biegezug.map(|a| a.map(|x| x + zug));
+            if zug > 0. {
+                if let Some(soll) = mit_zusatz {
+                    if (0..4).any(|i| as_l[i] + 1e-6 < soll[i]) {
+                        kombifehler.insert(l.element);
+                        offen.push("Gleichzeitige Bewehrungsanforderung nicht mit weitergeführten Stäben gedeckt".into())
+                    }
+                } else {
+                    offen.push("Kein rückgerechneter Bewehrungsbedarf für diese Kombination".into())
+                }
+            }
+            e.zeilen.push(Zeile {
+                baryzentrisch,
+                biegezug,
+                mit_zusatz,
+                element: l.element,
+                fall: l.fall.clone(),
+                werte: l.werte,
+                lage: as_l,
+                richtungen,
+                zone: zone.map(|q| q.zone.clone()),
+                offen,
+            })
         }
-        e.zeilen.push(Zeile {
-            biegezug,
-            mit_zusatz,
-            element: l.element,
-            fall: l.fall.clone(),
-            werte: l.werte,
-            lage: as_l,
-            richtungen,
-            zone: zone.map(|q| q.zone.clone()),
-            offen,
-        })
     }
     check(!e.zeilen.is_empty(), "STR-Kombination fehlt")?;
     if !f.netz.is_empty() {

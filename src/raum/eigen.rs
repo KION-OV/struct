@@ -375,6 +375,7 @@ pub(crate) fn eulerausschlag(m: &Netz, l: &Lauf, formen: Satz<'_>) -> f64 {
         ..Default::default()
     });
     let d = Daten {
+        gesamt: None,
         formen: vec![formen],
         stand: None,
         system: &system,

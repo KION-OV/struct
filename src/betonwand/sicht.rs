@@ -2,6 +2,7 @@ use super::*;
 use eframe::egui::*;
 #[derive(Default)]
 pub struct Sicht {
+    mitte: bool,
     wahl: usize,
     fall: usize,
     feld: usize,
@@ -367,17 +368,25 @@ impl Sicht {
         };
     }
     fn result(&mut self, ui: &mut Ui, r: &Value) {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.mitte, false, "Örtliche Auswertung");
+            ui.selectable_value(&mut self.mitte, true, "Schwerpunkt zum Vergleich");
+        });
+        let u = if self.mitte { r } else { &r["fieldPeak"] };
         ui.strong(format!(
             "Größter berechneter Quotient {:.3} · {} offene oder überschrittene Elementfälle",
-            num(&r["eta"]),
-            r["failedCaseElement"].as_array().unwrap().len()
+            num(&u["eta"]),
+            u["failedCaseElement"].as_array().unwrap().len()
         ));
+        if !self.mitte {
+            ui.small(format!("{} Feldstellen an den tatsächlichen Wandflächen. Die Schnitte enthalten die integrierten Feldmomente.",u["stations"]));
+        }
         for x in r["open"].as_array().unwrap() {
             ui.colored_label(ui.visuals().warn_fg_color, x.as_str().unwrap());
         }
         if ui.button("Größten Quotienten zeigen").clicked() {
-            self.fall = num(&r["governingCaseRow"][0]) as usize;
-            self.feld = num(&r["governingCaseRow"][1]) as usize;
+            self.fall = num(&u["governingCaseRow"][0]) as usize;
+            self.feld = num(&u["governingCaseRow"][1]) as usize;
         }
         let faelle = r["cases"].as_array().unwrap();
         let schub = &r["fieldShear"];
@@ -385,7 +394,7 @@ impl Sicht {
             let eta = schub["eta"]
                 .as_f64()
                 .map_or_else(|| "Widerstand offen".into(), |u| format!("η = {u:.3}"));
-            ui.label(format!("Querkraft am Feldrand · {eta}"));
+            ui.label(format!("Obergrenze Querkraft · {eta}"));
             if ui.button("Maßgebende Stelle").clicked() {
                 self.fall = num(&schub["governingCaseRow"][0]) as usize;
                 self.feld = num(&schub["governingCaseRow"][1]) as usize;
@@ -404,12 +413,20 @@ impl Sicht {
                                 "{} · {} · {:.3}",
                                 a["combination"]["kind"],
                                 a["combination"]["case"],
-                                num(&a["eta"])
+                                num(if self.mitte {
+                                    &a["eta"]
+                                } else {
+                                    &a["fieldPeak"]["eta"]
+                                })
                             ),
                         )
                         .changed()
                     {
-                        self.feld = num(&a["governingRow"]) as usize
+                        self.feld = num(if self.mitte {
+                            &a["governingRow"]
+                        } else {
+                            &a["fieldPeak"]["governingRow"]
+                        }) as usize
                     }
                 }
             });
@@ -424,21 +441,40 @@ impl Sicht {
             if ui.small_button("Nächste Überschreitung").clicked() {
                 if let Some(i) = (1..=rows.len())
                     .map(|i| (self.feld + i) % rows.len())
-                    .find(|&j| rows[j]["check"]["criteriaMet"] != true)
+                    .find(|&j| {
+                        if self.mitte {
+                            rows[j]["check"]["criteriaMet"] != true
+                        } else {
+                            rows[j]["fieldPeak"]["allSampleChecksAndShearBoundMet"] != true
+                        }
+                    })
                 {
                     self.feld = i
                 }
             }
         });
         let a = &rows[self.feld];
-        let q = &a["check"];
+        let ort = if self.mitte { a } else { &a["fieldPeak"] };
+        let q = &ort["check"];
         ui.label(format!(
             "Element {} · h/v {} m · lokale Schnittwerte",
-            a["element"], r["mesh"]["felder"][self.feld]["punkt"]
+            a["element"],
+            if self.mitte {
+                &r["mesh"]["felder"][self.feld]["punkt"]
+            } else {
+                &ort["hzM"]
+            }
         ));
+        if !self.mitte {
+            ui.small(format!(
+                "Feldspitze unter {} geprüften Stellen · η {:.3}",
+                ort["stations"],
+                num(&ort["eta"])
+            ));
+        }
         for (k, v) in ["Nh", "Nv", "Nhv", "Mh", "Mv", "Mhv", "Qh", "Qv"]
             .iter()
-            .zip(a["wall"].as_array().unwrap())
+            .zip(ort["wall"].as_array().unwrap())
         {
             ui.label(format!(
                 "{k}  {:.3} {}",
@@ -498,7 +534,7 @@ impl Sicht {
             }
             if uls {
                 ui.label(format!(
-                    "Mittelpunkt · Σ V/VRd,c {:.3}",
+                    "Ausgewählte Stelle · Σ V/VRd,c {:.3}",
                     num(&q["etaShearSum"])
                 ));
                 let sp = &a["fieldShear"];
@@ -509,10 +545,17 @@ impl Sicht {
                     num(&punkt["hzM"][1]),
                     num(&punkt["QhQv"][0]),
                     num(&punkt["QhQv"][1]),
-                    sp["eta"].as_f64().map_or_else(
+                    punkt["etaSum"].as_f64().map_or_else(
                         || "Widerstand offen".into(),
                         |u| format!("Σ V/VRd,c {u:.3}")
                     )
+                ));
+                ui.small(format!(
+                    "Kleinste VRd,c je Richtung {} kN/m · Obergrenze im gesamten Zuschnitt {}",
+                    sp["VRdc"],
+                    sp["eta"]
+                        .as_f64()
+                        .map_or_else(|| "offen".into(), |u| format!("{u:.3}"))
                 ));
                 ui.collapsing("Konstruktive Grenzen · je Seite −n / +n", |ui| {
                     for a in q["detailing"].as_array().unwrap() {
@@ -528,6 +571,7 @@ impl Sicht {
             }
         }
         ui.collapsing("Höhenschnitte · Nettoabschnitte", |ui| {
+            let mut j=0;
             for z in f["fieldCuts"].as_array().unwrap() {
                 ui.strong(format!(
                     "Z {:.3} m · {}",
@@ -548,6 +592,12 @@ impl Sicht {
                         num(&a["Nv_Vh_Mv_Mhv_Qv_Mplane"][4]),
                         num(&a["Nv_Vh_Mv_Mhv_Qv_Mplane"][5])
                     ));
+                    let q=&f["sectionControl"][j]["control"];
+                    if let Some(t)=q["open"].as_str(){ui.colored_label(crate::design::RED,t);}
+                    ui.push_id(j,|ui|ui.collapsing("Schnittbilanz anzeigen",|ui|{
+                        crate::bauwerkslauf::schnitte::wandufer::zeigen(ui,q);
+                    }));
+                    j+=1;
                 }
             }
         });

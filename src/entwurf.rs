@@ -29,6 +29,10 @@ pub struct Stand {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub felder: Vec<crate::bauwerkslauf::bemessung::Feld>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sohllinien: Vec<crate::sohllinie::Linie>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) pruefplan: crate::nachweisplan::Vorgaben,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub referenzen: Vec<crate::referenz::Serie>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub stuetzen: crate::druckglied::Liste,
@@ -132,6 +136,12 @@ fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
     crate::module::pruefen(p, s)?;
     crate::raum::ansichten::pruefen(&s.raumansichten)?;
     crate::referenz::umfang(&s.referenzen)?;
+    if s.pruefplan.len() > 16384 {
+        return Err("Zu viele Zuordnungen im Nachweisplan.".into());
+    }
+    if s.sohllinien.len() > 128 {
+        return Err("Höchstens 128 Setzungslinien je Fachentwurf.".into());
+    }
     if s.stuetzen.len()
         + s.ruecklaeufe.len()
         + s.stahlbau.len()
@@ -205,7 +215,14 @@ fn bytes(p: &Plan, s: &Stand) -> Result<Vec<u8>, String> {
         quelle: p.bezug.clone(),
         entwurf: s.clone(),
     };
-    let b = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
+    // Große Schalenprojekte brauchen die Darstellung ohne Einrückung.
+    // Kleinere Entwürfe bleiben unmittelbar lesbar.
+    let b = serde_json::to_vec(&data).map_err(|e| e.to_string())?;
+    let b = if b.len() < 4 * 1024 * 1024 {
+        serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?
+    } else {
+        b
+    };
     if b.len() as u64 > LIMIT {
         return Err("Der Entwurf ist zu groß.".into());
     }

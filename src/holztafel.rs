@@ -503,6 +503,11 @@ impl Wand {
         Ok(t)
     }
 }
+impl Eingabe {
+    pub(crate) fn ids(&self) -> impl Iterator<Item = &str> {
+        self.waende.iter().map(|w| w.id.as_str())
+    }
+}
 pub fn ausgabe(e: &Eingabe, s: &System, run: &str, m: &Netz, l: &Lauf) -> Value {
     let rows = e
         .waende

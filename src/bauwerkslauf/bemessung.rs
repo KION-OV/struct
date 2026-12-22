@@ -171,9 +171,15 @@ impl Zeilen {
         }
     }
 }
-fn messziel(e: &Ergebnis, id: &str) -> Vec<String> {
+pub(crate) fn messziel(e: &Ergebnis, id: &str) -> Vec<String> {
     let mut offen = vec![];
     if let Some(v) = &e.vergleich {
+        if let Some(x) = v.adaptive.as_ref().filter(|x| !x.whole_verified) {
+            offen.push(format!(
+                "Automatische Netzfolge für das Gebäude offen · {}",
+                x.termination
+            ));
+        }
         if let Some(x) = v.ziel.offen.get(id) {
             offen.push(x.clone());
         }

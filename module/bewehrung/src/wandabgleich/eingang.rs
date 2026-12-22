@@ -328,6 +328,15 @@ fn abschnitt(
         "Unvollständige Fälle oder zu viele Wandwerte pro Abschnitt.",
     )?;
     let mut regiert = (0, 0);
+    let mit_feld = b.lasten.iter().any(|l| l.feld.is_some());
+    pruefe(
+        mit_feld == (a["fieldPeak"]["schema"] == "kionov.wall-field/1")
+            && b.lasten.iter().all(|l| l.feld.is_some() == mit_feld),
+        "Abweichender Stand von Schalenfeld und Wandprüfung.",
+    )?;
+    let mut feldversagen = vec![];
+    let mut spitze = 0_f64;
+    let mut variabel = false;
     for (i, (q, d)) in faelle.iter().zip(komb).enumerate() {
         let name = d["case"].as_str().ok_or("Kombinationsname fehlt.")?;
         let art = d["kind"].as_str().ok_or("Kombinationsart fehlt.")?;
@@ -346,6 +355,8 @@ fn abschnitt(
         let mut eta = 0.;
         let mut pos = 0;
         let mut werte = vec![];
+        let mut lasten = vec![];
+        let mut feld_eta = 0_f64;
         for (index, (feld, zeile)) in g.felder.iter().zip(rows).enumerate() {
             pruefe(
                 zeile["element"] == feld.index,
@@ -368,6 +379,59 @@ fn abschnitt(
                 "Transformierte Wandkräfte stimmen nicht mit dem Schalenimport überein.",
             )?;
             vergleichen(&zeile["wall"], &json!(wand), "Wandkräfte")?;
+            if mit_feld {
+                lasten.push(*rebar);
+                let sp = feld.pruefen(rebar, &macht, art, g.bereich)?;
+                let dto = &zeile["fieldPeak"];
+                let hz: P = lesen(&dto["hzM"], "h/v des örtlichen Wandwertes")?;
+                let [x, y] = gleichungen::feld::wand::uv(feld.dreieck, hz);
+                let [a, b, c, d] = g.bereich;
+                let ort = std::array::from_fn::<_, 3, _>(|i| {
+                    g.null[i] + hz[0] * g.achsen[0][i] + hz[1] * g.achsen[1][i]
+                });
+                pruefe(
+                    x >= -1e-7
+                        && y >= -1e-7
+                        && x + y <= 1. + 1e-7
+                        && zwischen(hz[0], a - 1e-7, b + 1e-7)
+                        && zwischen(hz[1], c - 1e-7, d + 1e-7),
+                    "Maßgebende Stelle liegt außerhalb des Wandzuschnitts.",
+                )?;
+                vergleichen(&dto["xyzM"], &json!(ort), "Weltkoordinate der Wandspitze")?;
+                let satz = feld.bei(rebar, hz);
+                vergleichen(&dto["wall"], &json!(satz), "Schnittgrößen der Wandspitze")?;
+                let (v, u) = macht
+                    .pruefen(satz, art)
+                    .unwrap_or_else(|m| (json!({"criteriaMet":false,"blocked":m}), 0.));
+                vergleichen(&dto["check"], &v, "Nachweis der Wandspitze")?;
+                pruefe(
+                    nah(sp.eta, u)
+                        && nah(sp.eta, lesen(&dto["eta"], "Örtliche Ausnutzung")?)
+                        && dto["allSampleChecksAndShearBoundMet"] == sp.alle,
+                    format!(
+                        "{name} · Element {} · Feldverlauf oder Prüfergebnis verändert.",
+                        feld.index
+                    ),
+                )?;
+                if let Some(q) = sp.schub {
+                    vergleichen(
+                        &zeile["fieldShear"]["VRdc"],
+                        &json!(q.mindest),
+                        "VRdc im Wandfeld",
+                    )?;
+                    vergleichen(
+                        &zeile["fieldShear"]["eta"],
+                        &json!(q.schranke),
+                        "Schubobergrenze der Wand",
+                    )?;
+                }
+                if !sp.alle {
+                    feldversagen.push([j, feld.index]);
+                }
+                variabel |= sp.variabel;
+                feld_eta = feld_eta.max(sp.eta);
+                spitze = spitze.max(sp.eta);
+            }
             let (neu, u) = macht
                 .pruefen(wand, art)
                 .unwrap_or_else(|m| (json!({"criteriaMet":false,"blocked":m}), 0.));
@@ -391,18 +455,34 @@ fn abschnitt(
         }
         vergleichen(
             &q["cuts"],
-            &json!(g.schnitte(w, &werte)?),
+            &json!(g.schnitte(w, &werte, None)?),
             "Wandschnitt und integrierte Kräfte",
         )?;
         pruefe(
             q["governingRow"] == pos && nah(lesen(&q["eta"], "Fallausnutzung")?, eta),
             "Maßgebende Zeile oder Ausnutzung geändert.",
         )?;
+        if mit_feld {
+            vergleichen(
+                &q["fieldCuts"],
+                &json!(g.schnitte(w, &werte, Some(&lasten))?),
+                "Integrierte Wandschnitte mit Momentenverlauf",
+            )?;
+            let k: usize = lesen(&q["fieldPeak"]["governingRow"], "Maßgebende Feldzeile")?;
+            pruefe(
+                nah(feld_eta, lesen(&q["fieldPeak"]["eta"], "Feldspitze")?)
+                    && rows
+                        .get(k)
+                        .and_then(|r| r["fieldPeak"]["eta"].as_f64())
+                        .is_some_and(|eta| nah(eta, feld_eta)),
+                "Örtliches Fallergebnis oder zugehörige Zeile geändert.",
+            )?;
+        }
         s.faelle.push(Laststand {
             fall: name.into(),
             art: art.into(),
             index: j,
-            eta,
+            eta: if mit_feld { feld_eta } else { eta },
         });
     }
     pruefe(
@@ -416,5 +496,33 @@ fn abschnitt(
             && a["criteriaMet"] == json!(s.offen.is_empty() && s.versagen.is_empty()),
         "Wandübersicht widerspricht den Einzelergebnissen.",
     )?;
+    if mit_feld {
+        let sp = &a["fieldPeak"];
+        let [i, j]: [usize; 2] = lesen(&sp["governingCaseRow"], "Maßgebender Elementfall")?;
+        let peak = faelle
+            .get(i)
+            .and_then(|f| f["rows"][j]["fieldPeak"]["eta"].as_f64());
+        pruefe(
+            sp["failedCaseElement"] == json!(feldversagen)
+                && sp["variableMoments"] == variabel
+                && peak.is_some_and(|u| nah(u, spitze))
+                && nah(lesen(&sp["eta"], "Spitze der Wandprüfung")?, spitze)
+                && (!variabel
+                    || s.offen
+                        .iter()
+                        .any(|e| e.starts_with("Örtlich veränderliche Biegung")))
+                && (feldversagen.is_empty()
+                    || s.offen.iter().any(|e| e.starts_with("Örtliche Kriterien"))),
+            "Offene Feldwerte, Grenzwerte oder Bezug der maßgebenden Wandstelle stimmen nicht.",
+        )?;
+        s.max_eta = spitze;
+        for id in feldversagen {
+            if !s.versagen.contains(&id) {
+                s.versagen.push(id);
+            }
+        }
+    } else {
+        s.offen.push("Älterer Bericht mit Schwerpunktwerten. Für örtliche Biegung und Querkraft mit aktuellem Schalenfeld neu berechnen.".into());
+    }
     Ok(s)
 }

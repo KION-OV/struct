@@ -215,6 +215,7 @@ fn schub_am_wandfuss() {
         s.verdichtung = vec![crate::netzpruefung::lokal::Bereich {
             id: id.into(),
             raumzugabe_m: None,
+            nur_rand_ab: None,
             kreis: None,
             stufen: 1,
             zusaetzlich: 1,

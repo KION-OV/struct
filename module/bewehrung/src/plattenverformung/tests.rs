@@ -101,6 +101,26 @@ fn dreiecke_gleichzeitige_werte_und_kein_ausgleich_bei_luecke() {
         let breite = (0.8 * (150. + p.x_mm) - 350.).clamp(0., 900.);
         nah(p.werte[3], 15. - 10. * breite / 900.);
     }
+    // Erste Teilfläche: M=5+4(X²-X+Y-Y²), X=x/5000, Y=y/4000.
+    // Die analytische Schnittintegration enthält im Übergang einen
+    // kubischen Anteil, den ein linearer Ansatz übersehen würde.
+    let mut mit_feld = lasten.clone();
+    mit_feld[0].feld = Some(Box::new([[1., 0., 0., 0., 0.], [0.; 5]]));
+    k.lasten = &mit_feld;
+    let e = rechnen(&v, &k, &BTreeMap::new()).unwrap();
+    let mut teilschnitt = false;
+    for p in &e.streifen[0].faelle[0].schnitte {
+        let x = (p.x_mm + 150.) / 5000.;
+        let b = (4000. * x - 350.).clamp(0., 900.);
+        teilschnitt |= b > 0. && b < 900.;
+        let y = (350. + 0.5 * b) / 4000.;
+        let y2 = y * y + (b / 4000.).powi(2) / 12.;
+        nah(
+            p.werte[3],
+            15. + b / 900. * (-10. + 4. * (x * x - x + y - y2)),
+        );
+    }
+    assert!(teilschnitt);
     let zu_wenig = [last(5.)];
     k.lasten = &zu_wenig;
     assert!(rechnen(&v, &k, &BTreeMap::new()).is_err());
@@ -232,6 +252,7 @@ fn kontext(lasten: &[Last]) -> Kontext<'_> {
 }
 fn last(m: f64) -> Last {
     Last {
+        feld: None,
         art: QP.into(),
         fall: "G".into(),
         element: 0,

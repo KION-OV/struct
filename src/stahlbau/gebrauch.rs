@@ -1,7 +1,7 @@
 //! Durchbiegung des Euler-Bernoulli-Stabs aus globalen Knotenverschiebungen
 //! und der Krümmung des tatsächlichen Schnittmomentenverlaufs. Dadurch geht
 //! die Verformung unter Linienlast auch bei nur einem Element nicht verloren.
-use super::{gueltig, Modell, E, R};
+use super::{gueltig, Modell, R};
 use crate::{
     fem::{Fall, Netz, Punkt},
     stabschnitt,
@@ -32,6 +32,8 @@ impl Bezug {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Grenze {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quer: Option<crate::querweg::Ziel>,
     pub aktiv: bool,
     pub bezug: Bezug,
     pub relativ: bool,
@@ -41,6 +43,9 @@ pub(super) struct Grenze {
 }
 impl Grenze {
     pub fn pruefen(&self) -> R<()> {
+        if let Some(q) = &self.quer {
+            q.pruefen()?;
+        }
         let min = if self.relativ { 1. } else { 1e-4 };
         if !gueltig(self.y, min, 1e6)
             || !gueltig(self.z, min, 1e6)
@@ -81,6 +86,7 @@ impl Maximum {
 
 #[derive(Debug, Serialize)]
 pub(super) struct Gebrauch {
+    pub quer: crate::querweg::Paar,
     pub fall: String,
     pub familie: String,
     pub bezug: Bezug,
@@ -206,6 +212,12 @@ impl Gebrauch {
             d.bezug
         };
         let mut it = fall.samples.iter().peekable();
+        let k = netz
+            .faelle
+            .iter()
+            .position(|q| q == &fall.case)
+            .ok_or("Stahl · FEM-Fall fehlt.")?;
+        let mut quer = crate::querweg::Paar::default();
         while let Some(p) = it.next() {
             let mut q = p;
             while it
@@ -222,6 +234,10 @@ impl Gebrauch {
                 .staebe
                 .get(p.element_index)
                 .ok_or("Stab im Rechenlauf fehlt.")?;
+            let linie = crate::fem::biegelinie::Linie::neu(netz, f, k, p.element_index).ok_or(
+                "Stahl · Elementenden und Tangenten des FEM-Biegefelds nicht verträglich.",
+            )?;
+            let mut pol = [[0.; 5]; 2];
             for j in 0..=2 {
                 let (s0, s1) = (versch(start, j)?, versch(ziel, j)?);
                 let ref_achse = if j == 0 { drehbezug } else { d.bezug };
@@ -239,19 +255,40 @@ impl Gebrauch {
                 } else {
                     (&mut z, m.q.iy_mm4, -p.values[4])
                 };
-                let faktor = l * l * 1e12 / (E * i);
+                let faktor = l * l * 1e12 / (t.e_gpa * 1000. * i);
                 let p2 = faktor * m0 / 2.;
                 let p3 = -faktor * l * p.values[j] / 6.;
                 let p4 = -faktor * l * (q.values[j] - p.values[j]) / 24.;
                 let p1 = u1 - u0 - p2 - p3 - p4;
-                extremum(r, p.x_m, l, [u0, p1, p2, p3, p4]);
+                let c = [u0, p1, p2, p3, p4];
+                pol[j - 1] = c;
+                extremum(r, p.x_m, l, c);
+                let mut soll = linie.lokal(basis[j]);
+                let a = bezug(0., ref_achse, s0, s1, p.x_m / m.laenge);
+                soll[0] += a;
+                soll[1] += bezug(0., ref_achse, s0, s1, q.x_m / m.laenge) - a;
+                quer.abgleich_mm = quer.abgleich_mm.max(crate::querweg::abgleich(c, soll, l)?);
             }
+            quer.merke(
+                p.element_index,
+                p.x_m,
+                l,
+                pol,
+                if d.aktiv { d.quer.as_ref() } else { None },
+                [y.grenze.unwrap_or(0.), z.grenze.unwrap_or(0.)],
+            )?;
         }
-        let ausnutzung = [y.ausnutzung(), z.ausnutzung(), drill.ausnutzung()]
-            .into_iter()
-            .flatten()
-            .reduce(f64::max);
+        let ausnutzung = [
+            y.ausnutzung(),
+            z.ausnutzung(),
+            drill.ausnutzung(),
+            quer.eta(),
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(f64::max);
         Ok(Self {
+            quer,
             fall: fall.case.clone(),
             familie: art.into(),
             bezug: d.bezug,

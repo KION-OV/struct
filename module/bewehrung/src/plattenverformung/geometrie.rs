@@ -5,6 +5,8 @@ use super::*;
 pub(super) struct Anteil {
     pub element: usize,
     pub breite_mm: P,
+    /// Für beide Längsenden je zwei Breitenränder im Bezugsdreieck.
+    pub rand_uv: [[P; 2]; 2],
 }
 #[derive(Clone, Debug, Serialize)]
 pub(super) struct Bereich {
@@ -80,6 +82,7 @@ fn beitraege(mesh: &[(usize, [P; 3])], xs: P, w: f64) -> (Vec<Anteil>, P, bool) 
             vec![Anteil {
                 element: 0,
                 breite_mm: [2. * w; 2],
+                rand_uv: [[[0.; 2]; 2]; 2],
             }],
             [2. * w; 2],
             true,
@@ -94,20 +97,44 @@ fn beitraege(mesh: &[(usize, [P; 3])], xs: P, w: f64) -> (Vec<Anteil>, P, bool) 
             continue;
         }
         let mut b = [0.; 2];
+        let mut y = [[0.; 2]; 2];
         for i in 0..2 {
             if let Some(q) = schnitt(p, xs[i], w).first() {
                 achsen[i].push(*q);
+                y[i] = *q;
                 b[i] = q[1] - q[0];
             }
         }
         let breite_mm = randwerte(b).map(|d| d.max(0.));
         if breite_mm.iter().any(|d| *d > 1e-9) {
+            // Zwischen den Ereignissen bleiben die beiden Seiten linear.
+            // Aus den Viertelspunkten bis zur linken und rechten Grenze
+            // fortsetzen, auch wenn dort ein Dreiecksanteil verschwindet.
+            let [a, u, v] = *p;
+            let [ux, uy, vx, vy] = [u[0] - a[0], u[1] - a[1], v[0] - a[0], v[1] - a[1]];
+            let det = ux * vy - uy * vx;
+            if det.abs() < 1e-12 || b.contains(&0.) {
+                passt = false;
+                continue;
+            }
+            let rand_uv = std::array::from_fn(|i| {
+                std::array::from_fn(|j| {
+                    let dx = randwerte(xs)[i] - a[0];
+                    let dy = randwerte([y[0][j], y[1][j]])[i] - a[1];
+                    let [r, t] = [(dx * vy - dy * vx) / det, (dy * ux - dx * uy) / det];
+                    if !(r >= -1e-6 && t >= -1e-6 && r + t <= 1. + 1e-6) {
+                        passt = false;
+                    }
+                    [r, t]
+                })
+            });
             for i in 0..2 {
                 sum[i] += breite_mm[i];
             }
             teile.push(Anteil {
                 element: *id,
                 breite_mm,
+                rand_uv,
             });
         }
     }

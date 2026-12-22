@@ -213,6 +213,33 @@ fn sinusplatte_innenrotation_und_schubkontrolle() {
         assert!(f.projected_nodes > 0);
         let a = &b.lines[0].cases[0];
         let z = a.shear_check.as_ref().unwrap();
+        // Gegenrechnung aller acht Komponenten mit drei inneren
+        // Gaußpunkten statt Schwerpunkt oder Kantenmitten. Aufteilung
+        // des Bandes 1 ≤ y ≤ 2 über die jeweils andere Diagonale.
+        let mut soll = [0.; 8];
+        let band = [[0., 1.], [6., 1.], [6., 2.], [0., 2.]];
+        for (j, (k, _, _)) in m.schalen.iter().enumerate() {
+            let feld = Verlauf::neu(&m, &l.faelle[0], j).unwrap();
+            let e = [k[0], k[1], k[2]].map(|r| [m.punkte[r][0], m.punkte[r][1]]);
+            for h in [[band[0], band[1], band[3]], [band[1], band[2], band[3]]] {
+                crate::lastmanager::feld::schneide(e, h, |p, f| {
+                    for j in 0..3 {
+                        let [x, y] = std::array::from_fn(|r| {
+                            (4. * p[j][r] + p[(j + 1) % 3][r] + p[(j + 2) % 3][r]) / 6.
+                        });
+                        for (a, v) in soll.iter_mut().zip(feld.bei([x, y, 0.])) {
+                            *a += v * f / 18.;
+                        }
+                    }
+                });
+            }
+        }
+        for (x, y) in a.strips_mean.unwrap().into_iter().zip(soll) {
+            assert!((x - y).abs() < 1e-8, "{n} · {x} ≠ {y}");
+        }
+        if n == 24 {
+            assert_eq!(b.lines[0].strip.len(), 2 * 24 * 4);
+        }
         let t = z.transfer.as_ref().unwrap();
         assert!(t.projected_abs_kn > 0.);
         assert!((t.side_kn - t.trace_kn - t.branch_kn - t.projected_kn).abs() < 1e-8);

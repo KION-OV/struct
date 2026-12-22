@@ -439,6 +439,11 @@ fn daten(s: &Spitze) -> String {
         s.eingang.element,
         werte(s.eingang.werte)
     );
+    if let Some([a, b, c]) = s.baryzentrisch {
+        t.push_str(&format!(
+            " · Anteile der drei Eckknoten {a:.5} / {b:.5} / {c:.5}"
+        ));
+    }
     if s.rechenwerte != s.eingang.werte {
         t.push_str(&format!(" · Mit Mindestausmitte {}", werte(s.rechenwerte)));
     }
@@ -446,8 +451,8 @@ fn daten(s: &Spitze) -> String {
 }
 
 fn status(e: &Ergebnis) -> String {
-    format!("{} Elemente · {} Schnittgrößensätze · {} ohne vollständigen STR-Bedarf · {} Überschreitungen · {} offene Punkte",
-        e.anzahl_elemente,e.anzahl,e.ohne_bedarf.len(),e.fehler.len(),e.offen.len())
+    format!("{} Elemente · {} Schnittgrößensätze · {} Ortsauswertungen · {} ohne vollständigen STR-Bedarf · {} Überschreitungen · {} offene Punkte",
+        e.anzahl_elemente,e.anzahl,e.stationen,e.ohne_bedarf.len(),e.fehler.len(),e.offen.len())
 }
 
 fn lagertext(e: &Ergebnis, i: usize) -> String {

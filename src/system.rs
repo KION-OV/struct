@@ -21,7 +21,7 @@ pub(crate) const MAX_ELEMENTE: usize = if cfg!(target_pointer_width = "64") {
 } else {
     20_000
 };
-const MAX_ANTWORTEN: usize = if cfg!(target_pointer_width = "64") {
+pub(crate) const MAX_ANTWORTEN: usize = if cfg!(target_pointer_width = "64") {
     3_200_000
 } else {
     1_000_000
@@ -695,9 +695,18 @@ impl System {
             if let Some(b) = &self.ersatzbeben {
                 b.aufbringen(self, &mut m)?;
             }
-            return Ok(m);
+            return self.netz_abschliessen(m);
         }
-        self.aus_einwirkungen(p)
+        self.netz_abschliessen(self.aus_einwirkungen(p)?)
+    }
+    // Schnittgeometrie erst nach der Zuordnung der Schalenformulierung,
+    // Zusammenführung der Bogenabschnitte und allen zusätzlichen Fällen.
+    fn netz_abschliessen(&self, m: Netz) -> R<Netz> {
+        netzumfang(&m, self.iteration.is_some())?;
+        if let Some(v) = &self.schnitte {
+            v.pruefen(self, &m)?;
+        }
+        Ok(m)
     }
     fn aus_einwirkungen(&self, p: &Plan) -> R<Netz> {
         crate::ideal::pruefen(self, p)?;
@@ -1251,9 +1260,6 @@ impl System {
             }
         }
         netzumfang(&m, self.iteration.is_some())?;
-        if let Some(v) = &self.schnitte {
-            v.pruefen(self, &m)?;
-        }
         Ok(m)
     }
 }

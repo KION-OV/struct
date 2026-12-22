@@ -238,6 +238,7 @@ impl Fach {
         raum.zeigen(
             ui,
             crate::raum::Daten {
+                gesamt: None,
                 formen: vec![],
                 stand: None,
                 p: plan,

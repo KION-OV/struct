@@ -720,6 +720,7 @@ fn komplette_auflagerflaeche_und_knoten_trennen() {
     let l = crate::fem::rechnen(&m, false).unwrap();
     let plan = Plan::neu();
     let d = Daten {
+        gesamt: None,
         stand: None,
         system: &s,
         p: &plan,

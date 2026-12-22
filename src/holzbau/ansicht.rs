@@ -498,6 +498,15 @@ fn verformungen(ui: &mut Ui, v: &mut Eingabe, t: &Körper) {
                     }
                 });
             }
+            let mut quer = f.quer.take().unwrap_or_default();
+            for (j, text) in ["Anfang", "Ende", "Netto"].into_iter().enumerate() {
+                ui.push_id(("Querweg", j), |ui| {
+                    crate::querweg::eingabe(ui, text, &mut quer[j])
+                });
+            }
+            if quer.iter().any(Option::is_some) {
+                f.quer = Some(quer);
+            }
             if ui.button("Feld entfernen").clicked() {
                 loeschen = Some(i)
             }
@@ -718,6 +727,10 @@ fn gzt(ui: &mut Ui, g: &Profil, z: &Gzt) {
     }
 }
 fn gzg(ui: &mut Ui, z: &Gzg) {
+    for (q, name) in z.quer.iter().zip(["Anfang", "Ende", "Netto"]) {
+        ui.strong(name);
+        q.zeigen(ui);
+    }
     ui.label(format!(
         "Quasi-ständiger Anteil aus {}",
         z.qp.as_deref().unwrap_or("keiner wirksamen Dauerlast")
@@ -809,6 +822,11 @@ pub struct Sicht {
     cache: Option<(String, R<Ergebnis>)>,
 }
 impl Sicht {
+    pub(crate) fn waehlen(&mut self, id: &str) {
+        self.id = id.into();
+        self.letzte_wahl = Some(id.into());
+        self.cache = None;
+    }
     pub fn zeigen(
         &mut self,
         ui: &mut Ui,

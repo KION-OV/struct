@@ -204,6 +204,21 @@ fn geneigtes_dreieck_krummung_und_virtuelle_arbeit() {
             e.material(r, None)
         });
         let feld = Verlauf::probe(mitte, p, basis, gradient, Innen::neu(&e, mitte));
+        // Der Flächenimport kennt nur Dreiecksgeometrie, Material,
+        // Knotendrehungen und Flächenmittel. Vergleich mit der direkten
+        // Kondensation in drei unterschiedlich orientierten Elementen.
+        let winkel =
+            std::array::from_fn(|i| [a, b].map(|q| (0..3).map(|j| q[j] * v[6 * i + 3 + j]).sum()));
+        let rand = gleichungen::feld::rekonstruieren(
+            xy,
+            winkel,
+            mat[0],
+            t,
+            mat[1],
+            true,
+            [mitte[6], mitte[7]],
+        )
+        .unwrap();
         let kraft = feld.knoten(p);
         for (i, &x) in kraft.iter().flatten().enumerate() {
             let y: f64 = m[i].iter().zip(v).map(|(u, v)| u * v).sum();
@@ -223,6 +238,11 @@ fn geneigtes_dreieck_krummung_und_virtuelle_arbeit() {
                 let z = feld.bei(std::array::from_fn(|k| {
                     p[0][k] + r * (p[1][k] - p[0][k]) + s * (p[2][k] - p[0][k])
                 }));
+                let aus_import = gleichungen::feld::bei(mitte, &rand, [r, s]);
+                assert!(
+                    (0..8).all(|j| (z[j] - aus_import[j]).abs() < 1e-8),
+                    "{z:?} / {aus_import:?}"
+                );
                 for h in 0..3 {
                     assert!(z[3 + h].abs() <= max[h] + 1e-8);
                 }

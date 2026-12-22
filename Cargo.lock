@@ -2529,6 +2529,7 @@ dependencies = [
 name = "struct-bewehrung"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "eframe",
  "image",
  "rfd",
@@ -2537,6 +2538,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "struct-agent",
+ "struct-gleichungen",
 ]
 
 [[package]]

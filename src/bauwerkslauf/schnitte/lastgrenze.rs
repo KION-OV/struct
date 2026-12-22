@@ -137,6 +137,12 @@ impl raum::Raum {
         let Some([von, bis]) = self.strecke(z.a, z.b) else {
             return [0.; 6];
         };
+        self.intervall(z, v, von, bis)
+    }
+    fn intervall(&self, z: &Lastlinie, v: Punkt, von: f64, bis: f64) -> Kraft {
+        if bis <= von {
+            return [0.; 6];
+        }
         // Linearer Lastverlauf. Zweipunkt-Gauß integriert einschließlich
         // Hebelarm auch gegenläufige Randwerte ohne Division durch die Kraft.
         let mut kraft = [0.; 6];
@@ -159,6 +165,17 @@ impl Ebene {
         innen: &[bool],
         teile: &[usize],
         stop: &AtomicBool,
+    ) -> R<(Vec<Korrektur>, Option<String>)> {
+        self.lastgrenze(s, m, innen, teile, stop, false)
+    }
+    pub(super) fn lastgrenze(
+        &self,
+        s: &System,
+        m: &Netz,
+        innen: &[bool],
+        teile: &[usize],
+        stop: &AtomicBool,
+        getrennt: bool,
     ) -> R<(Vec<Korrektur>, Option<String>)> {
         if s.stuetzwand.is_some() {
             return Ok((vec![],Some("Erddruckfelder der Stützwand erfordern eine eigene Lastabgrenzung. Nur der diskrete Schnitt ist ausgewiesen.".into())));
@@ -204,13 +221,41 @@ impl Ebene {
             }
             let mut delta = [0.; 6];
             if let Some(linie) = &l.linie {
-                delta = raum.linienanteil(linie, v);
-                for (i, w) in linie.anteile(m, &t.id)? {
-                    if innen[i] {
-                        summe(
-                            &mut delta,
-                            transport(mal(v, -w), [0.; 3], minus(m.punkte[i], self.punkt)),
-                        );
+                if getrennt {
+                    // Bei einem durch ein Loch getrennten Schnitt gehört
+                    // nur die auf den ausgewählten Schnittzellen liegende
+                    // Strecke zu dieser Korrektur. Keine ganze Last je Pfeiler.
+                    let auswahl = indices.iter().copied().collect::<BTreeSet<_>>();
+                    let intervall = raum.strecke(linie.a, linie.b);
+                    linie.aufteilen(m, &t.id, |i, [a, b], k, w| {
+                        if !auswahl.contains(&i) {
+                            return;
+                        }
+                        if let Some([von, bis]) = intervall {
+                            summe(&mut delta, raum.intervall(linie, v, a.max(von), b.min(bis)));
+                        }
+                        for (i, wert) in k.into_iter().zip(w) {
+                            if innen[i] {
+                                summe(
+                                    &mut delta,
+                                    transport(
+                                        mal(v, -wert),
+                                        [0.; 3],
+                                        minus(m.punkte[i], self.punkt),
+                                    ),
+                                )
+                            }
+                        }
+                    })?;
+                } else {
+                    delta = raum.linienanteil(linie, v);
+                    for (i, w) in linie.anteile(m, &t.id)? {
+                        if innen[i] {
+                            summe(
+                                &mut delta,
+                                transport(mal(v, -w), [0.; 3], minus(m.punkte[i], self.punkt)),
+                            );
+                        }
                     }
                 }
             } else {

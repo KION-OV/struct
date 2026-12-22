@@ -20,8 +20,49 @@ pub(super) struct Geometrie {
     rand: Vec<(usize, Vec<usize>)>,
 }
 impl Geometrie {
-    pub(super) fn anzahl(&self) -> usize {
-        self.stuecke.len() + self.streifen.len() + self.rand.len()
+    pub(super) fn teile(&self) -> impl Iterator<Item = (usize, f64, f64)> + '_ {
+        self.stuecke.iter().map(|q| (q.i, q.von, q.bis))
+    }
+    pub(super) fn anzahl_pro_fall(&self) -> usize {
+        self.stuecke.len() + usize::from(!self.streifen.is_empty()) + self.rand.len()
+    }
+    pub(super) fn elemente_im_band(&self) -> usize {
+        self.streifen.chunk_by(|a, b| a.0 == b.0).count()
+    }
+    fn mittel(&self, m: &Netz, f: &Fall, flaeche: f64) -> R<Option<[f64; 8]>> {
+        if self.streifen.is_empty() {
+            return Ok(None);
+        }
+        if !(flaeche.is_finite() && flaeche > 0.) {
+            return Err("Entartete Fläche im Messstreifen.".into());
+        }
+        let mut wert = [0.; 8];
+        // Alle zugeschnittenen Teilpolygone derselben Zelle stehen direkt
+        // hintereinander. Feld und innere Unbekannte nur einmal aufbauen.
+        for punkte in self.streifen.chunk_by(|a, b| a.0 == b.0) {
+            let i = punkte[0].0;
+            // Bei inneren Rotationen werden alle angeschnittenen Dreiecke
+            // immer mit Dreipunktregel gespeichert. Ein einzelner Beitrag
+            // stammt daher sicher vom ungeschnittenen Dreieck.
+            if m.innenrotation && punkte.len() == 1 {
+                let mittel = f.mitte.get(i).ok_or("Schalenmittel fehlt.")?;
+                for j in 0..8 {
+                    wert[j] += mittel[j] * punkte[0].1 / flaeche;
+                }
+            } else {
+                let feld = Verlauf::neu(m, f, i)?;
+                for &(_, a, p) in punkte {
+                    let v = feld.bei(p);
+                    for j in 0..8 {
+                        wert[j] += v[j] * a / flaeche;
+                    }
+                }
+            }
+        }
+        if !wert.iter().all(|v| v.is_finite()) {
+            return Err("Nicht endlicher Streifenwert.".into());
+        }
+        Ok(Some(wert))
     }
     fn punkt(&self, a: Punkt, s: f64) -> Punkt {
         minus(a, mal(self.achsen[1], s))
@@ -41,6 +82,8 @@ pub(crate) struct Strecke {
     pub strip: Vec<(usize, f64, Punkt)>,
     pub edge_nodes: Vec<usize>,
     pub section_reference: ufer::Bezug,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub span_references: Vec<ufer::Bezug>,
     pub cases: Vec<Schnittfall>,
 }
 #[derive(Serialize)]
@@ -53,6 +96,8 @@ pub(crate) struct Schnittfall {
     pub strips_mean: Option<[f64; 8]>,
     pub edge_internal: Option<Kraft>,
     pub section_force: Option<ufer::Ufer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span_residual_global: Option<Kraft>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub joint_balance: Option<naht::Anschluss>,
     pub spans: Vec<Abschnitt>,
@@ -67,6 +112,10 @@ pub(crate) struct Schnittfall {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Abschnitt {
+    pub center_m: Punkt,
+    pub local_at_center: Kraft,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub balance: Option<ufer::Ufer>,
     pub global: Kraft,
     pub local: Kraft,
     pub u0_mm: Punkt,
@@ -155,7 +204,23 @@ impl Linie {
                 return Err("A und B in der tatsächlichen ebenen Mittelfläche angeben. Bei Versätzen oder geknickten Schalen jede Teilfläche einzeln anlegen.".into());
             }
             let xy = xyz.map(lokal);
-            if links + rechts > 0. {
+            if m.innenrotation
+                && links + rechts > 0.
+                && xy
+                    .iter()
+                    .all(|a| a[0] >= 0. && a[0] <= l && a[1] >= -links && a[1] <= rechts)
+            {
+                // Das mittlere Biegemoment der ganzen Zelle ist exakt der
+                // Schwerpunktwert. Integral grad(27 N0 N1 N2) = 0, da die
+                // Blase auf allen drei Rändern null ist. Q ist affin.
+                let a = minus(xyz[1], xyz[0]);
+                let b = minus(xyz[2], xyz[0]);
+                streifen.push((
+                    i,
+                    0.5 * norm(kreuz(a, b)),
+                    plus(xyz[0], mal(plus(a, b), 1. / 3.)),
+                ));
+            } else if links + rechts > 0. {
                 let mut a = 0.;
                 let mut mom = [0.; 2];
                 for clip in [[band[0], band[1], band[2]], [band[0], band[2], band[3]]] {
@@ -317,6 +382,16 @@ impl Linie {
             .map(|&[a, b]| [g.stuecke[a].von, g.stuecke[b - 1].bis])
             .collect::<Vec<_>>();
         let mut edge_nodes = BTreeSet::new();
+        let mut span_references = vec![];
+        if spans_m.len() > 1 || !section_reference.full_width {
+            for &[a, b] in &spans_m {
+                abbrechen(stop)?;
+                let mut v = self.clone();
+                v.a = g.punkt(self.a, a);
+                v.b = g.punkt(self.a, b);
+                span_references.push(ufer::Bezug::ermitteln(&v, g.achsen, s, m, stop, true)?);
+            }
+        }
         for (i, u) in &g.rand {
             for &j in u {
                 edge_nodes.insert(m.schalen[*i].0[j]);
@@ -332,6 +407,9 @@ impl Linie {
                 let u0 = g.stuecke[anfang].u(f, 0);
                 let u1 = g.stuecke[ende - 1].u(f, 1);
                 let mut teil = Abschnitt {
+                    center_m: mitte(g.punkt(self.a, a), g.punkt(self.a, b)),
+                    local_at_center: [0.; 6],
+                    balance: None,
                     global: [0.; 6],
                     local: [0.; 6],
                     u0_mm: u0,
@@ -422,16 +500,23 @@ impl Linie {
                     }
                 }
                 teil.local = lokal(teil.global, g.achsen);
+                let mut neu = [0.; 6];
+                addiere(&mut neu, teil.global, minus(origin_m, teil.center_m), 1.);
+                teil.local_at_center = lokal(neu, g.achsen);
+                if let Some(q) = span_references.get(spans.len()) {
+                    teil.balance = q.auswerten(
+                        m,
+                        f,
+                        lastgrenze::Faktoren::neu(s, m, k),
+                        g.achsen,
+                        teil.center_m,
+                        teil.local_at_center,
+                    )?;
+                }
                 summe(&mut global, teil.global);
                 spans.push(teil);
             }
-            let mut mittel = [0.; 8];
-            for &(i, a, p) in &g.streifen {
-                let v = Verlauf::neu(m, f, i)?.bei(p);
-                for j in 0..8 {
-                    mittel[j] += v[j] * a / strip_area_m2;
-                }
-            }
+            let strips_mean = g.mittel(m, f, strip_area_m2)?;
             let mut rand = [0.; 6];
             for (i, stellen) in &g.rand {
                 let v = Verlauf::neu(m, f, *i)?;
@@ -445,7 +530,7 @@ impl Linie {
             if global
                 .iter()
                 .chain(&rand)
-                .chain(&mittel)
+                .chain(strips_mean.iter().flatten())
                 .any(|x| !x.is_finite())
             {
                 return Err(format!("{} · Ungültige Schnittintegration.", self.name));
@@ -459,18 +544,31 @@ impl Linie {
                 origin_m,
                 local,
             )?;
+            let span_residual_global = section_force.as_ref().and_then(|gesamt| {
+                if span_references.is_empty() || gesamt.load_correction.is_none() {
+                    return None;
+                }
+                let mut rest = gesamt.global;
+                for d in &spans {
+                    let v = d.balance.as_ref()?;
+                    v.load_correction?;
+                    addiere(&mut rest, v.global, minus(d.center_m, origin_m), -1.);
+                }
+                Some(rest)
+            });
             let joint_balance = match (&naht, &section_force) {
                 (Some(n), Some(w)) => Some(n.rechnen(s, m, f, k, w)?),
                 _ => None,
             };
             cases.push(Schnittfall {
+                span_residual_global,
                 joint_balance,
                 section_force,
                 case: m.faelle[k].clone(),
                 family: familie(m, s, k),
                 global,
                 local,
-                strips_mean: (!g.streifen.is_empty()).then_some(mittel),
+                strips_mean,
                 edge_internal: self.anschluss.then_some(rand),
                 spans,
                 samples,
@@ -490,6 +588,7 @@ impl Linie {
             strip: g.streifen,
             edge_nodes: edge_nodes.into_iter().collect(),
             section_reference,
+            span_references,
             cases,
         })
     }

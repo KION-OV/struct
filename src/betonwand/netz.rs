@@ -212,10 +212,11 @@ impl Geometrie {
                     }
                     if let [a, b] = xx[..] {
                         if (a - b).abs() > EPS {
-                            // Qv ist auf diesem Stück affin. Das Integral wird
-                            // durch die Auswertung in der Streckenmitte exakt.
+                            // N konstant, Q affin, M bis zum zweiten Grad.
                             let q = if let Some(v) = verlauf {
-                                self.drehen(v[i].bei(self.welt([(a + b) * 0.5, z])))
+                                gleichungen::feld::wand::mittel(a, b, z, |p| {
+                                    self.drehen(v[i].bei(self.welt(p)))
+                                })
                             } else {
                                 *p
                             };

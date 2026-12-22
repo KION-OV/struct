@@ -387,5 +387,196 @@ pub(super) fn erstellen(p: &Path, d: &V, f: &mut Vec<Datei>) -> R<()> {
             }
         }
     }
+    t.ende()?;
+    material(p, d, f)
+}
+
+fn material(p: &Path, d: &V, f: &mut Vec<Datei>) -> R<()> {
+    let q = &d["materialSchedule"];
+    let mut t=Tabelle::neu(p,f,"16-Nachweisplan","Bauteil;Quelle;Geschoss;Material;Elemente;Stand;Aufgabe;Beleg;Bearbeiter;Umfang_aktuell;Konflikte;Numerik;Offen;Verfahren;Tabelle;Index;Pruefung;Verhaeltnis;Fall;Familie;Faktoren;Faelle;Fehlen;Gesperrt;Teilpruefung_offen;Ueberschritten;Hinweise");
+    for x in seq(&q["members"]) {
+        let v = &q["assignments"][x["memberId"].as_str().unwrap_or_default()];
+        for i in 0..seq(&x["checks"]).len().max(1) {
+            let r = &x["checks"][i];
+            t.zeile(
+                &[
+                    &x["memberId"],
+                    &x["sourceId"],
+                    &x["storey"],
+                    &x["material"],
+                    &x["elements"],
+                    &x["state"],
+                    &v["aufgabe"],
+                    &v["quelle"],
+                    &v["bearbeiter"],
+                    &x["assignmentCurrent"],
+                    &x["conflicts"],
+                    &x["meshOpen"],
+                    &x["open"],
+                    &r["title"],
+                    &r["source"],
+                    &r["index"],
+                    &r["label"],
+                    &r["ratio"],
+                    &r["case"],
+                    &r["kind"],
+                    &r["factors"],
+                    &r["recordedCases"],
+                    &r["missingCases"],
+                    &r["blocked"],
+                    &r["open"],
+                    &r["exceeded"],
+                    &r["notes"],
+                ],
+                &[],
+            )?;
+        }
+    }
+    t.ende()?;
+    let mut t=Tabelle::neu(p,f,"17-Setzungslinien","Bauteil;Linie;Bestaetigt;Fall;Familie;Station;Abstand_m;X_m;Y_m;Knoten;Anteile;Setzung_mm;Sehne_mm;Neigung_rechts_rel_mrad;Druck_interpoliert_kPa;Druck_max_Platte_kPa;Knoten_p_max;Verhaeltnisse_GZG;Verhaeltnis_GEO;Offen");
+    for z in seq(&d["plateSettlement"]["lines"]) {
+        for c in seq(&z["cases"]) {
+            let a = &c["profile"];
+            let st = seq(&z["stations"]);
+            for key in ["settlementMm", "chordMm", "pressureKPa"] {
+                anzahl(&a[key], st.len(), "Linienwerte")?;
+            }
+            for (i, u) in st.iter().enumerate() {
+                t.zeile(
+                    &[
+                        &z["memberId"],
+                        &z["input"]["name"],
+                        &z["confirmed"],
+                        &c["case"],
+                        &c["family"],
+                        &V::from(i),
+                        &u["distanceM"],
+                        &u["xyM"][0],
+                        &u["xyM"][1],
+                        &u["nodes"],
+                        &u["weights"],
+                        &a["settlementMm"][i],
+                        &a["chordMm"][i],
+                        &a["relativeSlopesMrad"][i],
+                        &a["pressureKPa"][i],
+                        &c["maxPressureKPa"],
+                        &c["node"],
+                        &c["ratios"],
+                        &c["pressureRatio"],
+                        &z["warnings"],
+                    ],
+                    &[],
+                )?;
+            }
+        }
+    }
+    t.ende()?;
+    let mut t=Tabelle::neu(p,f,"18-Wandfelder","Bauteil;Abschnitt;Fall;Familie;Element;Stationen;Ort_m;Nh_kN_m;Nv_kN_m;Nhv_kN_m;Mh_kNm_m;Mv_kNm_m;Mhv_kNm_m;Qh_kN_m;Qv_kN_m;Verhaeltnis_Ort;Schub_Obergrenze;Schub_Widerstand_fehlt;Sperre;Offen");
+    for w in seq(&d["concreteWallDesign"]["walls"]) {
+        for c in seq(&w["cases"]) {
+            for q in seq(&c["rows"]) {
+                let a = &q["fieldPeak"];
+                if a.is_null() {
+                    continue;
+                }
+                t.zeile(
+                    &[
+                        &w["memberId"],
+                        &w["section"],
+                        &c["combination"]["case"],
+                        &c["combination"]["kind"],
+                        &q["element"],
+                        &a["stations"],
+                        &a["xyzM"],
+                        &a["wall"][0],
+                        &a["wall"][1],
+                        &a["wall"][2],
+                        &a["wall"][3],
+                        &a["wall"][4],
+                        &a["wall"][5],
+                        &a["wall"][6],
+                        &a["wall"][7],
+                        &a["eta"],
+                        &q["fieldShear"]["eta"],
+                        &q["fieldShear"]["capacityMissing"],
+                        &a["check"]["blocked"],
+                        &a["check"]["unresolved"],
+                    ],
+                    &[],
+                )?;
+            }
+        }
+    }
+    t.ende()?;
+    let mut t=Tabelle::neu(p,f,"19-Querweg","Bauteil;Fall;Quasi;Zeit;Bezug;Feld_m;Art;Element;xi;x_m;y_mm;z_mm;Betrag_mm;Verhaeltnis;Grenze_y_mm;Grenze_z_mm;Ellipse;Beleg;Abgleich_mm");
+    crate::pruefbericht::material::querwege(d, |id, fall, zeit, r| {
+        for (k, name) in [("betrag", "Betrag"), ("massgebend", "Verhältnis")] {
+            let a = &r[k];
+            if a.is_null() {
+                continue;
+            }
+            t.zeile(
+                &[
+                    id,
+                    &fall["fall"],
+                    &fall["qp"],
+                    &V::from(zeit),
+                    &fall["bezug"],
+                    &fall["feld_m"],
+                    &V::from(name),
+                    &a["element"],
+                    &a["xi"],
+                    &a["ort_m"],
+                    &a["yz_mm"][0],
+                    &a["yz_mm"][1],
+                    &a["betrag_mm"],
+                    &a["eta"],
+                    &r["grenzen_mm"][0],
+                    &r["grenzen_mm"][1],
+                    &r["ziel"]["ellipse"],
+                    &r["ziel"]["beleg"],
+                    &r["abgleich_mm"],
+                ],
+                &[],
+            )?;
+        }
+        Ok(())
+    })?;
+    t.ende()?;
+    let mut t=Tabelle::neu(p,f,"20-Wandbilanz","Verfahren;Bauteil;Kennung;Abschnitt;Fall;Hoehe_m;Oberhalb;A_m;B_m;Mitte_m;Ansatz;Komponente;Einheit;Feld;Knoten;Lastabzug;Bilanz;Feld_minus_Bilanz;Vorgabe;Offen");
+    crate::pruefbericht::material::wandufer(d, |art, w, fall, h, bezug| {
+        let a = &h["control"];
+        for (i, k) in crate::bauwerkslauf::schnitte::wandufer::KOMPONENTEN
+            .iter()
+            .enumerate()
+        {
+            t.zeile(
+                &[
+                    &V::from(art),
+                    &w["memberId"],
+                    &w["id"],
+                    &w["section"],
+                    fall,
+                    &h["heightM"],
+                    &h["above"],
+                    &bezug["aM"],
+                    &bezug["bM"],
+                    &bezug["referenceM"],
+                    &h["used"],
+                    &V::from(*k),
+                    &V::from(if i < 3 { "kN" } else { "kNm" }),
+                    &a["raw"][i],
+                    &a["nodal"][i],
+                    &a["correction"][i],
+                    &a["balanced"][i],
+                    &a["difference"][i],
+                    &a["targets"][i],
+                    &a["open"],
+                ],
+                &[],
+            )?;
+        }
+        Ok(())
+    })?;
     t.ende()
 }

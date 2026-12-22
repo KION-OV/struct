@@ -35,31 +35,7 @@ impl Ansicht {
             self.fenster.verwerfen();
         }
         ui.horizontal_wrapped(|ui| {
-            if p.raummodell.vorhanden()
-                && ui
-                    .selectable_label(!self.raum && !self.liste, "Grundriss")
-                    .clicked()
-            {
-                self.raum = false;
-                self.liste = false;
-            }
-            if p.raummodell.vorhanden()
-                && ui
-                    .selectable_label(self.raum, "3D")
-                    .on_hover_text("Gebäudemodell aus KIONOV.plan")
-                    .clicked()
-            {
-                self.raum = true;
-                self.liste = false;
-            }
-            if p.raummodell.vorhanden()
-                && ui
-                    .selectable_label(!self.raum && self.liste, "Objekte")
-                    .clicked()
-            {
-                self.raum = false;
-                self.liste = true;
-            }
+            ui.label("Geschoss");
             ComboBox::from_id_salt("geschoss")
                 .width(97.)
                 .selected_text(&p.ebenen[p.aktiv])

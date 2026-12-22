@@ -81,21 +81,36 @@ fn drehen(w: Werte, [c, s]: P) -> Werte {
 fn mix<const N: usize>(a: [f64; N], b: [f64; N], u: f64) -> [f64; N] {
     std::array::from_fn(|i| a[i] + u * (b[i] - a[i]))
 }
+// Ein quadratisches Schalenmoment über eine linear veränderliche
+// Teilbreite liefert ein höchstens kubisches Streifenmoment.
+type Verlauf = [Werte; 4];
+fn bei(w: Verlauf, x: f64) -> Werte {
+    let t = x * 3.;
+    let n = [
+        (1. - t) * (2. - t) * (3. - t) / 6.,
+        t * (2. - t) * (3. - t) / 2.,
+        t * (t - 1.) * (3. - t) / 2.,
+        t * (t - 1.) * (t - 2.) / 6.,
+    ];
+    std::array::from_fn(|j| (0..4).map(|i| n[i] * w[i][j]).sum())
+}
 fn werte(
     fall: &str,
-    map: &BTreeMap<usize, Werte>,
+    map: &BTreeMap<usize, &Last>,
     s: &Streifen,
     b: &Bereich,
-) -> ([Werte; 2], Werte) {
-    let mut w = [[0.; 8]; 2];
+) -> R<(Verlauf, Werte, bool)> {
+    let mut w = [[0.; 8]; 4];
     let mut max = [0_f64; 8];
+    let (mut unten, mut oben) = (false, false);
     if let Some(q) = s.profil.iter().find(|q| q.fall == fall) {
         let idx = q
             .punkte
             .partition_point(|p| p.x_mm < (b.von_mm + b.bis_mm) * 0.5)
             .clamp(1, q.punkte.len() - 1);
         let (p, r) = (&q.punkte[idx - 1], &q.punkte[idx]);
-        for (i, x) in [b.von_mm, b.bis_mm].into_iter().enumerate() {
+        for i in 0..4 {
+            let x = b.von_mm + (b.bis_mm - b.von_mm) * i as f64 / 3.;
             w[i] = drehen(
                 mix(
                     p.werte,
@@ -110,16 +125,35 @@ fn werte(
         }
     } else {
         for teil in &b.anteile {
-            let lokal = drehen(map[&teil.element], s.richtung());
-            for j in 0..8 {
-                max[j] = max[j].max(lokal[j].abs());
-                for i in 0..2 {
-                    w[i][j] += lokal[j] * teil.breite_mm[i] / s.breite
+            let l = map[&teil.element];
+            let f = |uv| drehen(l.bei(uv), s.richtung());
+            let [[a, c], [d, e]] = teil.rand_uv;
+            let mut pruefen = |lokal: Werte| {
+                unten |= lokal[3] > EPS;
+                oben |= lokal[3] < -EPS;
+                for j in 0..8 {
+                    max[j] = max[j].max(lokal[j].abs());
+                }
+            };
+            if l.feld.is_none() {
+                pruefen(f(a));
+            } else {
+                for (_, v) in gleichungen::feld::stellen(&[a, d, e, c], f)? {
+                    pruefen(v);
+                }
+            }
+            for i in 0..4 {
+                let u = i as f64 / 3.;
+                let [p, q] = [mix(a, d, u), mix(c, e, u)];
+                let [links, mitte, rechts] = [f(p), f(mix(p, q, 0.5)), f(q)];
+                let breite = (1. - u) * teil.breite_mm[0] + u * teil.breite_mm[1];
+                for j in 0..8 {
+                    w[i][j] += (links[j] + 4. * mitte[j] + rechts[j]) * (breite / (6. * s.breite));
                 }
             }
         }
     }
-    (w, max)
+    Ok((w, max, unten && oben))
 }
 fn nm(w: Werte) -> P {
     [w[0], w[3]]
@@ -141,9 +175,9 @@ struct Teil<'a> {
     b: &'a Bereich,
     idx: usize,
     qs: Querschnitt,
-    w: [Werte; 2],
-    vor: [Werte; 2],
-    spitze: Option<[Werte; 2]>,
+    w: Verlauf,
+    vor: Verlauf,
+    spitze: Option<Verlauf>,
     lang: bool,
 }
 impl Teil<'_> {
@@ -152,7 +186,7 @@ impl Teil<'_> {
             .checked_sub(1)
             .ok_or("Zu viele Integrationsstellen. Weniger Streifen gemeinsam auswerten.")?;
         let i = (x - self.b.von_mm) / (self.b.bis_mm - self.b.von_mm);
-        let lesen = |f: [Werte; 2]| mix(f[0], f[1], i);
+        let lesen = |f: Verlauf| bei(f, i);
         let werte = lesen(self.w);
         let aktuell = nm(werte);
         let q = &self.qs;
@@ -256,7 +290,9 @@ fn verfeinern(
     // Mittelpunktsfehler als lokale Verschiebungsschranke, zusätzlich
     // ein gleichmäßig aufgelöstes Grundnetz über die gesamte Spannweite.
     let fein = differenz * l * l > 0.001 && differenz * h * l > 1e-6;
-    if (fein || h > l / 64. + EPS) && tiefe < 19 {
+    // Bei kubischer Änderung kann der Mittelpunktsfehler exakt null sein.
+    let feld = t.b.anteile.iter().any(|a| a.rand_uv[0] != a.rand_uv[1]);
+    if (fein || h > l / 64. + EPS || (tiefe == 0 && feld)) && tiefe < 19 {
         verfeinern(t, a, mitte, m, rest, tiefe + 1, netz, protokoll)?;
         verfeinern(t, mitte, b, m, rest, tiefe + 1, netz, protokoll)?;
     } else {
@@ -403,12 +439,15 @@ pub(super) fn rechnen(
     let vor: Vec<_> = a
         .bereiche
         .iter()
-        .map(|b| {
-            let p = werte(&v.vor, vorher, s, b).0;
-            let q = spitze.map(|m| werte(v.spitze.as_ref().unwrap(), m, s, b).0);
-            (p, q)
+        .map(|b| -> R<_> {
+            let p = werte(&v.vor, vorher, s, b)?.0;
+            let q = spitze
+                .map(|m| werte(v.spitze.as_ref().unwrap(), m, s, b))
+                .transpose()?
+                .map(|t| t.0);
+            Ok((p, q))
         })
-        .collect();
+        .collect::<R<_>>()?;
     for (&name, (art, map)) in faelle {
         let lang = *art == QP;
         let mut m = Befund::default();
@@ -418,18 +457,9 @@ pub(super) fn rechnen(
         let mut maxima = [0_f64; 8];
         let mut meldung = None;
         for (idx, b) in a.bereiche.iter().enumerate() {
-            let (w, max) = werte(name, map, s, b);
-            if b.anteile.len() > 1 {
-                let mut zug_oben = false;
-                let mut zug_unten = false;
-                for teil in &b.anteile {
-                    let lokal = drehen(map[&teil.element], a.richtung);
-                    zug_unten |= lokal[3] > EPS;
-                    zug_oben |= lokal[3] < -EPS;
-                }
-                if zug_oben && zug_unten {
-                    hinweis(&mut a.offen,"Gegenläufige Biegemomente über die Streifenbreite. Schmalere Streifen für die örtliche Rissbildung und eine zweidimensionale Auswertung verwenden.");
-                }
+            let (w, max, wechsel) = werte(name, map, s, b)?;
+            if wechsel {
+                hinweis(&mut a.offen,"Wechsel der Momentenrichtung innerhalb eines Streifenabschnitts. Kleinere Abschnitte und die örtliche Rissbildung zweidimensional prüfen.");
             }
             for j in 0..8 {
                 maxima[j] = maxima[j].max(max[j])

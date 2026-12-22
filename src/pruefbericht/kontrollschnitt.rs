@@ -261,7 +261,7 @@ fn gruppe(d: &V, z: &V, out: &mut String, label: &str) -> R<()> {
             }
             ende(out);
         }
-        tabelle(out,"Fall|von bis [m]|Integral lokal|Q Spitze [kN/m] bei x [m]|u normal [mm] bei x [m]|Relativ normal [mm] bei x [m]|Relativ Z [mm] bei x [m]");
+        tabelle(out,"Fall|von bis [m]|Integral lokal um Linienmitte|Abschnittsmitte [m] · Integral lokal|Bilanz um Abschnittsmitte · Differenz Feld|Q Spitze [kN/m] bei x [m]|u normal [mm] bei x [m]|Relativ normal [mm] bei x [m]|Relativ Z [mm] bei x [m]");
         for c in seq(&v["cases"]) {
             for (i, h) in seq(&c["spans"]).iter().enumerate() {
                 let pos = |n: &str, x: &str| format!("{} bei {}", txt(&h[n]), txt(&h[x]));
@@ -271,6 +271,16 @@ fn gruppe(d: &V, z: &V, out: &mut String, label: &str) -> R<()> {
                         txt(&c["case"]),
                         txt(&v["spansM"][i]),
                         txt(&h["local"]),
+                        format!("{}<br>{}", txt(&h["centerM"]), txt(&h["localAtCenter"])),
+                        if h["balance"]["loadCorrection"].is_array() {
+                            format!(
+                                "{}<br>{}",
+                                txt(&h["balance"]["local"]),
+                                txt(&h["balance"]["stressMinusLocal"])
+                            )
+                        } else {
+                            txt(&v["spanReferences"][i]["open"])
+                        },
                         pos("shearKnM", "shearAtM"),
                         pos("normalMm", "normalAtM"),
                         pos("chordNormalMm", "chordAtM"),

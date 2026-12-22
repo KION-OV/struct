@@ -34,6 +34,7 @@ pub(super) fn speichern(path: &Path, p: &Plan, daten: &[(&Feld, &Ergebnis)]) -> 
             "schema":"kionov.surface-reinforcement/1","designApproved":false,"source":p.bezug,
             "units":{"start_m":"XYZ m","ende_m":"XYZ m","a":"local mm","b":"local mm","d":"mm","mm":"mm","kg":"kg","je_element":"mm²/m"},
             "layers":["-Z x","-Z y","+Z x","+Z y"],
+            "fieldData":{"schema":gleichungen::feld::SCHEMA,"coordinates":"weights of the three nodes in input.netz","rule":"concurrent actions at each point, not a proof of nonlinear extrema"},
             "members":daten.iter().map(|(f,e)|serde_json::json!({"input":f,"result":e,"totals":{"massKg":e.kg(),"bars":e.anzahl(),"positions":e.positionen()}})).collect::<Vec<_>>(),
         })).map_err(|e|e.to_string())?,
         _=>return Err("Neuen Dateinamen mit .html, .csv, .dxf oder .json wählen.".into())

@@ -265,7 +265,7 @@ impl Streifen {
         Ok(())
     }
 }
-type Faelle<'a> = BTreeMap<&'a str, (&'a str, BTreeMap<usize, Werte>)>;
+type Faelle<'a> = BTreeMap<&'a str, (&'a str, BTreeMap<usize, &'a Last>)>;
 
 fn schlankheit(
     s: &Streifen,
@@ -479,7 +479,12 @@ pub(crate) fn rechnen(
                 && *art == l.art
                 && ids.contains(&l.element)
                 && l.werte.iter().all(|x| zwischen(*x, -1e9, 1e9))
-                && map.insert(l.element, l.werte).is_none(),
+                && (l.feld.is_none()
+                    || (!k.netz.is_empty()
+                        && l.feld
+                            .as_ref()
+                            .is_some_and(|f| f.iter().flatten().all(|x| zwischen(*x, -1e9, 1e9)))))
+                && map.insert(l.element, l).is_none(),
             "Ungültige, widersprüchliche oder doppelte GZG-Einwirkung.",
         )?;
     }

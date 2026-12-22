@@ -466,3 +466,80 @@ fn plan_fenster() {
         }
     }
 }
+
+#[test]
+fn fenster_mit_schalenfeld_bis_zur_bewehrung() {
+    let root = std::env::temp_dir().join(Plan::neu().bezug.projekt_id);
+    fs::create_dir(&root).unwrap();
+    let file = root.join("Wand.kplan");
+    quelle(&file);
+    let quelle = fs::read(&file).unwrap();
+    let p = Plan::oeffnen(&file, &AtomicBool::new(false)).unwrap();
+    let mut stand = entwurf(&p, false);
+    stand.system.innenrotation = true;
+    let run = stand.system.stand(&p);
+    stand.system.bestaetigt = run.clone();
+    let e = stand.betonwand.as_mut().unwrap();
+    for i in 0..e.waende.len() {
+        e.waende[i].stand = e.waende[i].key(e, &run);
+    }
+    let mut platz = arbeit::Platz::start();
+    platz
+        .bildlauf(&p, &stand, crate::raum::Modus::U(0), None)
+        .unwrap();
+    let (modell, daten) = platz.schalenlauf(&stand, &p, Some(ID)).unwrap();
+    assert!(platz.schalenlauf(&stand, &p, Some("F-01")).is_err());
+    let mut v: Value = serde_json::from_slice(&daten).unwrap();
+    let w = &v["concreteWallDesign"]["walls"][0];
+    assert_eq!(w["reviewCurrent"], true, "{}", w["blocked"]);
+    assert_eq!(w["fieldPeak"]["variableMoments"], true);
+    assert_eq!(w["criteriaMet"], false);
+    assert_eq!(v["surfaceSelection"]["ids"], json!([ID]));
+    let mut akte = crate::module::Eisen::anlegen(&p, &stand, None).unwrap();
+    let mut ansicht = Box::new(bewehrung::Sicht::neu(akte.plan(&p).unwrap()));
+    let mut pruefe = |b: &[u8]| {
+        ansicht.vorschau(
+            bewehrung::Bereich::Flaechen,
+            b,
+            &modell,
+            Some(ID),
+            &mut akte.daten,
+        )
+    };
+    pruefe(&daten).unwrap();
+    let j = v["concreteWallDesign"]["walls"][0]["cases"][0]["caseIndex"]
+        .as_u64()
+        .unwrap() as usize;
+    let k = v["faces"][0][0][0].as_u64().unwrap() as usize;
+    let alt = v["results"][j]["drehung"][k][0].take();
+    v["results"][j]["drehung"][k][0] = json!(0.02);
+    assert!(pruefe(&serde_json::to_vec(&v).unwrap()).is_err());
+    v["results"][j]["drehung"][k][0] = alt;
+    v["concreteWallDesign"]["walls"][0]["cases"][0]["rows"][0]["fieldPeak"]["wall"][3] =
+        json!(927.);
+    assert!(pruefe(&serde_json::to_vec(&v).unwrap()).is_err());
+    assert_eq!(akte.daten.anzahl(), 0);
+    assert_eq!(quelle, fs::read(&file).unwrap());
+    if let Some(dir) = std::env::var_os("STRUCT_MATERIAL_PROBEN") {
+        crate::nachweisplan::pruefaufgabe(
+            &mut stand,
+            ID,
+            19,
+            "Gesamtwand, Fensterpfeiler und Abschnitte über und unter der Öffnung",
+        );
+        let out = Path::new(&dir);
+        let datei = out.join("Wand.kplan");
+        fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&datei)
+            .unwrap()
+            .write_all(&quelle)
+            .unwrap();
+        let neu = Plan::oeffnen(&datei, &AtomicBool::new(false)).unwrap();
+        let entwurf = out.join("Wandschale.json");
+        assert!(!entwurf.exists());
+        entwurf::speichern(&entwurf, &neu, &stand).unwrap();
+        assert_eq!(stand, entwurf::lesen(&entwurf, &neu).unwrap());
+    }
+}
